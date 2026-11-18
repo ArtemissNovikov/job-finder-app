@@ -1,0 +1,118 @@
+import type { ReviewBrief, ReviewView } from '../shared/review.ts';
+import type { InterviewStage } from '../shared/types.ts';
+import type { ResumeDoc, ResumeHeader, ResumeView } from '../shared/resume.ts';
+import type { ResumeStyle } from '../shared/resume-style.ts';
+import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
+import type {
+  ApplicationMessage,
+  Conversation,
+  Interview,
+  EditRow,
+  ApplicationRow,
+  AppState,
+  CompanyPeople,
+  ApplyWarning,
+  ContactType,
+  DuplicateRow,
+  HirifyStatus,
+  MessageFormat,
+  ProximityEntry,
+  StoriesView,
+  Settings,
+  SourceInfo,
+  SourceProbe,
+  UsageSummary,
+  VacancyCard,
+  VacancyRow,
+  VacancyStatus,
+} from '../shared/types.ts';
+
+export interface ContactInput {
+  type: ContactType;
+  value: string;
+  name?: string | null;
+}
+
+async function request<T>(method: string, path: string, body?: unknown, okStatuses: number[] = [409]): Promise<T> {
+  const raw = body instanceof Blob;
+  const response = await fetch(path, {
+    method,
+    headers: body === undefined ? undefined : { 'content-type': raw ? body.type : 'application/json' },
+    body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
+  });
+  if (!response.ok && !okStatuses.includes(response.status)) {
+    const error = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(error?.error ?? `${method} ${path}: ${response.status}`);
+  }
+  return (await response.json()) as T;
+}
+
+export const api = {
+  state: () => request<AppState>('GET', '/api/state'),
+  vacancies: (list: 'inbox' | 'rejected') => request<VacancyRow[]>('GET', `/api/vacancies?list=${list}`),
+  duplicates: () => request<DuplicateRow[]>('GET', '/api/duplicates'),
+  check: () => request<{ started?: boolean; error?: string }>('POST', '/api/check'),
+  resume: () => request<{ ok: boolean }>('POST', '/api/worker/resume'),
+  settings: (patch: Partial<Settings>) => request<Settings>('PUT', '/api/settings', patch),
+  shutdown: () => request<{ ok: boolean }>('POST', '/api/shutdown'),
+  // Резюме под вакансию (08 TP-3b): одно на вакансию; пересборка с пожеланием — через «Агента».
+  resumeView: (id: number) => request<ResumeView>('GET', `/api/vacancies/${id}/resume`),
+  buildResume: (id: number) => request<ResumeView>('POST', `/api/vacancies/${id}/resume`),
+  editResume: (id: number, doc: ResumeDoc) => request<ResumeView>('PUT', `/api/vacancies/${id}/resume`, { doc }),
+  resumePdf: (id: number) => request<{ path: string; copied: boolean; overflow: boolean }>('POST', `/api/vacancies/${id}/resume/pdf`),
+  undoResume: (id: number) => request<ResumeView>('POST', `/api/vacancies/${id}/resume/undo`),
+  redoResume: (id: number) => request<ResumeView>('POST', `/api/vacancies/${id}/resume/redo`),
+  sources: () => request<SourceInfo[]>('GET', '/api/sources'),
+  hirify: () => request<HirifyStatus>('GET', '/api/sources/hirify'),
+  linkedinLogin: () => request<{ started: boolean }>('POST', '/api/sources/linkedin/login'),
+  probeSource: (id: string) => request<SourceProbe>('POST', `/api/sources/${id}/probe`),
+  saveHirifyKey: (key: string) => request<{ ok: boolean }>('PUT', '/api/sources/hirify/key', { key }),
+  deleteHirifyKey: () => request<{ ok: boolean }>('DELETE', '/api/sources/hirify/key'),
+  proximityMap: () => request<ProximityEntry[]>('GET', '/api/profile/map'),
+  stories: () => request<StoriesView>('GET', '/api/profile/stories'),
+  card: (id: number) => request<VacancyCard>('GET', `/api/vacancies/${id}`),
+  seen: (id: number) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/seen`),
+  rejectedSeen: (ids: number[], seen = true) => request<{ ok: boolean }>('POST', '/api/rejected/seen', { ids, seen }),
+  skip: (id: number) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/skip`),
+  undo: (id: number) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/undo`),
+  generateMessage: (id: number, format: MessageFormat, maxChars: number | null, wishes: string) =>
+    request<ApplicationMessage>('POST', `/api/vacancies/${id}/messages`, { format, maxChars, wishes }),
+  saveMessage: (id: number, format: MessageFormat, text: string, subject: string | null) =>
+    request<ApplicationMessage>('PUT', `/api/vacancies/${id}/messages/${format}`, { text, subject }),
+  applyCheck: (id: number, contacts: ContactInput[]) => request<ApplyWarning[]>('POST', `/api/vacancies/${id}/apply-check`, { contacts }),
+  apply: (id: number, contacts: ContactInput[]) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/apply`, { contacts }),
+  addContact: (id: number, contact: ContactInput) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/contacts`, contact),
+  setStatus: (id: number, status: VacancyStatus) => request<{ ok: boolean }>('PUT', `/api/vacancies/${id}/status`, { status }),
+  usage: () => request<UsageSummary[]>('GET', '/api/usage'),
+  people: (id: number) => request<CompanyPeople | null>('GET', `/api/vacancies/${id}/people`),
+  searchPeople: (id: number) => request<CompanyPeople & { dropped: number }>('POST', `/api/vacancies/${id}/people/search`),
+  // Агент настройки (ADR 0012): `null` — чат настроек. 429 (лимит) — тоже разговор: в нём строка со временем сброса.
+  conversation: (vacancyId: number | null) => request<Conversation>('GET', `/api/agent/${vacancyId ?? 'settings'}`),
+  say: (vacancyId: number | null, text: string) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}`, { text }, [429]),
+  resumePreview: () => request<{ doc: ResumeDoc; header: ResumeHeader | null; lang: 'en' | 'ru'; style: ResumeStyle }>('GET', '/api/resume-preview'),
+  // Резюме файлом (08 ON-04): загрузка — контакты на проверку; подтверждение — шапка и реплика агенту.
+  uploadResume: (file: File) =>
+    request<ResumeUploadBrief>('POST', `/api/resume-upload?name=${encodeURIComponent(file.name)}`, new Blob([file], { type: 'application/octet-stream' })),
+  confirmResume: (id: string, contacts: ResumeContacts, lang: 'en' | 'ru') =>
+    request<Conversation>('POST', `/api/resume-upload/${id}/confirm`, { contacts, lang }, [429]),
+  clearChat: (vacancyId: number | null) => request<{ ok: boolean }>('DELETE', `/api/agent/${vacancyId ?? 'settings'}`),
+  edits: () => request<EditRow[]>('GET', '/api/edits'),
+  undoEdit: (id: number) => request<{ ok: boolean }>('POST', `/api/edits/${id}/undo`),
+  recheck: (vacancyIds: number[]) => request<{ queued: number }>('POST', '/api/recheck', { vacancyIds }),
+  transcribe: (wav: Blob) => request<{ text: string }>('POST', '/api/stt', wav),
+  // Интервью и календарь (08 TP-5b): вносит агент; здесь — просмотр, «в календаре», «Как прошло?».
+  interviews: () => request<{ interviews: Interview[]; next: Interview[]; pending: Interview[] }>('GET', '/api/interviews'),
+  interviewCalendar: (id: number, inCalendar: boolean) => request<{ ok: boolean }>('POST', `/api/interviews/${id}/calendar`, { inCalendar }),
+  interviewOutcome: (id: number, outcome: 'next' | 'declined') => request<{ ok: boolean }>('POST', `/api/interviews/${id}/outcome`, { outcome }),
+  undoInterviewOutcome: (id: number) => request<{ ok: boolean }>('DELETE', `/api/interviews/${id}/outcome`),
+  // Разбор интервью по транскрипту (08 TP-5c).
+  reviews: (vacancyId: number) => request<ReviewBrief[]>('GET', `/api/vacancies/${vacancyId}/reviews`),
+  review: (interviewId: number) => request<ReviewView>('GET', `/api/interviews/${interviewId}/review`),
+  uploadTranscript: (interviewId: number, fileName: string, text: string) => request<ReviewBrief>('POST', `/api/interviews/${interviewId}/transcript`, { fileName, text }),
+  reviewMe: (interviewId: number, speaker: string) => request<ReviewBrief>('POST', `/api/interviews/${interviewId}/review/me`, { speaker }),
+  reviewRun: (interviewId: number) => request<ReviewBrief>('POST', `/api/interviews/${interviewId}/review/run`),
+  addPastInterview: (vacancyId: number, body: { stage: InterviewStage; stageName: string | null; date: string; time: string | null }) =>
+    request<{ interviewId: number }>('POST', `/api/vacancies/${vacancyId}/interviews/past`, body),
+  applications: (filter: 'active' | 'finished' | 'skipped', q: string) =>
+    request<ApplicationRow[]>('GET', `/api/applications?filter=${filter}&q=${encodeURIComponent(q)}`),
+};

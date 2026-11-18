@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.log
+test-results/
+playwright-report/
+.env
+
+# Профиль соискателя — личные данные: живёт в папке данных приложения (docs/20)
+docs/profile/

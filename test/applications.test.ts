@@ -1,0 +1,181 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { migrate, openDb } from '../src/server/db.ts';
+import { ingest } from '../src/server/collector.ts';
+import * as repo from '../src/server/repo.ts';
+import * as app from '../src/server/applications.ts';
+import { highlight } from '../src/web/highlight.ts';
+import type { Reason, Verdict } from '../src/shared/types.ts';
+
+function freshDb() {
+  const db = openDb(':memory:');
+  migrate(db);
+  return db;
+}
+
+/** Вакансия, уже разобранная анализом, с заданным вердиктом. */
+function analyzed(db: ReturnType<typeof freshDb>, n: number, verdict: Verdict, company = `Компания ${n}`) {
+  ingest(db, 'demo', {
+    externalId: String(n),
+    url: `https://example.com/${n}`,
+    title: `Аналитик ${n}`,
+    company,
+    description: `Вакансия номер ${n}: требования, обязанности и условия работы — текст ${n}.`,
+    publishedAt: null,
+  });
+  const [job] = repo.claimJobs(db, 1);
+  repo.saveAnalysis(db, job, { verdict, reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+  return job.vacancyId;
+}
+
+const status = (db: ReturnType<typeof freshDb>, id: number) =>
+  ({ ...(db.prepare('SELECT status, status_owner FROM vacancies WHERE id = ?').get(id) as { status: string; status_owner: string }) });
+
+test('пропуск и отмена: статус соискателя, затем возврат к системному (ST-01)', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'match');
+  app.skip(db, id);
+  assert.deepEqual(status(db, id), { status: 'skipped', status_owner: 'user' });
+  app.undoLastStatus(db, id);
+  assert.deepEqual(status(db, id), { status: 'to_decide', status_owner: 'system' });
+  assert.throws(() => app.undoLastStatus(db, id), app.ActionError);
+});
+
+test('BR-09: несогласие переносит системную вакансию и пишет журнал; отмена убирает запись', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'match');
+  assert.deepEqual(app.disagree(db, id, 'strong_gap', 'нужен SAP'), { moved: true });
+  assert.deepEqual(status(db, id), { status: 'rejected', status_owner: 'user' });
+  const journal = () => db.prepare('SELECT system_verdict, correct_verdict FROM disagreements').all().map((r) => ({ ...r }));
+  assert.deepEqual(journal(), [{ system_verdict: 'match', correct_verdict: 'strong_gap' }]);
+
+  // Статус уже поставил соискатель — вакансия остаётся на месте, но журнал пополняется.
+  assert.deepEqual(app.disagree(db, id, 'stop', null), { moved: false });
+  assert.equal(journal().length, 2);
+
+  app.undoLastStatus(db, id); // отменяет перенос из первого несогласия
+  assert.deepEqual(status(db, id), { status: 'to_decide', status_owner: 'system' });
+  assert.equal(journal().length, 1);
+});
+
+test('отклик: контакты, предупреждения D-9 (по компании) и CR-04, поиск по нику (CR-03)', () => {
+  const db = freshDb();
+  const first = analyzed(db, 1, 'match', 'ООО Acme');
+  const second = analyzed(db, 2, 'weak_gap', 'Acme');
+  app.apply(db, first, [{ type: 'telegram', value: 'https://t.me/Recruiter_Anna', name: 'Анна' }]);
+  assert.deepEqual(status(db, first), { status: 'applied', status_owner: 'user' });
+
+  const warnings = app.applyWarnings(db, second, ['@recruiter_anna']);
+  assert.deepEqual(
+    warnings.map((w) => w.kind),
+    ['company', 'contact'],
+  );
+  assert.match(warnings[0].text, /уже есть ваш отклик от \d\d\.\d\d/);
+
+  const found = app.listApplications(db, 'active', '@RECRUITER_ANNA');
+  assert.deepEqual(
+    found.map((r) => r.id),
+    [first],
+  );
+  assert.equal(found[0].daysWithoutReply, 0);
+});
+
+test('отмена отклика убирает контакты и канал; канал — по публикатору, без выбора (D-10)', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'match');
+  app.apply(db, id, [{ type: 'email', value: 'hr@acme.example' }]);
+  app.undoLastStatus(db, id);
+  assert.equal(status(db, id).status, 'to_decide');
+  assert.equal(app.getCard(db, id).contacts.length, 0);
+  assert.equal(app.getCard(db, id).row.channel, null);
+});
+
+test('«Игнор» через 14 дней; новый контакт возвращает «Отклик» и сбрасывает счётчик (CR-07)', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'match');
+  app.apply(db, id, [{ type: 'telegram', value: '@hr' }]);
+  const day = 86_400_000;
+  assert.equal(app.sweepIgnored(db, new Date(Date.now() + 13 * day)), 0);
+  assert.equal(app.sweepIgnored(db, new Date(Date.now() + 15 * day)), 1);
+  assert.deepEqual(status(db, id), { status: 'ignored', status_owner: 'user' });
+  const history = () => app.getCard(db, id).history.map((h) => [h.status, h.actor]);
+  assert.deepEqual(history().at(-1), ['ignored', 'system']);
+
+  app.addContact(db, id, { type: 'telegram', value: '@hr2' });
+  assert.equal(status(db, id).status, 'applied');
+  assert.equal(app.sweepIgnored(db, new Date(Date.now() + 13 * day)), 0);
+  assert.equal(app.getCard(db, id).contacts.length, 2);
+});
+
+test('ручная смена статуса после отклика попадает в «Завершённые»', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'match');
+  app.apply(db, id, []);
+  app.setStatus(db, id, 'offer');
+  assert.deepEqual(
+    app.listApplications(db, 'finished', '').map((r) => r.status),
+    ['offer'],
+  );
+  assert.throws(() => app.setStatus(db, id, 'new'), app.ActionError);
+});
+
+test('подсветка: цитата находится несмотря на пробелы и регистр, подсвечивается строка, при пересечении побеждает более тяжёлая', () => {
+  const text = 'Требования:\nKafka   обязательна.\nЖелательно знание Camunda.';
+  const reason = (quote: string, level: Reason['level']): Reason => ({ level, quote, requirement: quote });
+  const segments = highlight(text, [
+    reason('kafka обязательна', 'covered'),
+    reason('Kafka обязательна.', 'strong_gap'),
+    reason('знание Camunda', 'weak_gap'),
+    reason('нет такой фразы', 'stop'),
+  ]);
+  assert.equal(segments.map((s) => s.text).join(''), text, 'текст не теряется');
+  const marked = segments.filter((s) => s.reason).map((s) => [s.text, s.reason!.level]);
+  assert.deepEqual(marked, [
+    ['Kafka   обязательна.', 'strong_gap'],
+    ['Желательно знание Camunda.', 'weak_gap'],
+  ]);
+
+  // Сплошной абзац длиннее 300 символов — подсвечивается только фрагмент.
+  const long = `${'слово '.repeat(60)}знание Camunda ${'слово '.repeat(10)}`;
+  const part = highlight(long, [reason('знание Camunda', 'weak_gap')]).filter((s) => s.reason);
+  assert.deepEqual(part.map((s) => s.text), ['знание Camunda']);
+});
+
+test('BR-09: «не согласен» после отклика — запись в журнал, вакансия остаётся в «Моих откликах»', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'match');
+  app.apply(db, id, []);
+  assert.deepEqual(app.disagree(db, id, 'strong_gap', 'понял после интервью'), { moved: false });
+  assert.deepEqual(status(db, id), { status: 'applied', status_owner: 'user' });
+  const rows = db.prepare('SELECT system_verdict, correct_verdict, comment FROM disagreements').all().map((r) => ({ ...r }));
+  assert.deepEqual(rows, [{ system_verdict: 'match', correct_verdict: 'strong_gap', comment: 'понял после интервью' }]);
+});
+
+test('сообщение: истории генерации сохраняются, ручная правка их не стирает (16, 2026-11-03)', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'match');
+  app.saveMessage(db, id, { format: 'telegram', subject: null, text: 'первый', maxChars: 1000, stories: ['PR-13. Проверка вакансий'], gaps: ['кредитный скоринг'] });
+  const edited = app.saveMessage(db, id, { format: 'telegram', subject: null, text: 'правка', maxChars: 1000 });
+  assert.equal(edited.text, 'правка');
+  assert.deepEqual(edited.stories, ['PR-13. Проверка вакансий']);
+  assert.deepEqual(edited.gaps, ['кредитный скоринг']);
+  assert.deepEqual([app.channelOf('employer'), app.channelOf('agency'), app.channelOf('unknown')], ['direct', 'agency', null]);
+});
+
+test('08 UI-01: огонёк задачи — «идёт» в памяти, «готово» до открытия вакансии; неудача не зажигает', async () => {
+  const { track } = await import('../src/server/tasks.ts');
+  const db = freshDb();
+  const id = analyzed(db, 1, 'match');
+  const row = () => repo.listVacancies(db, 'to_decide').find((r) => r.id === id)!;
+  let finish!: (ok: boolean) => void;
+  const pending = track(db, id, 'message', () => new Promise<boolean>((resolve) => (finish = resolve)), (ok) => ok);
+  assert.deepEqual(row().working, ['message']);
+  finish(true);
+  await pending;
+  assert.deepEqual(row().working, []);
+  assert.equal(row().ready, 'message');
+  app.markSeen(db, id);
+  assert.equal(row().ready, null);
+  await track(db, id, 'contacts', async () => false, (ok) => ok);
+  assert.equal(row().ready, null);
+});

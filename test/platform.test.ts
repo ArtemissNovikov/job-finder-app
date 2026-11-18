@@ -1,0 +1,58 @@
+// Windows и macOS (20, срез 8): папки по системе, ключи в Связке ключей, приложение для Mac, голос и папка PDF.
+// Тесты идут на любой системе: системные команды не вызываются, проверяется то, что им передаётся.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { configPaths, findWhisper, platformDirs } from '../src/server/config.ts';
+import { KEYCHAIN_SERVICE, keychainAddScript, keychainValue } from '../src/server/secrets.ts';
+import { sanitizeSettings } from '../src/server/settings.ts';
+// @ts-expect-error — скрипт на JavaScript без объявлений типов
+import { appleScript, shQuote } from '../scripts/shortcut.mjs';
+
+test('20, срез 8: папки по системе — на Mac всё в ~/Library/Application Support, вход LinkedIn — не в папке приложения', () => {
+  const home = '/Users/demo';
+  assert.deepEqual(platformDirs({}, 'darwin', home), { data: join(home, 'Library', 'Application Support', 'JobFinder'), local: join(home, 'Library', 'Application Support', 'JobFinder') });
+  assert.deepEqual(platformDirs({ APPDATA: 'C:\A', LOCALAPPDATA: 'C:\L' }, 'win32', home), { data: join('C:\A', 'JobFinder'), local: join('C:\L', 'JobFinder') });
+  assert.equal(platformDirs({ XDG_DATA_HOME: '/x' }, 'linux', home).data, join('/x', 'JobFinder'));
+  const mac = configPaths({ PATH: '' }, 'darwin');
+  assert.ok(mac.linkedinProfileDir.endsWith(join('Library', 'Application Support', 'JobFinder', 'linkedin-profile')));
+  assert.ok(mac.dbPath.endsWith(join('Application Support', 'JobFinder', 'jobfinder.db')));
+  assert.equal(configPaths({ JOBFINDER_DATA_DIR: join(tmpdir(), 'jf'), PATH: '' }, 'darwin').dataDir, join(tmpdir(), 'jf'), 'переменная сильнее');
+});
+
+test('20, срез 8: голос на Mac — whisper-cli без .exe в папке whisper или в PATH (Homebrew)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jf-whisper-mac-'));
+  assert.equal(findWhisper(dir, '', 'darwin').exe, join(dir, 'whisper-cli'), 'ничего нет — путь для Mac без .exe');
+  mkdirSync(join(dir, 'build', 'bin'), { recursive: true });
+  writeFileSync(join(dir, 'build', 'bin', 'whisper-cli'), '');
+  assert.equal(findWhisper(dir, '', 'darwin').exe, join(dir, 'build', 'bin', 'whisper-cli'));
+  // В PATH — когда в папке whisper программы нет (разделитель PATH — по системе; здесь Windows-вид).
+  const empty = mkdtempSync(join(tmpdir(), 'jf-whisper-path-'));
+  const bin = mkdtempSync(join(tmpdir(), 'jf-whisper-bin-'));
+  writeFileSync(join(bin, 'whisper-cli.exe'), '');
+  assert.equal(findWhisper(empty, `C:\nope;${bin}`, 'win32').exe, join(bin, 'whisper-cli.exe'));
+});
+
+test('20, срез 8: ключ на Mac — в Связку ключей через stdin в base64; ответ читается без лишнего', () => {
+  const script = keychainAddScript('hirify', 'секрет "с кавычками" и $знаками');
+  assert.match(script, new RegExp(`^add-generic-password -U -s "${KEYCHAIN_SERVICE}" -a "hirify" -w "[A-Za-z0-9+/=]+"\n$`));
+  assert.ok(!script.includes('секрет'), 'открытого текста в команде нет');
+  const b64 = Buffer.from('ключ-123', 'utf8').toString('base64');
+  assert.equal(keychainValue(`security> ${b64}\nsecurity> `), 'ключ-123');
+  assert.equal(keychainValue(''), null);
+  assert.throws(() => keychainAddScript('hirify"; rm', 'x'), /недопустимое имя/);
+});
+
+test('NFR-25, срез 8: приложение «Job Finder» на Mac запускает лаунчер по абсолютным путям, кавычки экранированы', () => {
+  const script = appleScript('/opt/homebrew/bin/node', "/Users/demo/Job's Finder/launcher.ts");
+  assert.equal(script, String.raw`do shell script "'/opt/homebrew/bin/node' '/Users/demo/Job'\\''s Finder/launcher.ts' > /dev/null 2>&1"`);
+  assert.equal(shQuote("a'b"), String.raw`'a'\''b'`);
+});
+
+test('08 RV-10, срез 8: папка PDF — путь Windows или Mac; относительный — нет', () => {
+  assert.equal(sanitizeSettings({ resumeDir: '/Users/demo/Documents/CV' }).resumeDir, '/Users/demo/Documents/CV');
+  assert.equal(sanitizeSettings({ resumeDir: String.raw`C:\Users\demo\CV` }).resumeDir, String.raw`C:\Users\demo\CV`);
+  assert.equal(sanitizeSettings({ resumeDir: 'CV' }).resumeDir, undefined);
+});

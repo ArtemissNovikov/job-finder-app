@@ -1,0 +1,40 @@
+{
+  "name": "job-finder",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node launcher.ts",
+    "server": "node src/server/main.ts",
+    "dev": "node --watch src/server/main.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test:ui": "node e2e/build.ts && playwright test",
+    "test": "node --test --disable-warning=ExperimentalWarning \"test/**/*.test.ts\"",
+    "prototype": "vite build --outDir ../../dist/web-prototype --emptyOutDir && node prototype/server.ts",
+    "prototype:empty": "vite build --outDir ../../dist/web-prototype --emptyOutDir && node prototype/empty.ts",
+    "doctor": "node scripts/doctor.mjs",
+    "export:clean": "node scripts/export-clean.ts",
+    "shortcut": "node scripts/shortcut.mjs"
+  },
+  "dependencies": {
+    "@fastify/static": "^10.1.7",
+    "@playwright/test": "^1.64.1",
+    "fastify": "^5.12.7",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5"
+  }
+}

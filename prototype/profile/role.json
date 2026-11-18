@@ -1,0 +1,26 @@
+{
+  "name": "бизнес- и системный аналитик",
+  "targetTitles": [
+    "бизнес-аналитик", "business analyst", "системный аналитик", "systems analyst", "system analyst", "бизнес-системный аналитик",
+    "business systems analyst", "it-аналитик", "ит-аналитик", "it business analyst", "it analyst", "аналитик требований",
+    "requirements analyst", "аналитик интеграций", "integration analyst", "аналитик бизнес-процессов", "business process analyst",
+    "process analyst", "аналитик решений", "solution analyst", "solutions analyst", "владелец продукта", "product owner",
+    "fullstack-аналитик", "фулстек-аналитик", "фуллстек-аналитик", "fullstack analyst", "full-stack analyst", "full stack analyst"
+  ],
+  "stopTitles": [
+    "инженер по требованиям", "технический аналитик", "функциональный аналитик", "продуктовый аналитик", "аналитик данных",
+    "bi-аналитик", "аналитик 1с", "бизнес-архитектор", "архитектор решений", "менеджер продукта", "бизнес-консультант", "dwh", "цфт", "ekassir"
+  ],
+  "juniorStop": true,
+  "otherProfessions": [
+    "data- или BI-аналитика со статистикой", "ML-инженерия", "консалтинг по стратегии", "мастер-данные", "маркетинг", "разработка как обязанность"
+  ],
+  "gradeRule": "Junior или стажировка → stop. Middle или Senior аналитика — без гэпа. Senior Product Owner → strong_gap. Lead или Head — strong_gap, если обязательно руководство командой, иначе как Senior.",
+  "memoRules": [
+    "обязательное руководство командой — far",
+    "английский до C1 — не дальше near, Native или C2 — far"
+  ],
+  "hiringManagers": "руководитель аналитики (Head of Analysis, Lead BA / SA), руководитель продукта или разработки направления",
+  "hiringManagerQueries": ["head of analysis", "lead business analyst"],
+  "skillGroups": ["System Analysis & Architecture", "Technical & Production Analysis", "Automation & AI", "Collaboration & Delivery", "Tools"]
+}
