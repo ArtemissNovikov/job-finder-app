@@ -4,7 +4,7 @@ import type { UsageSummary } from '../shared/types.ts';
 // Учёт расхода Claude (П-5): каждый вызов `claude -p` — токены и расчётная стоимость из ответа CLI.
 // По подписке деньги не списываются, но `total_cost_usd` показывает относительный расход лимита (07, П-2).
 
-export type CallKind = 'analysis' | 'prefilter' | 'message' | 'contacts' | 'agent' | 'probe' | 'resume' | 'review';
+export type CallKind = 'analysis' | 'prefilter' | 'titles' | 'message' | 'contacts' | 'agent' | 'probe' | 'resume' | 'review';
 
 export interface Usage {
   inputTokens: number;

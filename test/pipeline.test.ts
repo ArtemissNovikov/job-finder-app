@@ -9,6 +9,7 @@ import * as applications from '../src/server/applications.ts';
 import type { Analyzer, AnalysisOutcome } from '../src/server/analysis/types.ts';
 import { buildArgs, buildSystemPrompt, extractMemo, parseCliOutput, parseResetTime } from '../src/server/analysis/claude.ts';
 import { depthFor } from '../src/server/messages.ts';
+import { refusalKind } from '../src/shared/types.ts';
 import { parseUsage } from '../src/server/usage.ts';
 import { importProximityMap, listProximityMap, renderProximityMap } from '../src/server/profile.ts';
 import { readFileSync } from 'node:fs';
@@ -37,7 +38,7 @@ function scripted(outcomes: AnalysisOutcome[]): Analyzer & { calls: number } {
     calls: 0,
     async analyze() {
       analyzer.calls++;
-      return outcomes.shift() ?? { kind: 'ok', verdict: 'match', reasons: [], model: null };
+      return outcomes.shift() ?? { kind: 'ok', verdict: 'ok', reasons: [], model: null };
     },
   } as Analyzer & { calls: number };
   return analyzer;
@@ -94,20 +95,20 @@ test('NFR-08: ошибка одного источника не мешает д�
   );
 });
 
-test('раскладка по вердикту: мэтч и слабый гэп — во «Входящие», сильный гэп и стоп — в «Отсеянные»', async () => {
+test('раскладка по вердикту: «Подходит» и «Подходит с оговорками» — во «Входящие», «Не подходит» — в «Отсеянные»', async () => {
   const db = freshDb();
   for (const [i, text] of ['a', 'b', 'c', 'd'].entries()) ingest(db, 'demo', vacancy(String(i), `${text} ${LONG}`, `Co${i}`));
   const worker = makeWorker(
     db,
     scripted([
-      { kind: 'ok', verdict: 'match', reasons: [], model: null },
-      { kind: 'ok', verdict: 'weak_gap', reasons: [], model: null },
-      { kind: 'ok', verdict: 'strong_gap', reasons: [], model: null },
-      { kind: 'ok', verdict: 'stop', reasons: [], model: null },
+      { kind: 'ok', verdict: 'ok', reasons: [], model: null },
+      { kind: 'ok', verdict: 'caveats', reasons: [], model: null },
+      { kind: 'ok', verdict: 'no', reasons: [], model: null },
+      { kind: 'ok', verdict: 'no', reasons: [], model: null },
     ]),
   );
   await drain(worker);
-  assert.deepEqual(repo.counts(db), { inbox: 2, unseen: 2, applications: 0, rejected: 2, rejectedUnseen: 2, duplicates: 0, interviews: 0, interviewsPending: 0 });
+  assert.deepEqual(repo.counts(db), { inbox: 2, unseen: 2, applications: 0, rejected: 2, rejectedUnseen: 2, duplicates: 0 });
 });
 
 test('08 BR-06: отсеянные проверяются просмотром — «✓», отмена, «Отсеяно вами» не считается; переход — все непросмотренные', async () => {
@@ -116,9 +117,9 @@ test('08 BR-06: отсеянные проверяются просмотром �
   const worker = makeWorker(
     db,
     scripted([
-      { kind: 'ok', verdict: 'stop', reasons: [], model: null },
-      { kind: 'ok', verdict: 'strong_gap', reasons: [], model: null },
-      { kind: 'ok', verdict: 'match', reasons: [], model: null },
+      { kind: 'ok', verdict: 'no', reasons: [], model: null },
+      { kind: 'ok', verdict: 'no', reasons: [], model: null },
+      { kind: 'ok', verdict: 'ok', reasons: [], model: null },
     ]),
   );
   await drain(worker);
@@ -128,12 +129,12 @@ test('08 BR-06: отсеянные проверяются просмотром �
   assert.equal(repo.counts(db).rejectedUnseen, 1);
   applications.markRejectedSeen(db, [rejected[0].id], false);
   assert.equal(repo.counts(db).rejectedUnseen, 2);
-  // Несогласие с мэтчем → «Отсеяно вами»: не на проверке, бейдж — вердикт соискателя.
+  // Несогласие с «Подходит» → «Отсеяно вами»: не на проверке, бейдж — вердикт соискателя.
   const match = repo.listVacancies(db, 'to_decide')[0];
-  applications.disagree(db, match.id, 'strong_gap', null);
+  applications.disagree(db, match.id, 'no', null);
   const mine = repo.listVacancies(db, 'rejected').find((r) => r.id === match.id)!;
-  assert.equal(mine.userVerdict, 'strong_gap');
-  assert.equal(mine.verdict, 'match');
+  assert.equal(mine.userVerdict, 'no');
+  assert.equal(mine.verdict, 'ok');
   assert.equal(repo.counts(db).rejectedUnseen, 2);
   // Переход (миграция 13): просмотренные раньше отсеянные снова непросмотренные.
   applications.markRejectedSeen(db, rejected.map((r) => r.id), true);
@@ -210,8 +211,8 @@ test('claude: разбор ответа по контракту ADR 0004, про
     JSON.stringify({
       is_error: false,
       structured_output: {
-        verdict: 'weak_gap',
-        summary: 'Слабый гэп: страхование',
+        verdict: 'ok', // вердикт из ответа не читается: его считает приложение (06 MR-01)
+        summary: 'Оговорка: страхование',
         vacancy: { publisher: 'agency', agency_client: 'Банк', contact: '@hr' },
         requirements: [
           requirement('Kafka обязательна. Удалённо.', true, 'covered'),
@@ -230,9 +231,11 @@ test('claude: разбор ответа по контракту ADR 0004, про
   if (ok.kind === 'ok') {
     // Двойной пробел и перенос строки в тексте не мешают найти цитату.
     assert.deepEqual(ok.reasons.map((r) => r.quoteFound), [true, true, false]);
-    // Обязательное «близко» — слабый гэп, желательное «далеко» — тоже слабый (06, раздел 2).
-    assert.deepEqual(ok.reasons.map((r) => r.level), ['covered', 'weak_gap', 'weak_gap']);
-    assert.equal(ok.details?.summary, 'Слабый гэп: страхование');
+    // Обязательное «близко» — оговорка, желательное «далеко» — тоже оговорка (06, раздел 2).
+    assert.deepEqual(ok.reasons.map((r) => r.level), ['covered', 'caveat', 'caveat']);
+    // 06 MR-01: вердикт — по худшему уровню причин, а не из ответа модели.
+    assert.equal(ok.verdict, 'caveats');
+    assert.equal(ok.details?.summary, 'Оговорка: страхование');
     assert.deepEqual([ok.details?.facts?.publisher, ok.details?.facts?.agencyClient, ok.details?.facts?.contact], ['agency', 'Банк', '@hr']);
     assert.equal(ok.details?.mapProposals.length, 1);
     // Запись карты — по номеру; у покрытого требования без обоснования его заменяет запись карты (2026-10-28).
@@ -241,8 +244,41 @@ test('claude: разбор ответа по контракту ADR 0004, про
     assert.equal(ok.details?.facts?.language, 'ru');
   }
 
-  const broken = parseCliOutput(JSON.stringify({ is_error: false, structured_output: { verdict: 'match' } }), input, 'opus');
+  const broken = parseCliOutput(JSON.stringify({ is_error: false, structured_output: { verdict: 'ok' } }), input, 'opus');
   assert.equal(broken.kind, 'error');
+
+  // 06 MR-01, MR-02: всё покрыто — «Подходит»; обязательное «далеко», другая профессия или отказ по условию — «Не подходит».
+  const verdictFor = (...requirements: ReturnType<typeof requirement>[]) => {
+    const out = parseCliOutput(
+      JSON.stringify({ is_error: false, structured_output: { summary: '', vacancy: {}, requirements, map_proposals: [] } }),
+      input,
+      'opus',
+    );
+    return out.kind === 'ok' ? [out.verdict, ...out.reasons.map((r) => `${r.level}:${refusalKind(r) ?? '-'}`)] : out.kind;
+  };
+  assert.deepEqual(verdictFor(requirement('Kafka обязательна.', true, 'covered')), ['ok', 'covered:-']);
+  assert.deepEqual(verdictFor(), ['ok'], 'нет данных — не отказ (MR-04)');
+  assert.deepEqual(verdictFor(requirement('Kafka обязательна.', true, 'far'), requirement('Удалённо', true, 'near')), ['no', 'refusal:experience', 'caveat:-']);
+  assert.deepEqual(verdictFor(requirement('Опыт в страховании', true, 'other_profession')), ['no', 'refusal:other_profession']);
+  assert.deepEqual(verdictFor(requirement('Удалённо', true, 'condition')), ['no', 'refusal:condition']);
+  assert.equal(verdictFor(requirement('Удалённо', true, 'stop')), 'error', 'оценки вне списка — не по схеме');
+
+  // 06 MR-14: отказ по условию без цитаты из текста не засчитывается — причина остаётся оговоркой с пометкой.
+  assert.deepEqual(verdictFor(requirement('нет такой фразы', true, 'condition')), ['caveats', 'caveat:-']);
+  assert.deepEqual(verdictFor(requirement('нет такой фразы', true, 'condition'), requirement('Kafka обязательна.', true, 'covered')), ['caveats', 'caveat:-', 'covered:-']);
+  // У отказа по опыту и другой профессии отсутствие цитаты уровень не меняет: это оценка, а не факт из текста.
+  assert.deepEqual(verdictFor(requirement('нет такой фразы', true, 'far')), ['no', 'refusal:experience']);
+  assert.deepEqual(verdictFor(requirement('нет такой фразы', true, 'other_profession')), ['no', 'refusal:other_profession']);
+  const uncounted = parseCliOutput(
+    JSON.stringify({ is_error: false, structured_output: { summary: '', vacancy: {}, requirements: [requirement('нет такой фразы', true, 'condition'), requirement('Удалённо', true, 'condition')], map_proposals: [] } }),
+    input,
+    'opus',
+  );
+  assert.ok(uncounted.kind === 'ok');
+  if (uncounted.kind === 'ok') {
+    assert.deepEqual(uncounted.reasons.map((r) => [r.level, r.uncounted ?? false, r.assessment]), [['caveat', true, 'condition'], ['refusal', false, 'condition']]);
+    assert.equal(uncounted.verdict, 'no', 'отказ с цитатой из текста засчитан');
+  }
 
   const limit = parseCliOutput(JSON.stringify({ is_error: true, result: "You've hit your session limit · resets 3:45pm" }), input, 'opus');
   assert.equal(limit.kind, 'limit');
@@ -250,6 +286,33 @@ test('claude: разбор ответа по контракту ADR 0004, про
   const reset = parseResetTime('resets 3:45pm', new Date(2026, 9, 24, 10, 0));
   assert.equal(reset?.getHours(), 15);
   assert.equal(reset?.getMinutes(), 45);
+});
+
+test('миграция 17: четыре вердикта → три; уровни причин и оценка «стоп» — в новых словах (06 раздел 2)', () => {
+  const db = openDb(':memory:');
+  migrate(db, 16);
+  for (const [i, text] of ['a', 'b', 'c', 'd'].entries()) ingest(db, 'demo', vacancy(String(i), `${text} ${LONG}`, `Co${i}`));
+  const ids = (db.prepare('SELECT id FROM vacancies ORDER BY id').all() as { id: number }[]).map((r) => r.id);
+  const at = new Date().toISOString();
+  const old = ['match', 'weak_gap', 'strong_gap', 'stop'];
+  const reasons = [
+    { level: 'stop', requirement: 'язык', quote: 'q1', assessment: 'stop', mandatory: true },
+    { level: 'strong_gap', requirement: 'нет SAP', quote: 'q2', assessment: 'far', mandatory: true },
+    { level: 'weak_gap', requirement: 'смежное', quote: 'level: stop', assessment: 'near', mandatory: true },
+    { level: 'covered', requirement: 'есть', quote: 'q4', assessment: 'covered', mandatory: true },
+  ];
+  ids.forEach((id, i) => {
+    db.prepare('UPDATE vacancies SET verdict = ? WHERE id = ?').run(old[i], id);
+    db.prepare('INSERT INTO analyses (vacancy_id, verdict, reasons_json, analyzer, model, duration_ms, created_at) VALUES (?, ?, ?, ?, NULL, 1, ?)').run(id, old[i], JSON.stringify(reasons), 'claude', at);
+  });
+  db.prepare('INSERT INTO disagreements (vacancy_id, system_verdict, correct_verdict, comment, created_at) VALUES (?, ?, ?, NULL, ?)').run(ids[0], 'match', 'strong_gap', at);
+  migrate(db);
+  assert.deepEqual((db.prepare('SELECT verdict FROM vacancies ORDER BY id').all() as { verdict: string }[]).map((r) => r.verdict), ['ok', 'caveats', 'no', 'no']);
+  assert.deepEqual((db.prepare('SELECT verdict FROM analyses ORDER BY vacancy_id').all() as { verdict: string }[]).map((r) => r.verdict), ['ok', 'caveats', 'no', 'no']);
+  assert.deepEqual({ ...db.prepare('SELECT system_verdict, correct_verdict FROM disagreements').get() }, { system_verdict: 'ok', correct_verdict: 'no' });
+  const migrated = JSON.parse((db.prepare('SELECT reasons_json FROM analyses LIMIT 1').get() as { reasons_json: string }).reasons_json) as { level: string; assessment: string; quote: string }[];
+  assert.deepEqual(migrated.map((r) => [r.level, r.assessment]), [['refusal', 'condition'], ['refusal', 'far'], ['caveat', 'near'], ['covered', 'covered']]);
+  assert.equal(migrated[2].quote, 'level: stop', 'текст цитаты миграция не трогает');
 });
 
 test('карта близости: разбор файла карты, импорт и текст для промпта', () => {
@@ -302,7 +365,7 @@ test('ADR 0004, пересмотр: в промпт уходит только п
   const rules = readFileSync(new URL('../rules/vacancy.md', import.meta.url), 'utf8');
   const memo = extractMemo(rules);
   assert.ok(memo, 'памятка найдена между маркерами');
-  assert.match(memo!, /^Оцени, закрывает ли опыт/);
+  assert.match(memo!, /^Оцени, подходит ли вакансия соискателю/);
   assert.ok(memo!.length < rules.length, 'в промпт уходит блок памятки, а не файл целиком');
   assert.doesNotMatch(memo!, /TR-01|SR-0|LR-0/, 'правил фильтров в памятке нет');
   assert.equal(extractMemo('без маркеров'), null);

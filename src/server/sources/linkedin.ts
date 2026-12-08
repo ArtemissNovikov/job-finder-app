@@ -3,12 +3,13 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from '@playwright/test';
 import type { Db } from '../db.ts';
-import type { LinkedinSearch, LinkedinState } from '../../shared/types.ts';
+import type { LinkedinState } from '../../shared/types.ts';
+import { filterTitle } from '../../shared/filters.ts';
+import type { FilterLevel } from '../../shared/filters.ts';
 import type { RawPublication, SourceModule } from './types.ts';
-import { getSettings, lastSourceSuccessAt } from '../repo.ts';
-import { checkTitle } from '../titles.ts';
+import { getSettings, lastSourceSuccessAt, updateSettings } from '../repo.ts';
 import { log } from '../log.ts';
-import { hintsFromHeader, jobUrl, parseAgo, readCardsInPage, readJobInPage, scrollListInPage, searchUrl } from './linkedin-page.ts';
+import { hintsFromHeader, jobUrl, levelKept, parseAgo, readCardsInPage, readJobInPage, scrollListInPage, searchUrl } from './linkedin-page.ts';
 import type { JobCard } from './linkedin-page.ts';
 
 // Источник LinkedIn Jobs (ADR 0014): код сам открывает сохранённые поиски и страницы новых вакансий в браузере
@@ -53,6 +54,16 @@ export interface LinkedinSource extends SourceModule {
   openLoginWindow(onLoggedIn: () => void): Promise<void>;
 }
 
+/** Запрос к поиску LinkedIn Jobs — из фильтра, который строит приложение (05 DS-09). */
+export interface LinkedinSearchQuery {
+  label: string;
+  keywords: string;
+  geoId: string;
+  remote: boolean;
+  /** Уровень LinkedIn фильтра (05 DS-09); null — общий поиск. */
+  level: FilterLevel | null;
+}
+
 export function createLinkedinSource(db: Db): LinkedinSource {
   let state: LinkedinState = 'idle';
   let needsLogin = false;
@@ -64,10 +75,12 @@ export function createLinkedinSource(db: Db): LinkedinSource {
     if ((await gate(page)) !== 'ok') throw new NeedsLogin('нужен вход');
   }
 
-  async function readSearch(page: Page, search: LinkedinSearch, tpr: string, isOld: (id: string) => boolean): Promise<JobCard[]> {
+  async function readSearch(page: Page, search: LinkedinSearchQuery, tpr: string, isOld: (id: string) => boolean): Promise<JobCard[]> {
     const cards: JobCard[] = [];
     for (let p = 0; p < MAX_PAGES; p++) {
       await open(page, searchUrl(search, tpr, p * 25));
+      // 05 DS-09: LinkedIn убрал уровень из адреса — фильтр молча стал общим; коды уровней могли смениться.
+      if (p === 0 && !levelKept(page.url(), search.level)) log('warn', `LinkedIn: уровень фильтра «${search.label}» не принят — поиск идёт без уровня`, page.url());
       const byId = new Map<string, JobCard>();
       for (let i = 0; i < 6; i++) {
         for (const c of await step('карточки', page.evaluate(readCardsInPage)).catch(() => [])) byId.set(c.id, c);
@@ -88,15 +101,17 @@ export function createLinkedinSource(db: Db): LinkedinSource {
     id: 'linkedin',
     name: 'LinkedIn',
     prefilter: true,
-    gradeUnfiltered: true,
     needsLogin: () => needsLogin,
     state: () => state,
 
     async fetch(context) {
       if (busy) throw new Error('сбор LinkedIn уже идёт');
       const settings = getSettings(db);
-      const searches = settings.linkedinSearches.filter((s) => s.enabled);
-      if (searches.length === 0) throw new Error('не выбран ни один поиск — Настройки → LinkedIn');
+      // 05 DS-09: сбор идёт по включённым фильтрам LinkedIn; фильтр, у которого номер места ещё не собран, пропускается.
+      const on = settings.filters.filter((f) => f.source === 'linkedin' && f.enabled);
+      const searches: LinkedinSearchQuery[] = on.filter((f) => f.geoId).map((f) => ({ label: filterTitle(settings.role, f), keywords: f.keywords, geoId: f.geoId!, remote: f.remote, level: f.level }));
+      if (on.length > searches.length) log('info', `LinkedIn: фильтров без номера места — ${on.length - searches.length}, по ним сбор не идёт`);
+      if (searches.length === 0) throw new Error(on.length ? 'у включённых фильтров LinkedIn ещё не собран номер места' : 'нет включённых фильтров LinkedIn — попросите агента добавить фильтр');
       // ADR 0014: обычно — за сутки; прошлый сбор был больше суток назад или его не было — за неделю.
       const last = lastSourceSuccessAt(db, 'linkedin');
       const tpr = last && Date.now() - Date.parse(last) < DAY_MS ? 'r86400' : 'r604800';
@@ -120,27 +135,24 @@ export function createLinkedinSource(db: Db): LinkedinSource {
           }
         }
 
-        // 06 раздел 1: без целевого названия — шум выдачи, только виденная; стоп-слово — «по правилу» без страницы.
-        const noise: string[] = [];
-        const toOpen: JobCard[] = [];
-        for (const card of fresh.values()) {
-          const check = checkTitle(card.title, settings.role, { gradeStop: true });
-          if (check.kind === 'none') noise.push(card.id);
-          else if (check.kind === 'stop') {
-            publications.push({
-              externalId: card.id,
-              url: jobUrl(card.id),
-              title: card.title,
-              company: card.company,
-              description: [card.title, card.company, card.location].filter(Boolean).join('\n'),
-              publishedAt: parseAgo(card.posted),
-              ruleRejection: { requirement: `название: ${check.word}`, quote: card.title },
-            });
-          } else toOpen.push(card);
-        }
-        context.markSeen(noise);
+        // 06 раздел 1, ADR 0014 (пересмотр 2026-11-29): между двумя проходами — отбор по названию дешёвой моделью.
+        // Страницы выдачи уже прочитаны; на время вызова браузер просто ждёт. Отсеянные сборщик помечает виденными
+        // и кладёт в список «по названию»; отбор не прошёл — исключение, страницы вакансий не открываются (TR-07).
+        const cards = [...fresh.values()];
+        const kept = new Set(
+          (await context.screenTitles(cards.map((c) => ({ externalId: c.id, title: c.title, company: c.company, url: jobUrl(c.id) })), settings.linkedinMaxReads)).map(
+            (c) => c.externalId,
+          ),
+        );
+        // TR-09: карточки, которые соискатель вернул кнопкой «Всё-таки проверить», — первыми, по прямой ссылке.
+        const restored: JobCard[] = context
+          .restoredCards()
+          .filter((c) => !fresh.has(c.externalId))
+          .map((c) => ({ id: c.externalId, title: c.title, company: c.company, location: null, posted: null }));
+        const toOpen: JobCard[] = [...restored, ...cards.filter((c) => kept.has(c.id))];
 
-        // DS-08: не больше N страниц вакансий за проверку; остальные — в следующую (не помечаются виденными).
+        // DS-08: не больше N страниц вакансий за проверку; остальные взятые — в следующую (не помечаются виденными,
+        // решение по ним сохранено — в модель повторно не идут, TR-08).
         const limited = toOpen.slice(0, settings.linkedinMaxReads);
         for (const card of limited) {
           try {
@@ -169,14 +181,58 @@ export function createLinkedinSource(db: Db): LinkedinSource {
           }
           await pause(2500, 5000);
         }
-        log('info', `LinkedIn: поисков ${searches.length}, за ${tpr === 'r86400' ? 'сутки' : 'неделю'}; новых ${fresh.size}, без целевого названия ${noise.length}, по правилу ${fresh.size - noise.length - toOpen.length}, открыто ${limited.length}${toOpen.length > limited.length ? `, отложено ${toOpen.length - limited.length}` : ''}`);
+        if (!getSettings(db).linkedinLoggedIn) updateSettings(db, { linkedinLoggedIn: true });
+        log('info', `LinkedIn: фильтров ${searches.length}, за ${tpr === 'r86400' ? 'сутки' : 'неделю'}; новых ${fresh.size}, взято по названию ${kept.size}, возвращено соискателем ${restored.length}, открыто ${limited.length}${toOpen.length > limited.length ? `, отложено ${toOpen.length - limited.length}` : ''}`);
         return publications;
       } catch (error) {
         if (error instanceof NeedsLogin) {
           needsLogin = true;
+          updateSettings(db, { linkedinLoggedIn: false });
           log('info', 'LinkedIn: нужен вход — сбор ждёт соискателя');
           // Собранное до остановки сохраняется; ничего не собрано — это шаг соискателя, а не ошибка.
           return publications;
+        }
+        throw error;
+      } finally {
+        await browser?.close().catch(() => undefined);
+        busy = false;
+        state = needsLogin ? 'needs_login' : 'idle';
+      }
+    },
+
+    // 25 UC-16: выдача фильтров карточками — те же страницы выдачи и тот же предел страниц, что у обычного сбора; за неделю.
+    async preview(filters, emit) {
+      if (busy) throw new Error('LinkedIn занят — дождитесь конца сбора');
+      busy = true;
+      state = 'collecting';
+      let browser: BrowserContext | null = null;
+      try {
+        browser = await launch(true);
+        const page = browser.pages()[0] ?? (await browser.newPage());
+        const role = getSettings(db).role;
+        for (const f of filters) {
+          if (!f.geoId) {
+            emit(f.id, { error: 'номер места ещё не собран' });
+            continue;
+          }
+          try {
+            const cards = await readSearch(page, { label: filterTitle(role, f), keywords: f.keywords, geoId: f.geoId, remote: f.remote, level: f.level }, 'r604800', () => false);
+            const unique = [...new Map(cards.map((c) => [c.id, c])).values()];
+            emit(f.id, { cards: unique.map((c) => ({ externalId: c.id, title: c.title, company: c.company, url: jobUrl(c.id) })), truncated: cards.length >= MAX_PAGES * 20 });
+          } catch (error) {
+            // ER-LI-06: LinkedIn просит войти или не отдаёт выдачу — проверка его фильтров останавливается, новых обращений нет.
+            if (error instanceof NeedsLogin) throw error;
+            throw new Error(`LinkedIn не отдал выдачу: ${error instanceof Error ? error.message : String(error)}. Проверку фильтров LinkedIn стоит повторить позже`);
+          }
+          await pause(2500, 5000);
+        }
+        needsLogin = false;
+        if (!getSettings(db).linkedinLoggedIn) updateSettings(db, { linkedinLoggedIn: true });
+      } catch (error) {
+        if (error instanceof NeedsLogin) {
+          needsLogin = true;
+          updateSettings(db, { linkedinLoggedIn: false });
+          throw new Error('LinkedIn просит войти заново');
         }
         throw error;
       } finally {
@@ -211,6 +267,7 @@ export function createLinkedinSource(db: Db): LinkedinSource {
         busy = false;
         needsLogin = !ok;
         state = ok ? 'idle' : 'needs_login';
+        updateSettings(db, { linkedinLoggedIn: ok });
       }
       log('info', ok ? 'LinkedIn: вход выполнен — запускаю сбор' : 'LinkedIn: окно входа закрыто без входа');
       if (ok) onLoggedIn();

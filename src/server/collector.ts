@@ -1,13 +1,61 @@
 import type { Db } from './db.ts';
-import type { RawPublication, SourceModule } from './sources/types.ts';
+import type { RawPublication, SourceModule, TitleCard } from './sources/types.ts';
+import { TITLE_BATCH } from './analysis/title-screen.ts';
+import type { TitleScreen } from './analysis/title-screen.ts';
 import type { SourceResult } from '../shared/types.ts';
 import { NEAR_LITERAL_THRESHOLD, fingerprint, jaccard, matchKey, shingles } from './dedup.ts';
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 
-// Сборщик (TP-2, шаги 1–3): опрос модулей, дешёвые проверки копий, постановка в очередь.
+// Сборщик (TP-2, шаги 1–3): опрос модулей, отбор по названию, дешёвые проверки копий, постановка в очередь.
 
-export async function runCheck(db: Db, sources: SourceModule[]): Promise<SourceResult[]> {
+/**
+ * Отбор по названию — общий шаг для источников, где название известно до чтения текста (06 раздел 1, ADR 0006).
+ * Возвращает взятые карточки в прежнем порядке. Карточки с сохранённым решением в модель повторно не идут (TR-08);
+ * остальные уходят пачками, пока взятых не наберётся на лимит чтений (TR-04) — до прочих очередь дойдёт в следующую
+ * проверку. Отсеянные помечаются виденными и остаются в списке «по названию» (TR-09).
+ * Нет модели отбора или таблица ролей пустая — берутся все (TR-06). Вызов не удался — исключение (TR-07).
+ */
+export async function screenCards(
+  db: Db,
+  sourceId: string,
+  cards: TitleCard[],
+  limit: number,
+  screen: TitleScreen | undefined,
+  onDropped: (count: number) => void = () => undefined,
+): Promise<TitleCard[]> {
+  const settings = repo.getSettings(db);
+  if (!screen || settings.role.roles.length === 0 || cards.length === 0) return cards;
+  const saved = repo.titleDecisions(db, sourceId, cards.map((c) => c.externalId));
+  const kept = new Set<string>();
+  const droppedBefore: string[] = [];
+  const pending: TitleCard[] = [];
+  for (const card of cards) {
+    const decision = saved.get(card.externalId);
+    if (!decision) pending.push(card);
+    else if (decision.decision === 'keep' || decision.restored) kept.add(card.externalId);
+    else droppedBefore.push(card.externalId);
+  }
+  repo.markSeen(db, sourceId, droppedBefore);
+  for (let from = 0; from < pending.length && kept.size < limit; from += TITLE_BATCH) {
+    const batch = pending.slice(from, from + TITLE_BATCH);
+    const outcome = await screen.screen(batch.map((c) => c.title), settings);
+    if (outcome.kind !== 'ok') {
+      // TR-07: читать всё подряд без отбора приложение не станет — источник в эту проверку ничего не читает.
+      throw new Error(`отбор по названию не прошёл: ${outcome.kind === 'limit' ? 'лимит подписки Claude — ' : ''}${outcome.message}`);
+    }
+    repo.saveTitleDecisions(db, sourceId, batch.map((card, i) => ({ ...card, ...outcome.verdicts[i] })));
+    const dropped = batch.filter((_, i) => outcome.verdicts[i].decision !== 'keep');
+    repo.markSeen(db, sourceId, dropped.map((c) => c.externalId));
+    onDropped(dropped.length);
+    batch.forEach((card, i) => {
+      if (outcome.verdicts[i].decision === 'keep') kept.add(card.externalId);
+    });
+  }
+  return cards.filter((c) => kept.has(c.externalId));
+}
+
+export async function runCheck(db: Db, sources: SourceModule[], titleScreen?: TitleScreen): Promise<SourceResult[]> {
   const runId = repo.startCheckRun(db);
   // Источники опрашиваются параллельно; ошибка одного не мешает остальным (NFR-08).
   // Каждый источник сохраняется, как только закончил: долгий сбор LinkedIn не задерживает hirify (05 DS-08).
@@ -16,6 +64,7 @@ export async function runCheck(db: Db, sources: SourceModule[]): Promise<SourceR
   await Promise.all(
     sources.map(async (source) => {
       let outcome: PromiseSettledResult<RawPublication[]>;
+      let titleDropped = 0;
       try {
         outcome = {
           status: 'fulfilled',
@@ -24,12 +73,16 @@ export async function runCheck(db: Db, sources: SourceModule[]): Promise<SourceR
             isSeen: (externalId) => repo.isSeen(db, source.id, externalId),
             markSeen: (externalIds) => repo.markSeen(db, source.id, externalIds),
             firstRun: !repo.hasSeenAny(db, source.id),
+            screenTitles: (cards, limit) => screenCards(db, source.id, cards, limit, titleScreen, (count) => (titleDropped += count)),
+            restoredCards: () => repo.restoredTitleCards(db, source.id),
           }),
         };
       } catch (reason) {
         outcome = { status: 'rejected', reason };
       }
-      results.push(store(db, source, outcome, maxAgeMs));
+      const result = store(db, source, outcome, maxAgeMs);
+      if (titleDropped) result.titleDropped = titleDropped;
+      results.push(result);
     }),
   );
 
@@ -58,8 +111,7 @@ function store(db: Db, source: SourceModule, outcome: PromiseSettledResult<RawPu
     }
     try {
       const kind = ingest(db, source.id, raw);
-      if (kind === 'new' && raw.ruleRejection) result.ruleRejected = (result.ruleRejected ?? 0) + 1;
-      else if (kind === 'new') result.newCount++;
+      if (kind === 'new') result.newCount++;
       if (kind === 'copy') result.copies++;
     } catch (error) {
       log('error', `источник ${source.id}: не удалось сохранить ${raw.externalId}`, error);
@@ -105,8 +157,6 @@ export function ingest(
     }
   }
 
-  const vacancyId = repo.createVacancy(db, pub);
-  // 06 TR-01, TR-02: отсеяна по названию — без анализа, сразу в «Отсеянные · по правилу».
-  if (raw.ruleRejection) repo.rejectByRule(db, vacancyId, raw.ruleRejection);
+  repo.createVacancy(db, pub);
   return 'new';
 }

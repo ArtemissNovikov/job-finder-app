@@ -19,7 +19,10 @@ import {
   CONTACT_TYPE_LABEL,
   MESSAGE_FORMAT_LABEL,
   STATUS_LABEL,
+  contactCompany,
+  isPositiveVerdict,
 } from '../shared/types.ts';
+import { daysSince } from '../shared/time.ts';
 import type { ContactInput } from './api.ts';
 import { api } from './api.ts';
 import { highlight } from './highlight.ts';
@@ -136,7 +139,7 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
   if (!card) return <aside className="card"><p className="muted">Загрузка…</p></aside>;
 
   const { row } = card;
-  const canMessage = row.verdict === 'match' || row.verdict === 'weak_gap';
+  const canMessage = isPositiveVerdict(row.verdict);
   const applied = AFTER_APPLY_STATUSES.includes(row.status);
   const reviewed = reviewOf === null ? undefined : card.interviews.find((i) => i.id === reviewOf);
 
@@ -336,7 +339,7 @@ function ApplyFlow(props: {
             {props.canMessage ? (
               <Messages card={card} initial={defaultFormat} onReload={props.onReload} onChat={props.onChat} />
             ) : (
-              <p className="muted small">Сообщение пишется только для мэтча или слабого гэпа.</p>
+              <p className="muted small">Сообщение пишется только для подходящих вакансий.</p>
             )}
           </Fold>
         </li>
@@ -422,7 +425,7 @@ function People(props: { card: VacancyCard; applied: boolean; managerQueries: st
   const [people, setPeople] = useState<CompanyPeople | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const company = card.row.company ?? card.details?.facts?.agencyClient ?? null;
+  const company = contactCompany(card);
 
   // Поиск идёт на сервере (08 UI-01): вернулись к вакансии, пока он идёт, — кнопка занята; закончился — список перечитывается.
   const searching = busy || card.row.working.includes('contacts');
@@ -742,9 +745,9 @@ function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyC
   const [adding, setAdding] = useState(false);
   const [contact, setContact] = useState<ContactInput>({ type: 'telegram', value: '', name: '' });
   const [error, setError] = useState<string | null>(null);
-  const days = row.lastContactAt ? Math.floor((Date.now() - Date.parse(row.lastContactAt)) / 86_400_000) : null;
+  const days = row.lastContactAt ? daysSince(row.lastContactAt) : null;
   const [resumeSummary, setResumeSummary] = useState('');
-  const canMessage = row.verdict === 'match' || row.verdict === 'weak_gap';
+  const canMessage = isPositiveVerdict(row.verdict);
   // Открыта вкладка последнего сохранённого сообщения — скорее всего, того, что ушло с откликом.
   const lastFormat: MessageFormat = [...card.messages].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.format ?? 'email';
 
@@ -844,7 +847,7 @@ function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyC
   );
 }
 
-const ASSESSMENT_ORDER = ['stop', 'other_profession', 'far', 'near', 'covered'];
+const ASSESSMENT_ORDER = ['condition', 'other_profession', 'far', 'near', 'covered'];
 
 function Analysis({ card, expanded }: { card: VacancyCard; expanded: boolean }) {
   const { row, details } = card;
@@ -879,7 +882,9 @@ function Analysis({ card, expanded }: { card: VacancyCard; expanded: boolean }) 
               {reasons.map((r, i) => (
                 <tr key={i}>
                   <td>
-                    <span className={`badge ${assessmentOf(r)}`}>{ASSESSMENT_LABEL[assessmentOf(r)]}</span>
+                    {/* 06 MR-14, 08 UX-15: отказ по условию без цитаты из текста показан как оговорка с пометкой. */}
+                    <span className={`badge ${r.uncounted ? 'near' : assessmentOf(r)}`}>{ASSESSMENT_LABEL[assessmentOf(r)]}</span>
+                    {r.uncounted && <div className="warn-text small">без цитаты — не засчитано</div>}
                     {r.mandatory === false && <div className="muted small">желательно</div>}
                     {r.needsCaveat && <div className="warn-text small">нужна оговорка</div>}
                   </td>
@@ -968,16 +973,15 @@ function Fact({ label, value }: { label: string; value: string | null }) {
 
 const MARK: Record<string, { cls: string; icon: string }> = {
   covered: { cls: 'hl-covered', icon: '✓' },
-  weak_gap: { cls: 'hl-weak', icon: '!' },
-  strong_gap: { cls: 'hl-strong', icon: '✕' },
-  stop: { cls: 'hl-stop', icon: '✕' },
+  caveat: { cls: 'hl-weak', icon: '!' },
+  refusal: { cls: 'hl-strong', icon: '✕' },
 };
 
 function Legend() {
   return (
     <p className="legend small">
-      <span className="hl-covered">✓ есть</span> <span className="hl-weak">! слабый гэп</span>{' '}
-      <span className="hl-strong">✕ сильный гэп</span> <span className="hl-stop">✕ стоп-фактор</span>
+      <span className="hl-covered">✓ покрыто</span> <span className="hl-weak">! оговорка</span>{' '}
+      <span className="hl-strong">✕ отказ</span>
       <span className="muted"> · обоснование — при наведении</span>
     </p>
   );

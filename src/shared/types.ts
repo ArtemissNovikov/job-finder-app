@@ -1,21 +1,40 @@
 import { DEFAULT_CONDITIONS } from './conditions.ts';
 import type { Conditions } from './conditions.ts';
+import { DEFAULT_ONBOARDING } from './setup.ts';
+import type { Onboarding, ResumeContacts, ResumeFileInfo } from './setup.ts';
+import type { Filter } from './filters.ts';
 import { DEFAULT_ROLE } from './role.ts';
 import type { Role } from './role.ts';
 import type { ResumeHeader } from './resume.ts';
-import type { SetupState } from './setup.ts';
 import type { ResumeStyle } from './resume-style.ts';
 // Типы, общие для сервера и интерфейса. Термины — глоссарий (docs/00).
 
-/** Вердикт анализа (06, MR-01): худший найденный уровень несоответствия. */
-export type Verdict = 'match' | 'weak_gap' | 'strong_gap' | 'stop';
+/** Вердикт (06 раздел 2, MR-01): по худшему уровню причин; считает приложение, а не модель. */
+export type Verdict = 'ok' | 'caveats' | 'no';
 
 export const VERDICT_LABEL: Record<Verdict, string> = {
-  match: 'Мэтч',
-  weak_gap: 'Слабый гэп',
-  strong_gap: 'Сильный гэп',
-  stop: 'Стоп-фактор',
+  ok: 'Подходит',
+  caveats: 'Подходит с оговорками',
+  no: 'Не подходит',
 };
+
+/** Вердикты от лучшего к худшему (06, MR-01). */
+export const VERDICTS: Verdict[] = ['ok', 'caveats', 'no'];
+
+/** Вердикты до 2026-11-25 — для старых записей и слов из прежних разговоров (06 раздел 2). */
+const FORMER_VERDICT: Record<string, Verdict> = { match: 'ok', weak_gap: 'caveats', strong_gap: 'no', stop: 'no' };
+
+/** Вердикт из строки: нынешнее значение или прежнее; иначе null. */
+export function toVerdict(value: unknown): Verdict | null {
+  if (typeof value !== 'string') return null;
+  if ((VERDICTS as string[]).includes(value)) return value as Verdict;
+  return FORMER_VERDICT[value] ?? null;
+}
+
+/** «Подходит» и «Подходит с оговорками»: вакансия «К решению», по ней пишутся сообщение и резюме (08 BR-01…BR-05, BR-08, RV-01). */
+export function isPositiveVerdict(verdict: Verdict | null | undefined): boolean {
+  return verdict === 'ok' || verdict === 'caveats';
+}
 
 /** Модель статусов — 08, раздел 9. */
 export type VacancyStatus =
@@ -48,6 +67,14 @@ export const STATUS_LABEL: Record<VacancyStatus, string> = {
 };
 
 /** Статусы после отклика: «Мои отклики» (08, раздел 3). */
+/** Куда вердикт кладёт вакансию: подходящие — «К решению», «Не подходит» — «Отсеянные» (BR-01…BR-05, BR-09). */
+export function verdictStatus(verdict: Verdict): VacancyStatus {
+  return isPositiveVerdict(verdict) ? 'to_decide' : 'rejected';
+}
+
+/** Перепроверяются по карте только «К решению» и «Отсеянные»; вакансии в работе — нет (08 ST-04). */
+export const RECHECK_STATUSES: VacancyStatus[] = ['to_decide', 'rejected'];
+
 export const ACTIVE_STATUSES: VacancyStatus[] = ['applied', 'ignored', 'reply', 'screen', 'tech', 'fit'];
 export const FINISHED_STATUSES: VacancyStatus[] = ['offer', 'declined'];
 /** Что соискатель может поставить вручную после отклика (ST-03). */
@@ -168,7 +195,11 @@ export interface ApplicationRow extends VacancyRow {
   updatedAt: string;
 }
 
-export type ReasonLevel = 'stop' | 'strong_gap' | 'weak_gap' | 'covered';
+/** Уровень причины (06 раздел 2): покрыто, оговорка, отказ. */
+export type ReasonLevel = 'refusal' | 'caveat' | 'covered';
+
+/** Вид отказа (06 раздел 2): по условию, по опыту, другая профессия. */
+export type RefusalKind = 'condition' | 'experience' | 'other_profession';
 
 export interface Reason {
   level: ReasonLevel;
@@ -186,18 +217,33 @@ export interface Reason {
   rationale?: string;
   /** Незнакомый домен: в отклике нужна оговорка (MR-11). */
   needsCaveat?: boolean;
+  /** 06 MR-14: отказ по условию, цитаты которого нет в тексте вакансии, — не засчитан: уровень причины — оговорка. */
+  uncounted?: boolean;
 }
 
 export type RequirementKind = 'domain' | 'tool' | 'skill' | 'role' | 'condition';
-export type Assessment = 'covered' | 'near' | 'far' | 'other_profession' | 'stop';
+export type Assessment = 'covered' | 'near' | 'far' | 'other_profession' | 'condition';
 
 export const ASSESSMENT_LABEL: Record<Assessment, string> = {
   covered: 'есть',
   near: 'близко',
   far: 'далеко',
   other_profession: 'другая профессия',
-  stop: 'стоп-фактор',
+  condition: 'отказ по условию',
 };
+
+/** 06 MR-01: вердикт — по худшему уровню причин; оговорки не суммируются (MR-02). */
+export function verdictOf(reasons: Pick<Reason, 'level'>[]): Verdict {
+  if (reasons.some((r) => r.level === 'refusal')) return 'no';
+  return reasons.some((r) => r.level === 'caveat') ? 'caveats' : 'ok';
+}
+
+/** Вид отказа у причины; у покрытого и оговорки — null. Отказ без оценки модели (язык, отсев) — по условию. */
+export function refusalKind(r: Pick<Reason, 'level' | 'assessment'>): RefusalKind | null {
+  if (r.level !== 'refusal') return null;
+  if (r.assessment === 'other_profession') return 'other_profession';
+  return r.assessment === 'far' ? 'experience' : 'condition';
+}
 
 /** Факты вакансии, которые извлекает агент (ADR 0004, поле `vacancy`). */
 export interface VacancyFacts {
@@ -308,6 +354,21 @@ export interface DuplicateRow {
   original: { vacancyId: number; title: string; company: string | null };
 }
 
+/** Карточка, отсеянная по названию до чтения текста (06 TR-09): не вакансия — строки в реестре и вердикта у неё нет. */
+export interface TitleDroppedRow {
+  sourceId: string;
+  externalId: string;
+  title: string;
+  company: string | null;
+  url: string | null;
+  /** «Не моя роль» или «не мой грейд». */
+  decision: 'drop_role' | 'drop_grade';
+  /** Роль и грейд, как их поняла модель. */
+  role: string | null;
+  grade: string | null;
+  decidedAt: string;
+}
+
 export interface SourceResult {
   sourceId: string;
   name: string;
@@ -317,8 +378,8 @@ export interface SourceResult {
   error: string | null;
   /** LinkedIn ждёт соискателя: нет сессии или проверка (08 UX-23) — не ошибка, а шаг соискателя. */
   needsLogin?: boolean;
-  /** Отсеяно по названию без страницы вакансии (06 TR-01, TR-02). */
-  ruleRejected?: number;
+  /** Карточек отсеяно по названию до чтения текста за эту проверку (06 TR-09). */
+  titleDropped?: number;
   /** Когда источник проверялся — заполняется при чтении последних результатов. */
   checkedAt?: string;
 }
@@ -328,16 +389,6 @@ export interface SourceProbe {
   ok: boolean | null;
   detail: string;
   at: string;
-}
-
-/** Сохранённый поиск LinkedIn Jobs (ADR 0014): ключевые слова × локация (geoId LinkedIn) × удалёнка. */
-export interface LinkedinSearch {
-  id: string;
-  label: string;
-  keywords: string;
-  geoId: string;
-  remote?: boolean;
-  enabled: boolean;
 }
 
 /** Состояние сбора LinkedIn для верхней строки и настроек (08 UX-23). */
@@ -373,7 +424,8 @@ export interface AppState {
   tasks: { working: number; ready: number };
   settings: Settings;
   /** Первичная настройка профиля: что заполнено и что осталось (08 TP-0). */
-  setup: SetupState;
+  /** Первичная настройка пройдена (25 FL-07): нет — показывается только экран настройки. */
+  setupPassed: boolean;
 }
 
 
@@ -390,11 +442,14 @@ export interface Settings {
   /** Какие источники опрашивать по «Проверить». */
   enabledSources: string[];
   /** Сохранённые поиски hirify; null — все активные. */
-  hirifyFeedIds: number[] | null;
+  /** Прежний выбор сохранённых поисков hirify — до фильтров; переводится в фильтры при первой сверке с аккаунтом и стирается. */
+  hirifyLegacyFeeds: number[] | 'all' | null;
   /** Не больше полных чтений вакансий hirify за одну проверку (дневной лимит — 1000). */
   hirifyMaxReads: number;
-  /** Сохранённые поиски LinkedIn Jobs (ADR 0014). */
-  linkedinSearches: LinkedinSearch[];
+  /** Фильтры источников — одна модель для LinkedIn и hirify (05 DS-09; 25 FL-05). */
+  filters: Filter[];
+  /** Вход в LinkedIn выполнен: ставится, когда окно входа закрылось со входом; снимается, когда LinkedIn попросил войти (25, раздел 3.3). */
+  linkedinLoggedIn: boolean;
   /** Не больше новых страниц вакансий LinkedIn за проверку (05 DS-08). */
   linkedinMaxReads: number;
   /** Предварительный отсев (06 раздел 9, PF-01): модель и effort. */
@@ -427,6 +482,12 @@ export interface Settings {
   role: Role;
   /** Шапка резюме по языкам (19 RS-05): в модель не передаётся (NFR-35). */
   resumeHeaders: { en: ResumeHeader | null; ru: ResumeHeader | null };
+  /** Действующее резюме файлом (25 UC-05, UC-06); null — не загружено. */
+  resumeFile: ResumeFileInfo | null;
+  /** Контакты, которые соискатель вписал или поправил руками: замена резюме их не перетирает (25 UC-06). */
+  contactsManual: (keyof ResumeContacts)[];
+  /** Первичная настройка: пройдена ли, шаги, частые требования (25, раздел 3.3). */
+  onboarding: Onboarding;
   /** Оформление резюме (19 RS-19); null — не выбрано, «Классическое». Правит только агент (resume_style_set). */
   resumeStyle: ResumeStyle | null;
   /** Модель сборки резюме (08 RV-04). */
@@ -453,10 +514,11 @@ export const DEFAULT_SETTINGS: Settings = {
   profileText: '',
   // 05 DS-10: у нового профиля источников нет — hirify включается сохранением ключа, LinkedIn — галочкой в «Настройки → Источники».
   enabledSources: [],
-  hirifyFeedIds: null,
+  hirifyLegacyFeeds: null,
   hirifyMaxReads: 50,
-  // ADR 0014: поиски LinkedIn — данные профиля; у нового профиля список пуст (20).
-  linkedinSearches: [],
+  // Фильтры — данные профиля; у нового профиля список пуст (20).
+  filters: [],
+  linkedinLoggedIn: false,
   linkedinMaxReads: 50,
   prefilterModel: 'haiku',
   prefilterEffort: 'low',
@@ -478,6 +540,9 @@ export const DEFAULT_SETTINGS: Settings = {
   conditions: DEFAULT_CONDITIONS,
   role: DEFAULT_ROLE,
   resumeHeaders: { en: null, ru: null },
+  resumeFile: null,
+  contactsManual: [],
+  onboarding: DEFAULT_ONBOARDING,
   resumeStyle: null,
   resumeModel: 'sonnet',
   resumeEffort: 'medium',
@@ -496,7 +561,6 @@ export interface SourceInfo {
 export interface HirifyStatus {
   hasKey: boolean;
   account: { plan: string; planExpiresAt: string | null; readsRemaining: number | null; requestsRemaining: number | null } | null;
-  feeds: { id: number; name: string; active: boolean; selected: boolean }[];
   error: string | null;
 }
 
@@ -505,7 +569,7 @@ export interface UsageSummary {
   hours: number;
   totalCostUsd: number;
   groups: {
-    kind: 'analysis' | 'prefilter' | 'message' | 'contacts' | 'agent' | 'probe' | 'resume' | 'review';
+    kind: 'analysis' | 'prefilter' | 'titles' | 'message' | 'contacts' | 'agent' | 'probe' | 'resume' | 'review';
     model: string;
     effort: string;
     calls: number;
@@ -530,16 +594,20 @@ export type AgentActionType =
   | 'story_set'
   | 'place_set'
   | 'resume_style_set'
-  | 'hirify_search_set'
-  | 'hirify_search_toggle'
+  | 'filters_set'
+  | 'filter_approve'
+  | 'map_fill'
+  | 'requirements_set'
+  | 'requirements_mark'
   | 'interview_set'
   | 'conditions_set'
+  | 'region_edit'
   | 'role_set'
   | 'resume_rules_set'
   | 'message_rules_set'
   | 'resume_build';
 
-export const IMMEDIATE_ACTIONS: AgentActionType[] = ['settings', 'disagree', 'recheck', 'resume_build'];
+export const IMMEDIATE_ACTIONS: AgentActionType[] = ['settings', 'disagree', 'recheck', 'resume_build', 'filter_approve'];
 
 export interface AgentProposal {
   id: number;
@@ -562,7 +630,8 @@ export interface AgentApplied {
 
 export interface ChatMessage {
   id: number;
-  role: 'user' | 'agent' | 'app';
+  /** event — действие соискателя щелчком или сброс фильтров на шаге настройки (25 FL-02). */
+  role: 'user' | 'agent' | 'app' | 'event';
   text: string;
   proposals: AgentProposal[];
   applied: AgentApplied[];
@@ -598,6 +667,11 @@ export const INTERVIEW_STAGES: InterviewStage[] = ['screen', 'tech', 'fit', 'man
 export const INTERVIEW_STAGE_LABEL: Record<InterviewStage, string> = { screen: 'Первичное', tech: 'Техническое', fit: 'Фит', manager: 'С менеджером', other: 'Другое' };
 /** Статус отклика, который ставит записанное интервью (IV-05): у «с менеджером» и «другого» статуса в воронке нет. */
 export const STAGE_STATUS: Partial<Record<InterviewStage, VacancyStatus>> = { screen: 'screen', tech: 'tech', fit: 'fit' };
+
+/** Чьих людей искать и под каким ключом хранить найденных (05 CR-10): компания вакансии, иначе клиент агентства. */
+export function contactCompany(card: Pick<VacancyCard, 'row' | 'details'>): string | null {
+  return card.row.company ?? card.details?.facts?.agencyClient ?? null;
+}
 
 /** Коротко, для календаря и списков: «Техническое», «С менеджером», своё название. */
 export function stageLabel(i: { stage: InterviewStage; stageName: string | null }): string {

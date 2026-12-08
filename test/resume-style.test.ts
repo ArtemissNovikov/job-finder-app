@@ -10,7 +10,6 @@ import * as agent from '../src/server/agent.ts';
 import { STYLE_PRESETS, nextStyle, styleCss, styleOf } from '../src/shared/resume-style.ts';
 import { analyzeDesign, getDesign, maskedFirstPage } from '../src/server/resume-design.ts';
 import { streamResult } from '../src/server/analysis/claude.ts';
-import { setupState } from '../src/server/setup.ts';
 
 /** Минимальный PDF с текстом по строкам (как в test/resume-file.test.ts). */
 function pdfOf(lines: string[]): Uint8Array {
@@ -110,7 +109,7 @@ test('ON-08: оформление из резюме — картинка ухо�
     hirifyKey: async () => null,
     wake: () => undefined,
     run: async (options) => {
-      prompts.push(readFileSync(options.systemPromptFile, 'utf8'));
+      prompts.push(options.systemPrompt!);
       return { kind: 'ok', stdout: JSON.stringify({ structured_output: replies.shift() }) };
     },
   };
@@ -121,11 +120,9 @@ test('ON-08: оформление из резюме — картинка ухо�
   const proposal = conv.conversation.messages.at(-1)!.proposals[0];
   assert.match(proposal.detail, /^Оформление резюме · .*Шрифт: Georgia — с засечками → Calibri — без засечек/);
   assert.equal(repo.getSettings(db).resumeStyle, null, '«сразу» стало предложением');
-  assert.equal(setupState(db, repo.getSettings(db), false).steps.find((s) => s.id === 'design')!.done, false);
 
   conv = (await agent.sendMessage(deps, null, 'да')) as Conv;
   assert.equal(repo.getSettings(db).resumeStyle!.font, 'calibri');
-  assert.equal(setupState(db, repo.getSettings(db), false).steps.find((s) => s.id === 'design')!.done, true, 'шаг «Резюме: пункты и оформление» сделан');
   await agent.undoEdit(deps, conv.conversation.messages.at(-1)!.applied[0].editId!);
   assert.equal(repo.getSettings(db).resumeStyle, null);
 });

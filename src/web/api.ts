@@ -1,8 +1,9 @@
 import type { ReviewBrief, ReviewView } from '../shared/review.ts';
-import type { InterviewStage } from '../shared/types.ts';
+import type { InterviewStage, TitleDroppedRow } from '../shared/types.ts';
 import type { ResumeDoc, ResumeHeader, ResumeView } from '../shared/resume.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
-import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
+import type { OnbStep, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
+import type { CountryAct } from './Countries.tsx';
 import type {
   ApplicationMessage,
   Conversation,
@@ -73,6 +74,8 @@ export const api = {
   card: (id: number) => request<VacancyCard>('GET', `/api/vacancies/${id}`),
   seen: (id: number) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/seen`),
   rejectedSeen: (ids: number[], seen = true) => request<{ ok: boolean }>('POST', '/api/rejected/seen', { ids, seen }),
+  titleDropped: () => request<TitleDroppedRow[]>('GET', '/api/title-dropped'),
+  restoreTitleDropped: (sourceId: string, externalId: string) => request<{ ok: boolean }>('POST', '/api/title-dropped/restore', { sourceId, externalId }),
   skip: (id: number) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/skip`),
   undo: (id: number) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/undo`),
   generateMessage: (id: number, format: MessageFormat, maxChars: number | null, wishes: string) =>
@@ -95,6 +98,22 @@ export const api = {
     request<ResumeUploadBrief>('POST', `/api/resume-upload?name=${encodeURIComponent(file.name)}`, new Blob([file], { type: 'application/octet-stream' })),
   confirmResume: (id: string, contacts: ResumeContacts, lang: 'en' | 'ru') =>
     request<Conversation>('POST', `/api/resume-upload/${id}/confirm`, { contacts, lang }, [429]),
+  // Фильтры источников (05 DS-09): включить, выключить, убрать; добавить и изменить — через агента.
+  toggleFilter: (id: string, enabled: boolean) => request<{ ok: boolean }>('PUT', `/api/filters/${id}`, { enabled }),
+  deleteFilter: (id: string) => request<{ ok: boolean }>('DELETE', `/api/filters/${id}`),
+  // Первичная настройка (22, разделы 4–5; 25): экран по шагам; каждый ответ — экран целиком.
+  onboarding: () => request<OnboardingView>('GET', '/api/onboarding'),
+  onbStep: (step: OnbStep) => request<OnboardingView>('POST', '/api/onboarding/step', { step }),
+  onbClose: (step: OnbStep) => request<OnboardingView & { finished: boolean }>('POST', '/api/onboarding/close', { step }),
+  onbSay: (step: OnbStep, text: string) => request<OnboardingView>('POST', '/api/onboarding/say', { step, text }),
+  onbRetry: (step: OnbStep) => request<OnboardingView>('POST', '/api/onboarding/retry', { step }),
+  onbResume: (id: string, contacts: ResumeContacts, lang: 'en' | 'ru') => request<OnboardingView>('POST', `/api/onboarding/resume/${id}/confirm`, { contacts, lang }),
+  onbDropUpload: (id: string) => request<{ ok: boolean }>('DELETE', `/api/onboarding/resume/${id}`),
+  onbGrade: (roleId: string, grade: string, fits: boolean) => request<OnboardingView>('POST', '/api/onboarding/grade', { roleId, grade, fits }),
+  onbCountry: (act: CountryAct) => request<OnboardingView>('POST', '/api/onboarding/countries', act),
+  onbApprove: (id: string, approved: boolean) => request<OnboardingView>('POST', `/api/onboarding/filters/${id}/approve`, { approved }),
+  onbRemoveFilter: (id: string) => request<OnboardingView>('DELETE', `/api/onboarding/filters/${id}`),
+  onbCheck: () => request<OnboardingView>('POST', '/api/onboarding/check'),
   clearChat: (vacancyId: number | null) => request<{ ok: boolean }>('DELETE', `/api/agent/${vacancyId ?? 'settings'}`),
   edits: () => request<EditRow[]>('GET', '/api/edits'),
   undoEdit: (id: number) => request<{ ok: boolean }>('POST', `/api/edits/${id}/undo`),

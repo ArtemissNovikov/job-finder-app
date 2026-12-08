@@ -5,6 +5,7 @@ import { INTERVIEW_STAGES, INTERVIEW_STAGE_LABEL, interviewTitle } from '../shar
 import type { ReviewBrief, ReviewNote, ReviewView, Turn } from '../shared/review.ts';
 import { GRADE_LABEL, dateFromName, decodeText } from '../shared/review.ts';
 import { zonedParts } from '../shared/time.ts';
+import { countOf } from '../shared/text.ts';
 import { api } from './api.ts';
 import { CalendarActions, when } from './Calendar.tsx';
 
@@ -13,11 +14,6 @@ import { CalendarActions, when } from './Calendar.tsx';
 
 const MAX_FILE = 3 * 1024 * 1024;
 
-function plural(n: number, one: string, few: string, many: string): string {
-  const d = n % 10;
-  const h = n % 100;
-  return `${n} ${d === 1 && h !== 11 ? one : d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many}`;
-}
 
 /** Файл транскрипта → текст; большой файл не читаем (IR-02). */
 async function readFile(file: File): Promise<{ fileName: string; text: string }> {
@@ -142,7 +138,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
           <div className="row-gap small">
             {brief?.speakers.map((s) => (
               <button key={s.name} disabled={busy} onClick={() => run(() => api.reviewMe(i.id, s.name))}>
-                {s.name} · {plural(s.turns, 'реплика', 'реплики', 'реплик')}
+                {s.name} · {countOf(s.turns, 'реплика', 'реплики', 'реплик')}
               </button>
             ))}
           </div>
@@ -206,8 +202,8 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
       {state === 'ready' && (
         <>
           <div className="small">
-            {plural(brief!.questions, 'вопрос', 'вопроса', 'вопросов')} ·{' '}
-            {brief!.weak ? <span className="grade-text weak">{plural(brief!.weak, 'слабый ответ', 'слабых ответа', 'слабых ответов')}</span> : 'слабых ответов нет'}
+            {countOf(brief!.questions, 'вопрос', 'вопроса', 'вопросов')} ·{' '}
+            {brief!.weak ? <span className="grade-text weak">{countOf(brief!.weak, 'слабый ответ', 'слабых ответа', 'слабых ответов')}</span> : 'слабых ответов нет'}
             <span className="muted">{loose}</span>
           </div>
           <div className="row-gap small">
@@ -513,7 +509,7 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
       const first = hidden[0].n;
       out.push(
         <button key={`gap-${first}`} className="turn-gap" onClick={() => setOpened(new Set(opened).add(first))}>
-          … ещё {plural(hidden.length, 'реплика', 'реплики', 'реплик')}
+          … ещё {countOf(hidden.length, 'реплика', 'реплики', 'реплик')}
         </button>,
       );
       hidden = [];
@@ -591,7 +587,7 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
         view.durationSec ? `запись ${clock(view.durationSec)}` : null,
         view.myShare !== null ? `вы говорили ${view.myShare}% времени` : null,
         view.fileName,
-        plural(view.turns.length, 'реплика', 'реплики', 'реплик'),
+        countOf(view.turns.length, 'реплика', 'реплики', 'реплик'),
       ].filter(Boolean)
     : [];
 

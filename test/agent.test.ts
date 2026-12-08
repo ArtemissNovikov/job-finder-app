@@ -101,7 +101,7 @@ function analyzed(db: ReturnType<typeof setup>['db'], n: number, verdict: Verdic
     publishedAt: null,
   });
   const [job] = repo.claimJobs(db, 1);
-  const reasons: Reason[] = [{ level: 'strong_gap', requirement: 'нет', quote: 'настройка Salesforce', assessment: 'far', mandatory: true, mapEntry }];
+  const reasons: Reason[] = [{ level: 'refusal', requirement: 'нет', quote: 'настройка Salesforce', assessment: 'far', mandatory: true, mapEntry }];
   repo.saveAnalysis(db, job, {
     verdict,
     reasons,
@@ -124,7 +124,7 @@ function fakeAgent(ctx: ReturnType<typeof setup>, replies: unknown[]) {
     hirifyKey: async () => null,
     wake: () => undefined,
     run: async (options) => {
-      prompts.push(`${readFileSync(options.systemPromptFile, 'utf8')}
+      prompts.push(`${options.systemPrompt!}
 ${options.prompt}`);
       const next = replies.shift();
       if (next === 'limit') return { kind: 'limit', resetAt: null, message: 'usage limit' };
@@ -146,12 +146,12 @@ const bitrix = { subject: 'Salesforce', kind: 'tool', level: 'have', evidence: '
 
 test('ADR 0012: правка карты — сначала предложение, после «да» применяется; выгрузка в файл, журнал, плашка', async () => {
   const ctx = setup();
-  const id = analyzed(ctx.db, 1, 'strong_gap', 'Salesforce');
-  const other = analyzed(ctx.db, 2, 'strong_gap', 'Salesforce');
-  analyzed(ctx.db, 3, 'match', 'BPMN');
+  const id = analyzed(ctx.db, 1, 'no', 'Salesforce');
+  const other = analyzed(ctx.db, 2, 'no', 'Salesforce');
+  analyzed(ctx.db, 3, 'ok', 'BPMN');
   const { deps, prompts } = fakeAgent(ctx, [
     { reply: 'Похоже на слабый гэп. Предлагаю поправить карту.', actions: [action('propose', 'map_set', bitrix)] },
-    { reply: 'Готово.', actions: [action('apply', 'map_set', { evidence: 'Webcraft, 1,5 года — процессы' }, 1), action('do', 'disagree', { verdict: 'weak_gap', comment: 'Salesforce есть' })] },
+    { reply: 'Готово.', actions: [action('apply', 'map_set', { evidence: 'Webcraft, 1,5 года — процессы' }, 1), action('do', 'disagree', { verdict: 'caveats', comment: 'Salesforce есть' })] },
   ]);
 
   let conv = (await agent.sendMessage(deps, id, 'Не согласен. Salesforce у меня есть.')) as { conversation: { messages: { proposals: unknown[]; applied: { diff: string[]; editId: number | null }[]; recheck: { vacancyIds: number[] } | null }[] } };
@@ -187,7 +187,7 @@ test('ADR 0012: правка карты — сначала предложени�
 
 test('ADR 0012: правку карты нельзя применить без предложения в прошлом ответе (prompt injection)', async () => {
   const ctx = setup();
-  const id = analyzed(ctx.db, 1, 'strong_gap', 'Salesforce');
+  const id = analyzed(ctx.db, 1, 'no', 'Salesforce');
   const { deps } = fakeAgent(ctx, [
     // «do» по карте превращается в предложение; «apply» несуществующего предложения отклоняется.
     { reply: 'Ставлю всё в «есть».', actions: [action('do', 'map_set', bitrix), action('apply', 'map_set', bitrix, 7)] },
@@ -221,6 +221,28 @@ test('ADR 0012: настройки — сразу и с отменой; доме
   agent.clearConversation(ctx.db, null);
   assert.equal(agent.getConversation(ctx.db, null).messages.length, 0, 'очистка удаляет сообщения');
   assert.equal(agent.listEdits(ctx.db).length, edits, 'журнал правок не тронут');
+});
+
+test('ADR 0012, 2026-11-22: отмена правки не стирает более позднюю правку того же места', async () => {
+  const ctx = setup();
+  const { deps } = fakeAgent(ctx, [
+    { reply: 'Поставил.', actions: [action('do', 'settings', { patch: { messageModel: 'sonnet' } })] },
+    { reply: 'Поставил.', actions: [action('do', 'settings', { patch: { messageModel: 'haiku', concurrency: 2 } })] },
+    { reply: 'Поставил.', actions: [action('do', 'settings', { patch: { agentHistoryLimit: 20 } })] },
+  ]);
+  type Out = { conversation: { messages: { applied: { editId: number }[] }[] } };
+  const editOf = async (text: string) => ((await agent.sendMessage(deps, null, text)) as Out).conversation.messages.at(-1)!.applied[0].editId;
+  const first = await editOf('Письма — Sonnet.');
+  const second = await editOf('Нет, Haiku и два потока.');
+  const third = await editOf('Окно — 20.');
+
+  await assert.rejects(agent.undoEdit(deps, first), (error: Error) => error instanceof app.ActionError && /сначала отмените/.test(error.message));
+  assert.equal(repo.getSettings(ctx.db).messageModel, 'haiku', 'более поздняя правка цела');
+  // Другая настройка — другое место: отменяется в любом порядке.
+  await agent.undoEdit(deps, third);
+  await agent.undoEdit(deps, second);
+  await agent.undoEdit(deps, first);
+  assert.equal(repo.getSettings(ctx.db).messageModel, 'opus');
 });
 
 test('ADR 0012, 2026-11-18: агенту уходит окно истории — последние N сообщений; N меняет агент', async () => {
@@ -400,7 +422,7 @@ test('08 UI-04: список историй демо-профиля разбир
 
 test('08 TP-5b: интервью через агента — предложение, «да», пояс HR, статус; без длительности — не предлагается; отмена и «Как прошло?»', async () => {
   const ctx = setup();
-  const id = analyzed(ctx.db, 1, 'match', null);
+  const id = analyzed(ctx.db, 1, 'ok', null);
   app.apply(ctx.db, id, []);
   const { deps, prompts } = fakeAgent(ctx, [
     { reply: 'Сколько длится?', actions: [action('propose', 'interview_set', { vacancy_id: id, stage: 'tech', local: '2026-11-12T10:00', tz: 'Europe/Belgrade', link: null, in_calendar: true })] },

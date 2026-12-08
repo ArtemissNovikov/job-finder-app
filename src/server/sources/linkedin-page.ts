@@ -1,6 +1,8 @@
 // Разбор страниц LinkedIn Jobs (ADR 0014, 07 П-6c). Вёрстка LinkedIn меняется часто (R-06) — весь разбор здесь.
 // Функции для page.evaluate выполняются в браузере: без замыканий на код сервера.
 
+import type { FilterLevel } from '../../shared/filters.ts';
+
 export interface JobCard {
   id: string;
   title: string;
@@ -9,9 +11,19 @@ export interface JobCard {
   posted: string | null;
 }
 
-export const searchUrl = (search: { keywords: string; geoId: string; remote?: boolean }, tpr: string, start: number) =>
+/**
+ * Уровень «Experience level» в адресе выдачи — параметр f_SAL (05 DS-09). Коды — внутренние номера LinkedIn, сняты пробой
+ * 2026-12-08 (07, «Грейд в запросе LinkedIn»); прежний f_E выдача не принимает. Другие уровни: Senior 277001,
+ * Manager 278001, Director 272003, Executive 279001.
+ */
+const LEVEL_SAL: Record<FilterLevel, string> = { entry: 'f_SA_id_227001:276001' };
+
+export const searchUrl = (search: { keywords: string; geoId: string; remote?: boolean; level?: FilterLevel | null }, tpr: string, start: number) =>
   `https://www.linkedin.com/jobs/search-results/?keywords=${encodeURIComponent(search.keywords)}&geoId=${search.geoId}` +
-  `&f_TPR=${tpr}&sortBy=DD${search.remote ? '&f_WT=2' : ''}${start ? `&start=${start}` : ''}`;
+  `&f_TPR=${tpr}&sortBy=DD${search.remote ? '&f_WT=2' : ''}${search.level ? `&f_SAL=${encodeURIComponent(LEVEL_SAL[search.level])}` : ''}${start ? `&start=${start}` : ''}`;
+
+/** LinkedIn принял уровень: после загрузки он остался в адресе. Убрал — фильтр молча стал общим. */
+export const levelKept = (url: string, level: FilterLevel | null | undefined): boolean => !level || new URL(url).searchParams.get('f_SAL') === LEVEL_SAL[level];
 
 export const jobUrl = (id: string) => `https://www.linkedin.com/jobs/view/${id}/`;
 

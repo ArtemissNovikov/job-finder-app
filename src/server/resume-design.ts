@@ -1,11 +1,10 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { Db } from './db.ts';
 import * as repo from './repo.ts';
 import { STYLE_FONTS, STYLE_PRESETS, nextStyle } from '../shared/resume-style.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
-import { hashText } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import { log } from './log.ts';
 
@@ -149,13 +148,11 @@ export async function analyzeDesign(
     return null;
   }
   const settings = repo.getSettings(db);
-  const systemPromptFile = join(sandboxDir, '..', `design-system-prompt-${hashText(INSTRUCTIONS)}.txt`);
-  writeFileSync(systemPromptFile, INSTRUCTIONS, 'utf8');
   const run = await (options.run ?? runClaude)({
     command: options.command ?? 'claude',
     sandboxDir,
     timeoutMs: 180_000,
-    systemPromptFile,
+    systemPrompt: INSTRUCTIONS,
     schema: STYLE_SCHEMA,
     settings: { claudeModel: settings.resumeModel, claudeEffort: settings.resumeEffort },
     prompt: 'Опиши оформление этой страницы резюме параметрами по схеме.',

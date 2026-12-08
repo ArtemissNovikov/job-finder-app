@@ -5,5 +5,8 @@ test-results/
 playwright-report/
 .env
 
+# Служебные файлы Finder на macOS: вид папки, к проекту не относятся
+.DS_Store
+
 # Профиль соискателя — личные данные: живёт в папке данных приложения (docs/20)
 docs/profile/

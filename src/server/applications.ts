@@ -13,8 +13,9 @@ import type {
   VacancyStatus,
   Verdict,
 } from '../shared/types.ts';
-import { ACTIVE_STATUSES, AFTER_APPLY_STATUSES, FINISHED_STATUSES, VERDICT_LABEL } from '../shared/types.ts';
-import { getAnalysisDetails, queryVacancies } from './repo.ts';
+import { ACTIVE_STATUSES, AFTER_APPLY_STATUSES, FINISHED_STATUSES, RECHECK_STATUSES, VERDICT_LABEL, verdictStatus } from '../shared/types.ts';
+import { getAnalysisDetails, getSettings, queryVacancies } from './repo.ts';
+import { daysSince, ddmm } from '../shared/time.ts';
 import { normalizeCompany, normalizeText } from './dedup.ts';
 import { mapHashOf } from './profile.ts';
 import { interviewsOf } from './interviews.ts';
@@ -70,19 +71,18 @@ export function skip(db: Db, id: number): void {
 
 /**
  * BR-09: несогласие с вердиктом — в журнал. Если статус системный, вакансия переезжает:
- * мэтч или слабый гэп → «К решению», сильный гэп или стоп-фактор → «Отсеянные», группа «Отсеяно вами».
+ * «Подходит» или «Подходит с оговорками» → «К решению», «Не подходит» → «Отсеянные», группа «Отсеяно вами».
  */
 export function disagree(db: Db, id: number, correct: Verdict, comment: string | null): { moved: boolean } {
   const v = vacancy(db, id);
   if (!(correct in VERDICT_LABEL)) throw new ActionError('неизвестный вердикт');
-  const moves = v.status_owner === 'system' && (v.status === 'to_decide' || v.status === 'rejected');
+  const moves = v.status_owner === 'system' && RECHECK_STATUSES.includes(v.status);
   transaction(db, () => {
     db.prepare(
       'INSERT INTO disagreements (vacancy_id, system_verdict, correct_verdict, comment, created_at) VALUES (?, ?, ?, ?, ?)',
     ).run(id, v.verdict, correct, comment, now());
     if (moves) {
-      const target: VacancyStatus = correct === 'match' || correct === 'weak_gap' ? 'to_decide' : 'rejected';
-      setUserStatus(db, id, target, `не согласен: правильный вердикт — ${VERDICT_LABEL[correct]}`);
+      setUserStatus(db, id, verdictStatus(correct), `не согласен: правильный вердикт — ${VERDICT_LABEL[correct]}`);
     }
   });
   return { moved: moves };
@@ -103,8 +103,8 @@ export function undoLastStatus(db: Db, id: number): void {
     if (last.note?.startsWith('не согласен')) {
       db.prepare('DELETE FROM disagreements WHERE id = (SELECT MAX(id) FROM disagreements WHERE vacancy_id = ?)').run(id);
     }
-    // Отмена отклика убирает и то, что записал шаг «Я откликнулся»: контакты, канал, время контакта.
-    if (last.status === 'applied' && (previous.status === 'to_decide' || previous.status === 'skipped')) {
+    // Отмена отклика убирает и то, что записал шаг «Я откликнулся» или ручной перевод в отклик: контакты, канал, время контакта.
+    if (AFTER_APPLY_STATUSES.includes(last.status) && !AFTER_APPLY_STATUSES.includes(previous.status)) {
       db.prepare('DELETE FROM contacts WHERE vacancy_id = ? AND created_at >= ?').run(id, last.at);
       db.prepare('UPDATE vacancies SET channel = NULL, last_contact_at = NULL WHERE id = ?').run(id);
     }
@@ -148,15 +148,20 @@ export function channelOf(publisher: string | null | undefined): Channel | null 
   return null;
 }
 
+/** Начало отклика: момент контакта — от него «Без ответа» и таймер «Игнора» (CR-07); канал — по публикатору (D-10). */
+function startApplication(db: Db, id: number, at: string): void {
+  const channel = channelOf(getAnalysisDetails(db, id)?.facts?.publisher);
+  db.prepare('UPDATE vacancies SET channel = ?, last_contact_at = ? WHERE id = ?').run(channel, at, id);
+}
+
 /** Шаг «Я откликнулся»: статус «Отклик», кому написали (CR-01); канал — по публикатору (D-10). */
 export function apply(db: Db, id: number, contacts: NewContact[]): void {
   const v = vacancy(db, id);
   if (v.status !== 'to_decide' && v.status !== 'skipped') throw new ActionError('отклик возможен из «К решению» или «Пропущена»');
-  const channel = channelOf(getCard(db, id).details?.facts?.publisher);
   transaction(db, () => {
     const at = now();
     insertContacts(db, id, contacts, at);
-    db.prepare('UPDATE vacancies SET channel = ?, last_contact_at = ? WHERE id = ?').run(channel, at, id);
+    startApplication(db, id, at);
     setUserStatus(db, id, 'applied', null, at);
   });
 }
@@ -178,13 +183,20 @@ export function addContact(db: Db, id: number, contact: NewContact): void {
   });
 }
 
-/** Ручная смена статуса после отклика (ST-03): любой этап, в том числе исправление ошибки. */
+/**
+ * Ручная смена статуса (ST-03): любой этап, в том числе исправление ошибки. Из статуса до отклика сразу в «Отклик»
+ * или дальше — как «Я откликнулся» без контактов: иначе нет времени контакта и не идёт таймер «Игнора».
+ */
 export function setStatus(db: Db, id: number, status: VacancyStatus, note: string | null = null): void {
-  vacancy(db, id);
+  const v = vacancy(db, id);
   if (!AFTER_APPLY_STATUSES.includes(status) && status !== 'skipped' && status !== 'to_decide') {
     throw new ActionError('такой статус вручную не ставится');
   }
-  transaction(db, () => setUserStatus(db, id, status, note));
+  transaction(db, () => {
+    const at = now();
+    if (AFTER_APPLY_STATUSES.includes(status) && !AFTER_APPLY_STATUSES.includes(v.status)) startApplication(db, id, at);
+    setUserStatus(db, id, status, note, at);
+  });
 }
 
 /** «Отклик» → «Игнор» через 14 дней без ответа с последнего контакта — единственный системный переход после отклика (ST-01). */
@@ -284,8 +296,10 @@ export function applyWarnings(db: Db, id: number, contactValues: string[] = []):
         )
         .all(id, ...AFTER_APPLY_STATUSES) as { id: number; title: string; company: string; applied_at: string | null }[]
     ).filter((o) => normalizeCompany(o.company) === key);
+    const tz = getSettings(db).timeZone;
     for (const o of others) {
-      const date = o.applied_at ? ` от ${o.applied_at.slice(8, 10)}.${o.applied_at.slice(5, 7)}` : '';
+      // Дата — в поясе соискателя: время хранится в UTC, около полуночи день другой.
+      const date = o.applied_at ? ` от ${ddmm(new Date(o.applied_at), tz)}` : '';
       warnings.push({ kind: 'company', text: `В ${o.company} уже есть ваш отклик${date}: «${o.title}».` });
     }
   }
@@ -343,7 +357,7 @@ export function getCard(db: Db, id: number): VacancyCard {
 function recheckState(db: Db, id: number, status: VacancyStatus): { mapChanged: boolean; rechecking: boolean } {
   const job = db.prepare('SELECT state FROM jobs WHERE vacancy_id = ?').get(id) as { state: string } | undefined;
   const rechecking = job?.state === 'pending' || job?.state === 'running';
-  if (status !== 'to_decide' && status !== 'rejected') return { mapChanged: false, rechecking };
+  if (!RECHECK_STATUSES.includes(status)) return { mapChanged: false, rechecking };
   const last = db.prepare("SELECT map_hash FROM analyses WHERE vacancy_id = ? AND analyzer = 'claude' ORDER BY id DESC LIMIT 1").get(id) as
     | { map_hash: string | null }
     | undefined;
@@ -357,7 +371,7 @@ export function recheck(db: Db, ids: number[]): number[] {
   transaction(db, () => {
     for (const id of new Set(ids)) {
       const v = db.prepare('SELECT status FROM vacancies WHERE id = ?').get(id) as { status: VacancyStatus } | undefined;
-      if (!v || (v.status !== 'to_decide' && v.status !== 'rejected')) continue;
+      if (!v || !RECHECK_STATUSES.includes(v.status)) continue;
       db.prepare(
         `INSERT INTO jobs (vacancy_id, state, attempts, next_attempt_at, created_at, updated_at) VALUES (?, 'pending', 0, ?, ?, ?)
          ON CONFLICT(vacancy_id) DO UPDATE SET state = 'pending', attempts = 0, last_error = NULL, next_attempt_at = excluded.next_attempt_at,
@@ -384,7 +398,7 @@ export function listApplications(db: Db, filter: ApplicationFilter, query: strin
     ...row,
     contacts: contactsOf(db, row.id),
     daysWithoutReply:
-      row.status === 'applied' && row.lastContactAt ? Math.floor((Date.now() - Date.parse(row.lastContactAt)) / DAY_MS) : null,
+      row.status === 'applied' && row.lastContactAt ? daysSince(row.lastContactAt) : null,
   }));
   const q = query.trim();
   if (q) {

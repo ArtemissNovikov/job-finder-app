@@ -1,9 +1,11 @@
-import { withConditions } from '../../shared/conditions.ts';
+import { extractConditionsBlock, withConditions } from '../../shared/conditions.ts';
 import { withRole } from '../../shared/role.ts';
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { Assessment, MapProposal, Reason, ReasonLevel, VacancyFacts, Verdict } from '../../shared/types.ts';
+import type { Assessment, MapProposal, Reason, ReasonLevel, VacancyFacts } from '../../shared/types.ts';
+import { verdictOf } from '../../shared/types.ts';
 import type { Analyzer, AnalysisInput, AnalysisOutcome, AnalysisVersions } from './types.ts';
 import type { Db } from '../db.ts';
 import { hashText, listProximityMap, renderProximityMap } from '../profile.ts';
@@ -12,22 +14,20 @@ import type { CallKind, CallRecord } from '../usage.ts';
 
 // Анализ через `claude -p` под подпиской (07, ADR 0005, NFR-30): без инструментов, в чистом окружении,
 // из пустой папки, без MCP-серверов и навыков пользователя; промпт — через stdin, системный — файлом.
-// Контракт — ADR 0004, пересмотр 2026-10-27: агент оценивает только требования. В системном промпте —
-// памятка из 06 (раздел 8) и карта близости; условия отбирают фильтры hirify. Ответ — по схеме ниже,
-// сокращённой 2026-10-28 (ADR 0004): короткие цитаты, номер записи карты, обоснование только у гэпов.
+// Контракт — ADR 0004 с пересмотрами. В системном промпте — памятка (`rules/vacancy.md`) с условиями и ролью
+// соискателя и карта близости. Ответ — по схеме ниже: короткие цитаты, номер записи карты, обоснование только
+// у непокрытых. Вердикта в ответе нет: его считает приложение по оценкам (06 MR-01, пересмотр 2026-11-29).
 
-const VERDICTS = ['match', 'weak_gap', 'strong_gap', 'stop'] as const;
-const ASSESSMENTS = ['covered', 'near', 'far', 'other_profession', 'stop'] as const;
+const ASSESSMENTS = ['covered', 'near', 'far', 'other_profession', 'condition'] as const;
 
 const nullableString = { type: ['string', 'null'] };
 
 export const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['verdict', 'summary', 'vacancy', 'requirements', 'map_proposals'],
+  required: ['summary', 'vacancy', 'requirements', 'map_proposals'],
   properties: {
-    verdict: { type: 'string', enum: [...VERDICTS] },
-    summary: { type: 'string', description: 'Одна фраза по-русски: главная причина вердикта' },
+    summary: { type: 'string', description: 'Одна фраза по-русски: главное о вакансии — чем подходит или почему нет' },
     vacancy: {
       type: 'object',
       additionalProperties: false,
@@ -141,7 +141,9 @@ export function buildUserPrompt(input: AnalysisInput): string {
   return `<vacancy>\nНазвание: ${input.title}\nКомпания: ${input.company ?? 'Неизвестно'}\n${hints}\n${input.description}\n</vacancy>`;
 }
 
-const LIMIT_PATTERN = /hit your (session|weekly|opus) limit|usage limit|rate.?limit|429/i;
+// «429» — только отдельным числом (код ответа): внутри номера запроса или «4290 tokens» это не лимит,
+// а лимит без времени сброса ставит анализ на паузу до «Продолжить» (LM-02).
+const LIMIT_PATTERN = /hit your (session|weekly|opus) limit|usage limit|rate.?limit|\b429\b/i;
 
 /** Время сброса из сообщения о лимите, например «resets 3:45pm» (LM-02). Формат в -p ещё не подтверждён (07). */
 export function parseResetTime(message: string, now = new Date()): Date | null {
@@ -168,12 +170,12 @@ interface RawRequirement {
   needs_caveat: boolean;
 }
 
-/** Уровень требования для подсветки и группировки: как требование влияет на вердикт (06, раздел 2). */
+/** Уровень причины: как требование влияет на вердикт (06 раздел 2). Непокрытое желательное — всегда оговорка. */
 function levelOf(r: RawRequirement): ReasonLevel {
   if (r.assessment === 'covered') return 'covered';
-  if (r.assessment === 'stop') return 'stop';
-  if (!r.mandatory) return 'weak_gap';
-  return r.assessment === 'near' ? 'weak_gap' : 'strong_gap';
+  if (r.assessment === 'condition') return 'refusal';
+  if (!r.mandatory) return 'caveat';
+  return r.assessment === 'near' ? 'caveat' : 'refusal';
 }
 
 export type RunResult =
@@ -188,11 +190,34 @@ export function setCallRecorder(recorder: ((call: CallRecord) => void) | null): 
   callRecorder = recorder;
 }
 
+/** Файлы системной инструкции рядом с песочницей: свой на каждый вызов, живут только на время вызова (20, 2026-11-22). */
+const SYSTEM_PROMPT_FILE = /^[a-z-]*system-prompt-[\w-]+\.txt$/;
+
+/** Остатки инструкций в папке данных — от прежних версий (имя по хешу, не удалялись) и от сбоя посреди вызова. */
+export function cleanSystemPrompts(dataDir: string): number {
+  let removed = 0;
+  let names: string[];
+  try {
+    names = readdirSync(dataDir);
+  } catch {
+    return 0;
+  }
+  for (const name of names) {
+    if (!SYSTEM_PROMPT_FILE.test(name)) continue;
+    rmSync(join(dataDir, name), { force: true });
+    removed++;
+  }
+  return removed;
+}
+
 export function runClaude(options: {
   command: string;
   sandboxDir: string;
   timeoutMs: number;
-  systemPromptFile: string;
+  /** Системная инструкция текстом: на время вызова — во временный файл рядом с песочницей, после вызова файл удаляется. */
+  systemPrompt?: string;
+  /** Готовый файл инструкции — у проб из scripts/; приложение передаёт `systemPrompt`. */
+  systemPromptFile?: string;
   schema: object;
   settings: { claudeModel: string; claudeEffort: string };
   prompt: string;
@@ -203,10 +228,20 @@ export function runClaude(options: {
   label?: { kind: CallKind; vacancyId?: number | null };
 }): Promise<RunResult> {
   const stream = !!options.images?.length;
-  const args = buildArgs(options.settings, options.systemPromptFile, options.schema, options.tools, stream);
+  // Свой файл на вызов: параллельные вызовы не перезаписывают и не удаляют инструкцию друг друга.
+  const tempPrompt = options.systemPrompt !== undefined ? join(options.sandboxDir, '..', `system-prompt-${randomUUID()}.txt`) : null;
+  const systemPromptFile = tempPrompt ?? options.systemPromptFile;
+  if (!systemPromptFile) return Promise.resolve({ kind: 'error', message: 'нет системной инструкции для claude' });
+  if (tempPrompt) writeFileSync(tempPrompt, options.systemPrompt!, 'utf8');
+  const args = buildArgs(options.settings, systemPromptFile, options.schema, options.tools, stream);
   const started = Date.now();
   return new Promise<RunResult>((resolveRun) => {
+    let settled = false;
     const resolve = (result: RunResult) => {
+      // Сбой запуска даёт и «error», и «close»: итог и расход — один раз.
+      if (settled) return;
+      settled = true;
+      if (tempPrompt) rmSync(tempPrompt, { force: true });
       if (callRecorder && options.label) {
         try {
           callRecorder({
@@ -306,28 +341,30 @@ export function parseCliOutput(stdout: string, input: AnalysisInput, model: stri
   if (read.kind !== 'ok') return read;
   const output = read.output as
     | {
-        verdict?: string;
         summary?: string;
         vacancy?: Record<string, string | null>;
         requirements?: RawRequirement[];
         map_proposals?: MapProposal[];
       }
     | undefined;
-  if (!output || !VERDICTS.includes(output.verdict as Verdict) || !Array.isArray(output.requirements)) {
+  if (!output || !Array.isArray(output.requirements) || output.requirements.some((r) => !ASSESSMENTS.includes(r?.assessment))) {
     return { kind: 'error', message: 'нет structured_output по схеме' };
   }
 
-  // MR-08: цитата должна быть в тексте вакансии; нет — у требования нет подсветки, вердикт не меняется.
-  const haystack = normalizeQuote(`${input.title}\n${input.description}`);
+  // MR-08: цитата должна быть в тексте вакансии; нет — у требования нет подсветки.
   const reasons: Reason[] = output.requirements.map((r) => {
     const mapEntry = typeof r.map_entry === 'number' ? (mapSubjects[r.map_entry - 1] ?? null) : null;
     // У покрытых требований обоснования нет — его заменяет запись карты (MR-08, 2026-10-28).
     const rationale = String(r.rationale ?? '').trim() || (mapEntry ? 'есть в карте' : 'есть');
+    const quoteFound = quoteInVacancy(input, String(r.quote));
+    // 06 MR-14: отказ по условию — факт из текста. Цитаты в тексте нет — отказ не засчитан: причина остаётся оговоркой с пометкой.
+    const uncounted = r.assessment === 'condition' && !quoteFound;
     return {
-      level: levelOf(r),
+      level: uncounted ? 'caveat' : levelOf(r),
       requirement: rationale,
       quote: String(r.quote),
-      quoteFound: haystack.includes(normalizeQuote(String(r.quote))),
+      quoteFound,
+      ...(uncounted ? { uncounted: true } : {}),
       mandatory: Boolean(r.mandatory),
       assessment: r.assessment,
       mapEntry,
@@ -355,7 +392,8 @@ export function parseCliOutput(stdout: string, input: AnalysisInput, model: stri
   };
   return {
     kind: 'ok',
-    verdict: output.verdict as Verdict,
+    // 06 MR-01: вердикт считает приложение по уровням причин — модель его не выбирает.
+    verdict: verdictOf(reasons),
     reasons,
     model,
     details: { summary: output.summary ?? null, facts, mapProposals: output.map_proposals ?? [] },
@@ -363,7 +401,15 @@ export function parseCliOutput(stdout: string, input: AnalysisInput, model: stri
   };
 }
 
-/** Сравнение цитат без учёта регистра и пробелов: агент может склеить строки или убрать двойной пробел. */
+/**
+ * Цитата есть в названии или тексте вакансии (MR-08, 06 PF-03) — без учёта регистра и пробелов: модель может склеить строки
+ * или убрать двойной пробел. `prefix` — сверять только начало цитаты: длинную цитату модель иногда обрывает.
+ */
+export function quoteInVacancy(input: Pick<AnalysisInput, 'title' | 'description'>, quote: string, prefix?: number): boolean {
+  const wanted = normalizeQuote(quote).slice(0, prefix);
+  return wanted !== '' && normalizeQuote(`${input.title}\n${input.description}`).includes(wanted);
+}
+
 function normalizeQuote(text: string): string {
   return text.toLowerCase().replace(/\s+/g, ' ').trim();
 }
@@ -387,21 +433,22 @@ export function createClaudeAnalyzer(options: ClaudeAnalyzerOptions): Analyzer {
       if (entries.length === 0) {
         return Promise.resolve({ kind: 'error', message: 'карта близости пуста — дополните её в разговоре с агентом (Настройки → Профиль)' });
       }
-      let memo: string | null;
+      let rules: string;
       try {
-        memo = extractMemo(readFileSync(rulesPath, 'utf8'));
+        rules = readFileSync(rulesPath, 'utf8');
       } catch (error) {
         return Promise.resolve({ kind: 'error', message: `не прочитаны правила rules/vacancy.md: ${(error as Error).message}` });
       }
+      const memo = extractMemo(rules);
       if (!memo) return Promise.resolve({ kind: 'error', message: 'в rules/vacancy.md не найдена памятка анализа' });
+      const conditionsBlock = extractConditionsBlock(rules);
+      if (!conditionsBlock) return Promise.resolve({ kind: 'error', message: 'в rules/vacancy.md не найден блок условий (06 CN-03)' });
       const map = renderProximityMap(entries, true);
       const mapSubjects = entries.map((e) => e.subject);
-      // 06 CN-03, RL-03: условия и роль соискателя — из настроек профиля.
-      const filled = withRole(withConditions(memo, settings.conditions), settings.role);
+      // 06 CN-03, RL-03: блок условий — тот же, что у отсева; условия и роль соискателя — из настроек профиля.
+      const filled = withRole(withConditions(memo, settings.conditions, conditionsBlock), settings.role);
       const systemPrompt = buildSystemPrompt(filled, map, settings.profileText);
       // Файл по хешу содержимого: параллельные вызовы не перезаписывают промпт друг другу.
-      const systemPromptFile = join(sandboxDir, '..', `analysis-system-prompt-${hashText(systemPrompt)}.txt`);
-      writeFileSync(systemPromptFile, systemPrompt, 'utf8');
       const versions: AnalysisVersions = {
         promptHash: hashText(INSTRUCTIONS + JSON.stringify(SCHEMA)),
         rulesHash: hashText(filled),
@@ -412,7 +459,7 @@ export function createClaudeAnalyzer(options: ClaudeAnalyzerOptions): Analyzer {
         command,
         sandboxDir,
         timeoutMs,
-        systemPromptFile,
+        systemPrompt,
         schema: SCHEMA,
         settings,
         prompt: buildUserPrompt(input),

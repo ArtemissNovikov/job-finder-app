@@ -341,6 +341,46 @@ const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+  // 17 — три вердикта вместо четырёх (06 раздел 2, 2026-11-25): мэтч → ok, слабый гэп → caveats, сильный гэп и стоп-фактор → no;
+  // уровни причин: stop и strong_gap → refusal, weak_gap → caveat; оценка stop → condition. Записи пишет JSON.stringify — без пробелов.
+  `
+  UPDATE vacancies SET verdict = CASE verdict WHEN 'match' THEN 'ok' WHEN 'weak_gap' THEN 'caveats' WHEN 'strong_gap' THEN 'no' WHEN 'stop' THEN 'no' ELSE verdict END
+    WHERE verdict IS NOT NULL;
+  UPDATE analyses SET verdict = CASE verdict WHEN 'match' THEN 'ok' WHEN 'weak_gap' THEN 'caveats' WHEN 'strong_gap' THEN 'no' WHEN 'stop' THEN 'no' ELSE verdict END;
+  UPDATE disagreements SET
+    system_verdict = CASE system_verdict WHEN 'match' THEN 'ok' WHEN 'weak_gap' THEN 'caveats' WHEN 'strong_gap' THEN 'no' WHEN 'stop' THEN 'no' ELSE system_verdict END,
+    correct_verdict = CASE correct_verdict WHEN 'match' THEN 'ok' WHEN 'weak_gap' THEN 'caveats' WHEN 'strong_gap' THEN 'no' WHEN 'stop' THEN 'no' ELSE correct_verdict END;
+  UPDATE analyses SET reasons_json = REPLACE(REPLACE(REPLACE(REPLACE(reasons_json,
+      '"level":"stop"', '"level":"refusal"'),
+      '"level":"strong_gap"', '"level":"refusal"'),
+      '"level":"weak_gap"', '"level":"caveat"'),
+      '"assessment":"stop"', '"assessment":"condition"')
+    WHERE reasons_json LIKE '%"level":"%';
+  `,
+  // 18 — отбор по названию дешёвой моделью (06 раздел 1): решение по карточке источника помнится (TR-08) —
+  // взятые сверх лимита чтений в модель повторно не идут, отсеянные видны списком «по названию» (TR-09).
+  `
+  CREATE TABLE IF NOT EXISTS title_decisions (
+    source_id TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    company TEXT,
+    url TEXT,
+    decision TEXT NOT NULL,
+    role TEXT,
+    grade TEXT,
+    decided_at TEXT NOT NULL,
+    restored_at TEXT,
+    PRIMARY KEY (source_id, external_id)
+  );
+  CREATE INDEX IF NOT EXISTS title_decisions_dropped ON title_decisions(decision, decided_at);
+  `,
+  // 19 — разговоры шагов первичной настройки (22, раздел 5; 25, раздел 4.2): у каждого шага своя лента. Общий разговор и
+  // разговоры вакансий — без области.
+  `
+  ALTER TABLE conversations ADD COLUMN scope TEXT;
+  CREATE UNIQUE INDEX conversations_scope ON conversations(scope) WHERE scope IS NOT NULL;
+  `,
 ];
 
 export function openDb(path: string): Db {

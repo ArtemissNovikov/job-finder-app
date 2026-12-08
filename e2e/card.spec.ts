@@ -135,7 +135,7 @@ test('«Агент» открывает чат; подсказка «Не сог
   await page.locator('.card-actions').getByRole('button', { name: 'Агент', exact: true }).click();
   await expect(page.locator('.chat')).toBeVisible();
   await page.locator('.chat-hints').getByRole('button', { name: 'Не согласен с вердиктом' }).click();
-  await expect(page.locator('.chat-input textarea')).toHaveValue(/^Не согласен с вердиктом «Слабый гэп»/);
+  await expect(page.locator('.chat-input textarea')).toHaveValue(/^Не согласен с вердиктом «Подходит с оговорками»/);
 });
 
 test('сортировка «Входящих»; после решения и стрелками — по списку на экране (UX-20)', async ({ page }) => {
@@ -223,51 +223,36 @@ test('после отклика сообщения на месте, любое �
   await expect(sent.locator('.message-draft textarea')).not.toHaveValue(email, { timeout: 10_000 });
 });
 
-test('08 ON-01: профиль не настроен — строка над списком, шаги по щелчку, агент открывается с началом реплики', async ({ page }) => {
-  const banner = page.locator('.setup-banner');
-  await expect(banner).toContainText('Профиль настроен не полностью');
+test('25 FL-07: профиль с вакансиями экрана настройки не видит — открываются «Входящие»', async ({ page }) => {
   await expect(page.locator('tr', { hasText: ALPHA.title })).toBeVisible();
-  await banner.getByRole('button', { name: 'Показать шаги' }).click();
-  await expect(banner.locator('.setup-steps li')).toHaveCount(7);
-  await expect(banner.locator('.setup-steps li.done')).toHaveCount(1);
-  await banner.getByRole('button', { name: 'Продолжить настройку с агентом' }).click();
-  await expect(page.locator('.chat textarea')).toHaveValue('Продолжим настройку профиля: роль. ');
-  // 08 ON-03: профиль не настроен — общий разговор начинается с приветствия приложения.
-  await expect(page.locator('.chat-log')).toContainText('Здравствуйте! Я агент Job Finder');
+  await expect(page.locator('.onb')).toHaveCount(0);
+  await expect(page.locator('.setup-banner')).toHaveCount(0);
 });
 
-test('05 DS-09, DS-10: без источников «Проверить» недоступна; поиск LinkedIn добавляется ссылкой и убирается', async ({ page }) => {
+test('05 DS-09, DS-10: без источников «Проверить» недоступна; фильтры добавляет агент — формы добавления поиска нет', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Проверить' })).toBeDisabled();
   await expect(page.locator('.topbar .sources')).toContainText('источники не включены');
 
   await page.locator('nav.tabs').getByRole('button', { name: 'Настройки' }).click();
-  const linkedin = page.locator('.settings', { has: page.getByRole('heading', { name: 'Источники' }) });
-  const field = linkedin.locator('form.add-search input');
-  await field.fill('https://www.linkedin.com/jobs/search/?keywords=line%20cook');
-  await linkedin.getByRole('button', { name: 'Добавить', exact: true }).click();
-  await expect(linkedin.locator('form.add-search')).toContainText('нет локации');
-
-  await field.fill('https://www.linkedin.com/jobs/search/?keywords=line%20cook&geoId=101855366&location=Serbia&f_WT=2');
-  await linkedin.getByRole('button', { name: 'Добавить', exact: true }).click();
-  await expect(linkedin).toContainText('Поиск «Serbia» добавлен.');
-  await expect(linkedin.locator('label.check', { hasText: 'Serbia' })).toContainText('line cook · удалённо');
-
-  page.once('dialog', (d) => d.accept());
-  await linkedin.getByRole('button', { name: 'убрать' }).click();
-  await expect(linkedin.locator('label.check', { hasText: 'Serbia' })).toHaveCount(0);
-  await expect(linkedin).toContainText('Поисков нет');
+  const sources = page.locator('.settings', { has: page.getByRole('heading', { name: 'Источники' }) });
+  await expect(sources).toContainText('Фильтров нет — попросите агента');
+  await expect(sources.locator('form.add-search')).toHaveCount(0);
+  await expect(sources.locator('input[placeholder*="linkedin.com"]')).toHaveCount(0);
+  await sources.getByRole('button', { name: 'Добавить или изменить фильтр — через агента' }).click();
+  await expect(page.locator('.chat textarea')).toHaveValue('Фильтры источников: ');
 });
 
-test('ADR 0012, 2026-11-18: общий разговор — счётчик окна истории и «Очистить разговор»; приветствие возвращается', async ({ page }) => {
+test('ADR 0012, 2026-11-18: общий разговор — счётчик окна истории и «Очистить разговор»', async ({ page }) => {
   await page.getByRole('button', { name: /Агент/ }).first().click();
   const meter = page.locator('.chat .history-meter');
-  await expect(meter).toContainText('Агент видит последние 30 сообщений · в разговоре 1');
+  // Приветствия в общем разговоре больше нет: первичная настройка идёт на своём экране (25).
+  await expect(meter).toHaveCount(0);
   await page.locator('.chat textarea').fill('Привет');
   await page.locator('.chat').getByRole('button', { name: 'Отправить' }).click();
-  await expect(meter).toContainText('в разговоре 3', { timeout: 10_000 });
+  await expect(meter).toContainText('Агент видит последние 30 сообщений · в разговоре 2', { timeout: 10_000 });
   page.once('dialog', (d) => d.accept());
   await meter.getByRole('button', { name: 'Очистить разговор' }).click();
-  await expect(meter).toContainText('в разговоре 1');
+  await expect(meter).toHaveCount(0);
   await expect(page.locator('.chat-log')).not.toContainText('Привет');
 });
 

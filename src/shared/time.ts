@@ -91,6 +91,23 @@ export function dayMonthRu(date: Date, tz: string): string {
   return `${p.day} ${MONTH_RU[p.month - 1]}`;
 }
 
+/** «2026-11-12» — дата момента в поясе `tz`, а не в UTC: около полуночи они расходятся на день. */
+export function isoDate(date: Date, tz: string): string {
+  const p = zonedParts(date, tz);
+  return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
+}
+
+/** «12.11» */
+export function ddmm(date: Date, tz: string): string {
+  const p = zonedParts(date, tz);
+  return `${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}`;
+}
+
+/** Сколько полных суток прошло с момента `iso` — «без ответа N дн.» (CR-07). */
+export function daysSince(iso: string, now = Date.now()): number {
+  return Math.floor((now - Date.parse(iso)) / 86_400_000);
+}
+
 /** Пояса для «Слотов для HR» и подписи времени HR: имя IANA → как показывать. */
 export const TIME_ZONES: { id: string; label: string; short: string }[] = [
   { id: 'Asia/Tbilisi', label: 'Тбилиси', short: 'Tbilisi time' },

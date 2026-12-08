@@ -10,7 +10,7 @@ export interface Segment {
 }
 
 /** Порядок важности: при пересечении цитат подсвечивается более тяжёлая. */
-const SEVERITY: ReasonLevel[] = ['stop', 'strong_gap', 'weak_gap', 'covered'];
+const SEVERITY: ReasonLevel[] = ['refusal', 'caveat', 'covered'];
 
 /** Строка длиннее — сплошной абзац без переносов: подсвечиваем только сам фрагмент. */
 const LINE_MAX = 300;

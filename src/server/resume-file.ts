@@ -207,12 +207,48 @@ export function resumeLang(text: string): ResumeLang {
 
 const LABEL_ONLY = /^[\s|·•,;:()\-–—]*((e-?mail|email|почта|phone|tel|mob(ile)?|телефон|linkedin|telegram|телеграм|tg)[\s|·•,;:()\-–—]*)*$/i;
 
-/** Текст без контактов: каждое значение вырезается везде, строки, где остались только подписи и разделители, убираются. */
-export function stripContacts(text: string, values: string[]): string {
-  let out = text;
-  for (const value of [...new Set(values.map((v) => v.trim()).filter((v) => v.length >= 3))].sort((a, b) => b.length - a.length)) {
-    out = out.replace(new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '');
+const esc = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Ник без обёртки: «@nick», «t.me/nick», «https://www.linkedin.com/in/nick/» → «nick». */
+const bare = (value: string, host: RegExp) =>
+  value.trim().replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(host, '').replace(/^@/, '').replace(/[/?#].*$/, '');
+/** Ник отдельным словом — не внутри другого слова, адреса или почты. */
+const alone = (nick: string) => new RegExp(`(?<![\\w@./-])${esc(nick)}(?![\\w-])`, 'gi');
+
+/**
+ * Как контакт может быть записан в тексте (25 FL-06): по сути, а не по написанию. Telegram и LinkedIn — по нику, без «@»,
+ * «t.me/» и «linkedin.com/in/»; телефон — по цифрам, без пробелов, скобок и дефисов; почта и имя — без учёта регистра.
+ * Длинные написания — первыми: адрес вырезается целиком, а не только ник из него.
+ */
+export function contactPatterns(contacts: Partial<FoundContacts>): RegExp[] {
+  const out: RegExp[] = [];
+  const email = contacts.email?.trim() ?? '';
+  if (email.length >= 3) out.push(new RegExp(esc(email), 'gi'));
+  const linkedin = bare(contacts.linkedin ?? '', /^(?:[\w-]+\.)?linkedin\.com\/(?:in\/)?/i);
+  if (linkedin.length >= 3) {
+    out.push(new RegExp(`(?:https?://)?(?:[\\w-]+\\.)?linkedin\\.com/in/${esc(linkedin)}/?(?:\\?[^\\s]*)?`, 'gi'));
+    out.push(new RegExp(`(?<![\\w.])/?in/${esc(linkedin)}/?(?![\\w-])`, 'gi'));
+    if (linkedin.length >= 4) out.push(alone(linkedin));
   }
+  const telegram = bare(contacts.telegram ?? '', /^(?:t|telegram)\.me\//i);
+  if (telegram.length >= 4 && /^\w+$/.test(telegram)) {
+    out.push(new RegExp(`(?:https?://)?(?:www\\.)?(?:t|telegram)\\.me/${esc(telegram)}/?`, 'gi'));
+    out.push(new RegExp(`@${esc(telegram)}(?![\\w])`, 'gi'));
+    out.push(alone(telegram));
+  }
+  const digits = (contacts.phone ?? '').replace(/\D/g, '');
+  if (digits.length >= 7) out.push(new RegExp(`\\+?\\(?${digits.split('').join('[\\s().\\-–]*')}\\)?`, 'g'));
+  const name = (contacts.name ?? '').trim().split(/\s+/).filter(Boolean);
+  if (name.join('').length >= 3) out.push(new RegExp(name.map(esc).join('\\s+'), 'giu'));
+  return out;
+}
+
+/**
+ * Текст без контактов: каждый контакт вырезается во всех написаниях (25 FL-06); строки, где остались только подписи
+ * и разделители, убираются. Наборов несколько — подтверждённые соискателем и найденные в файле: вырезаются все.
+ */
+export function stripContacts(text: string, sets: Partial<FoundContacts>[]): string {
+  let out = text;
+  for (const pattern of sets.flatMap(contactPatterns)) out = out.replace(pattern, '');
   return out
     .split(/\r?\n/)
     .filter((line, i, all) => !(LABEL_ONLY.test(line) && (line.trim() || all[i - 1]?.trim() === '')))

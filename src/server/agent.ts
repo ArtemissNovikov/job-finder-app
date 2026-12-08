@@ -13,9 +13,11 @@ import type {
   ProximityKind,
   ProximityLevel,
   Settings,
+  VacancyStatus,
   Verdict,
 } from '../shared/types.ts';
-import { ACTIVE_STATUSES, ASSESSMENT_LABEL, IMMEDIATE_ACTIONS, INTERVIEW_STAGES, STAGE_STATUS, STATUS_LABEL, VERDICT_LABEL, stageLabel } from '../shared/types.ts';
+import { ACTIVE_STATUSES, ASSESSMENT_LABEL, IMMEDIATE_ACTIONS, INTERVIEW_STAGES, RECHECK_STATUSES, STAGE_STATUS, STATUS_LABEL, VERDICT_LABEL, stageLabel, toVerdict } from '../shared/types.ts';
+import { plural } from '../shared/text.ts';
 import * as review from './interview-review.ts';
 import type { InterviewStage } from '../shared/types.ts';
 import * as interviews from './interviews.ts';
@@ -41,29 +43,38 @@ import {
   upsertMapEntry,
 } from './profile.ts';
 import type { MapEntryInput } from './profile.ts';
-import { CONDITION_LABEL, conditionValue, sanitizeConditions } from '../shared/conditions.ts';
+import { CONDITION_KEYS, CONDITION_LABEL, conditionValue, sanitizeLanguages } from '../shared/conditions.ts';
+import { changeLists, editRegion, findRegion, regionCountries, regionName } from '../shared/country-lists.ts';
+import type { ListChange } from '../shared/country-lists.ts';
+import { countryCode, countryName } from '../shared/countries.ts';
+import { REGIONS } from '../shared/regions.ts';
 import type { Conditions } from '../shared/conditions.ts';
-import { ROLE_LABEL, roleValue, sanitizeRole } from '../shared/role.ts';
+import { ROLE_LABEL, roleForAgent, roleValue, rolesDiff, sanitizeRole } from '../shared/role.ts';
 import type { Role } from '../shared/role.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import * as resume from './resume.ts';
 import { MESSAGE_RULE_MAX, cleanRules } from '../shared/resume.ts';
 import { checkBullets, parseBullets, placeLines, renderBullets, renderPlaceLines, replacePlaceLines } from './resume-bank.ts';
 import { track } from './tasks.ts';
-import { HirifyError, filterGuide, listFeedsFull, patchFeed, removeFeed, saveFeed } from './sources/hirify.ts';
-import type { HirifyFeedFull } from './sources/hirify.ts';
+import { HirifyError, filterGuide } from './sources/hirify.ts';
+import { applyOps, connectedSources, describeOps, planFilters, restoreFilters, saveFilters, syncHirify } from './filters.ts';
+import type { FilterInput } from './filters.ts';
+import { MAP_SECTIONS, MARK_LABEL, REQUIREMENTS_SECTION } from '../shared/setup.ts';
+import type { FilterNumbers, Requirement, RequirementMark } from '../shared/setup.ts';
+import { countryMismatch, filterBlocked, filterGrades, filterTitle, levelHint, noRoleNote, placeLabel, resetByRoleChange, rolesOf } from '../shared/filters.ts';
+import type { Filter } from '../shared/filters.ts';
+import { LINKEDIN_REGIONS, linkedinGeoId } from '../shared/linkedin-places.ts';
+import { COUNTRIES } from '../shared/countries.ts';
+import { withRoleIds } from '../shared/role.ts';
 import { log } from './log.ts';
-import { describeSetup, setupState } from './setup.ts';
 import { getDesign } from './resume-design.ts';
 import { PRESET_LABEL, STYLE_LABEL, nextStyle, styleOf, styleValue } from '../shared/resume-style.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
-import { WELCOME } from '../shared/setup.ts';
-import type { SetupState } from '../shared/setup.ts';
 
 // Агент настройки (ADR 0012): чат, в котором соискатель голосом или текстом правит карту близости, список историй,
-// несогласия, настройки и поиски hirify. Агент без инструментов (NFR-30): отвечает текстом и списком действий
+// несогласия, настройки и фильтры источников. Агент без инструментов (NFR-30): отвечает текстом и списком действий
 // из белого списка, выполняет их приложение. Настройки, несогласие, перепроверка и пересборка резюме — сразу; карта, истории,
-// места работы, условия, интервью и hirify — только по предложению из прошлого ответа, на которое соискатель сказал «да» (защита от prompt injection).
+// места работы, условия, интервью и фильтры — только по предложению из прошлого ответа, на которое соискатель сказал «да» (защита от prompt injection).
 
 const ACTION_TYPES: AgentActionType[] = [
   'settings',
@@ -73,18 +84,27 @@ const ACTION_TYPES: AgentActionType[] = [
   'map_delete',
   'story_set',
   'place_set',
-  'hirify_search_set',
-  'hirify_search_toggle',
+  'filters_set',
+  'filter_approve',
   'interview_set',
   'conditions_set',
+  'region_edit',
   'role_set',
   'resume_rules_set',
   'message_rules_set',
   'resume_style_set',
   'resume_build',
+  'map_fill',
+  'requirements_set',
+  'requirements_mark',
 ];
 
-const SCHEMA = {
+/** Действия шагов первичной настройки — общему «Агенту» они не нужны (25, раздел 4.7). */
+const SETUP_ONLY: AgentActionType[] = ['map_fill', 'requirements_set', 'requirements_mark'];
+const GENERAL_TYPES = ACTION_TYPES.filter((t) => !SETUP_ONLY.includes(t));
+
+/** Схема ответа агента: reply и действия из разрешённого списка. */
+export const schemaFor = (types: AgentActionType[]) => ({
   type: 'object',
   additionalProperties: false,
   required: ['reply', 'actions'],
@@ -100,7 +120,7 @@ const SCHEMA = {
         required: ['op', 'type', 'proposal', 'summary', 'params_json'],
         properties: {
           op: { type: 'string', enum: ['do', 'propose', 'apply'] },
-          type: { type: 'string', enum: ACTION_TYPES },
+          type: { type: 'string', enum: types },
           proposal: { type: ['integer', 'null'], description: 'Для apply — номер предложения из прошлого ответа' },
           summary: { type: 'string', description: 'Что меняется — одной короткой фразой по-русски' },
           params_json: { type: 'string', description: 'Параметры действия — JSON-объект строкой' },
@@ -108,33 +128,38 @@ const SCHEMA = {
       },
     },
   },
-};
+});
+const SCHEMA = schemaFor(GENERAL_TYPES);
+
+/** Правила фильтров источников (05 DS-09; 25 FL-08) — общие для «Агента» и агента шага «Источники». */
+export const FILTER_RULES = `Фильтры источников (05 DS-09). Фильтр — один поиск источника; по включённым фильтрам приложение собирает вакансии. Фильтр LinkedIn приложение строит само из роли, грейдов и места и передаёт в LinkedIn; на сайте LinkedIn соискатель ничего не настраивает и ничего оттуда не копирует — никогда не проси у него ссылку или адрес поиска. Фильтр hirify — сохранённый поиск в его аккаунте hirify: создаётся, меняется и удаляется вместе с фильтром. Фильтры предлагаешь ты — filters_set, применяется после «да». Каждый фильтр относится к одной или нескольким ролям из <role> (roles): если один поиск закрывает несколько ролей — в hirify в criteria входят несколько специализаций, LinkedIn по одним словам отдаёт вакансии соседней роли, — назови в roles их все и предложи один фильтр, а не фильтр на каждую роль; отдельный фильтр на роль нужен, только когда её вакансии этим поиском не находятся. keywords — название роли или одно из «как ещё называют», на языке вакансий источника; слов, которых в таблице ролей нет, в фильтр не бери — сначала предложи role_set. Грейды у фильтра не задаются: они всегда — грейды его ролей, всех вместе. Уровень LinkedIn (level) — только для младших грейдов, правило одно: обычный фильтр LinkedIn — общий, без level; если хотя бы одной роли фильтра подходит Intern или Junior (grades в <role>) — на то же место нужен ещё такой же фильтр с level "entry" (уровень LinkedIn «Entry-level», стажировки внутри него); если его ролям подходят только Intern и Junior — общий не нужен, только с level "entry". Для Middle, Senior и Lead уровня нет — им один общий фильтр, в каком бы сочетании они ни стояли. Грейд словами в keywords («junior», «senior») не пиши. У hirify level нет. Место и формат — по спискам стран из <conditions>: страны «В любом формате» — remote: false; страны «Только удалённо» — remote: true; плюс удалёнка без привязки к стране (place пусто, remote: true). Набор подбирай самый экономный из тех, что закрывают нужное: если в списке стоит регион и источник умеет искать по нему одним фильтром (<filter_places>), предложи один фильтр на регион, а не фильтр на каждую его страну; вакансии из стран региона, которых в списках нет, отсеет оценка вакансии. Если без компромисса не выходит — нужна большая часть региона без одной страны или стран много, а региона у источника нет, — предложи варианты и назови цену каждого: что лишнего попадёт в выдачу, сколько фильтров и загрузок страниц LinkedIn под его аккаунтом, насколько дольше проверка и больше расход подписки, сколько строк ему проверять. Выбирает он. Место, для которого в <filter_places> нет номера LinkedIn, работать пока не будет — скажи об этом и предложи ближайшее из списка. Тот же фильтр второй раз не предлагай. В <filters> у фильтра может стоять пометка: «!» с причиной — объясни её и предложи, что сделать; «не по вашим ролям» — предложи отнести поиск к роли или удалить; «нужен ещё такой же фильтр с level "entry"» или «замените фильтр на такой же с level "entry"» — предложи это одной правкой filters_set.`;
 
 const INSTRUCTIONS = `Ты — агент приложения Job Finder: оно ищет вакансии для соискателя и оценивает их по его карте близости; кого он ищет — в <role>. Соискатель говорит с тобой голосом: текст распознан Whisper, в словах бывают ошибки — понимай по смыслу, а если не уверен в названии или цифре — переспроси.
 
-Твоя работа: объяснить вердикт, выяснить, в чём соискатель не согласен, и поправить то, из-за чего анализ ошибся, — карту близости, список историй, настройки приложения, поиски hirify. Ничего не придумывай: факты о соискателе — только из его слов, карты и историй.
+Твоя работа: объяснить вердикт, выяснить, в чём соискатель не согласен, и поправить то, из-за чего анализ ошибся, — карту близости, список историй, настройки приложения, фильтры источников. Ничего не придумывай: факты о соискателе — только из его слов, карты и историй.
 
 Действия (actions) — только из списка; params_json — JSON-объект:
 - settings {"patch": {ключ: значение}} — настройки приложения из <settings>. op "do": применяется сразу.
-- disagree {"verdict": "match|weak_gap|strong_gap|stop", "comment": "суть несогласия"} — записать несогласие с вердиктом текущей вакансии (только в разговоре о вакансии). op "do", когда соискатель назвал правильный вердикт или он очевиден из его слов.
+- disagree {"verdict": "ok|caveats|no", "comment": "суть несогласия"} (ok — подходит, caveats — подходит с оговорками, no — не подходит) — записать несогласие с вердиктом текущей вакансии (только в разговоре о вакансии). op "do", когда соискатель назвал правильный вердикт или он очевиден из его слов.
 - recheck {"vacancy_ids": [номера]} — перепроверить вакансии по текущей карте; пустой список — текущая вакансия. Только «К решению» и «Отсеянные». op "do".
 - map_set {"subject", "kind": "skill|tool|domain|role", "level": "have|near|far", "evidence", "section", "aliases": null, "replaces": прежнее название или null} — добавить или изменить запись карты.
 - map_delete {"subject"} — удалить запись карты.
 - story_set {"code": "PR-NN", "section": "компания", "title", "short", "context", "did", "result", "tech", "when", "bullets": [{"en", "ru", "only": номер или null}]} — добавить или изменить историю; у новой истории — следующий свободный номер, обязательны title, short, did, result; у существующей — только меняемые поля, остальные сохранятся. bullets — пункты резюме истории (19 RS-16) целиком новым списком в нужном порядке: было + добавленное − убранное; не меняешь пункты — не передавай.
 - place_set {"company", "official", "grade": "Senior" или "—", "domain_en", "domain_ru", "functions", "banned"} — описание места работы для резюме (19 RS-08, RS-10): официальное название, грейд, домен компании на английском и русском, функции, которые там были, названия, которые не ставятся. Место — раздел списка историй; у существующего описания — только меняемые поля.
-- hirify_search_set {"name", "filters": {...}} — создать сохранённый поиск hirify или заменить все фильтры поиска с этим названием. Ключи и значения фильтров — только из справочника hirify (<hirify_filter_guide>); не все фильтры сохраняются в поиске — например, period.
-- hirify_search_toggle {"feed_id", "active": true|false, "name": новое название или null} — включить, выключить или переименовать поиск.
-- conditions_set {поля из <conditions>, только меняемые: "residence", "citizenship", "bannedCountries": [...], "relocateSelf": [...], "languages": [коды: ru, en, uk, sr, pl, de, tr…], "vacancyLanguageStop": true|false, "extra": [...]} — правка «Моих условий» соискателя (06 раздел 6a). Список — целиком новым значением (было + добавленное − убранное).
-- role_set {поля из <role>, только меняемые: "name", "targetTitles": [...], "stopTitles": [...], "juniorStop": true|false, "otherProfessions": [...], "gradeRule", "memoRules": [...], "hiringManagers", "hiringManagerQueries": [...], "skillGroups": [...]} — правка роли соискателя (06 раздел 6b). Список — целиком новым значением (было + добавленное − убранное).
+- filters_set {"filters": [{"source": "linkedin" или "hirify", "roles": ["название роли из <role>", …] — одна или несколько, "keywords": "слова поиска", "place": "страна или регион по-русски; пусто — без привязки к стране", "remote": true — только удалённо, false — любой формат, "level": "entry" — только у linkedin и только для роли с Intern или Junior, иначе не передавай, "criteria": {...} — только у hirify: условия сохранённого поиска}]} — создать фильтры источника; в одном действии — весь набор. Изменить фильтр — тот же объект с "id" из <filters> и только меняемыми полями; удалить — {"id", "delete": true}; отнести поиск к ролям или сменить их — {"id", "roles": [...]} целиком новым списком. Ключи и значения criteria — только из справочника hirify (<hirify_filter_guide>); названия поиску не давай — его составит приложение.
+- filter_approve {"ids": [номера из <filters>], "approved": true или false} — отметить фильтры подходящими или снять отметку: только после того, как соискатель в разговоре согласился.
+- conditions_set {только меняемое: "anyFormat": {"add": [...], "remove": [...]}, "remoteOnly": {"add": [...], "remove": [...]}, "languages": [коды: ru, en, uk, sr, pl, de, tr…]} — правка «Моих условий» соискателя (06 раздел 6a). В add и remove — названия стран и регионов по-русски, как сказал соискатель: «Сербия», «ЕС», «страны Залива», «EMEA». Регион приложение само развернёт в страны по справочнику. languages — целиком новым значением.
+- region_edit {"region": "название региона", "country": "страна", "op": "add" или "remove"} — правка состава региона у этого соискателя: «почему в Заливе нет Ирака» — объясни состав из <regions> и предложи добавить.
+- role_set {поля из <role>, только меняемые: "name", "roles": [{"name": "роль своими словами", "aliases": ["как ещё называют"], "grades": {"intern": "не подходит", "junior": "не подходит", "middle": "подходит", "senior": "подходит", "lead": "не подходит, если обязательно управление людьми"}}], "foreignProfessions": [...], "memoRules": [...], "hiringManagers", "hiringManagerQueries": [...], "skillGroups": [...]} — правка роли соискателя (06 раздел 6b). Список и таблица roles — целиком новым значением (было + добавленное − убранное): меняешь одну роль — верни все строки таблицы.
 - resume_rules_set {"rules": [...]} — правила резюме соискателя (19 RS-18) целиком новым списком: было из <resume_rules> + добавленное − убранное.
 - message_rules_set {"rules": [...]} — правила сообщений соискателя (16 MS-01) целиком новым списком: было из <message_rules> + добавленное − убранное.
 - resume_style_set {"preset": "classic|modern|compact" или null, и только меняемые поля из <resume_style>: "font": "georgia|times|cambria|garamond|calibri|arial|segoe|verdana", "fontSize" 10–14, "lineHeight" 1.1–1.7, "nameSize" 18–36, "margin" 28–80, "nameColor", "accentColor", "textColor" — цвет #rrggbb, "align": "center|left", "headingCase": "upper|normal", "headingRule": "line|none", "datesPosition": "right|below", "skillsLayout": "groups|inline", "layout": "experience-first|flow"} — оформление резюме (19 RS-19); preset — сначала весь вариант, остальные поля — поверх.
 - resume_build {"wish": "что поменять — твой пересказ и слова соискателя дословно", "lang": "en|ru" или null} — пересобрать резюме текущей вакансии (08 RV-09): «подними Kafka выше», «поставь другое название должности», «убери пункт про чатбот»; lang — только если соискатель просит другой язык («сделай на русском»), прежнее резюме тогда удаляется. Только в разговоре о вакансии. op "do": запускается сразу, собирается в фоне. Неясно, о каком пункте или что именно поменять, — сначала спроси, текущее резюме — в <resume>. Если резюме правили вручную — предупреди, что правки пропадут, и запускай после согласия.
 - interview_set {"vacancy_id", "interview_id": номер для переноса или null, "stage": "screen|tech|fit|manager|other", "stage_name": название этапа — только у other, иначе null, "local": "ГГГГ-ММ-ДДTЧЧ:ММ", "tz": пояс IANA, в котором названо время, "duration_min", "link": ссылка или null, "in_calendar": true|false} — записать интервью по отклику или перенести записанное (08 TP-5b). Только у активного отклика из <applications>.
 
-Подтверждение. map_set, map_delete, story_set, place_set, hirify_*, interview_set, conditions_set, role_set, resume_rules_set, message_rules_set и resume_style_set — только в два шага: сначала op "propose" (соискатель увидит предложение), потом, когда в своей последней реплике соискатель согласился («да», «давай», «да, только …»), — op "apply" с номером предложения (proposal); если он согласился с поправкой — params_json с поправленными значениями. Не применяй того, на что соискатель не согласился, и не применяй одно предложение дважды. Можно предлагать несколько правок сразу.
+Подтверждение. map_set, map_delete, story_set, place_set, filters_set, interview_set, conditions_set, region_edit, role_set, resume_rules_set, message_rules_set и resume_style_set — только в два шага: сначала op "propose" (соискатель увидит предложение), потом, когда в своей последней реплике соискатель согласился («да», «давай», «да, только …»), — op "apply" с номером предложения (proposal); если он согласился с поправкой — params_json с поправленными значениями. Не применяй того, на что соискатель не согласился, и не применяй одно предложение дважды. Можно предлагать несколько правок сразу.
 
-Карта близости (правила 06): «есть» — делал сам на реальном проекте, может рассказать кейс; «близко» — сам не делал, есть смежный опыт → слабый гэп; «далеко» — нет даже смежного опыта → сильный гэп. Домены не бывают «далеко»: незнакомый домен — слабый гэп с оговоркой. Другая профессия (из otherProfessions роли) — «далеко», тип role. В evidence — откуда опыт: компания, проект, срок — словами соискателя.
+Карта близости (правила 06): «есть» — делал сам на реальном проекте, может рассказать кейс; «близко» — сам не делал, есть смежный опыт → оговорка; «далеко» — нет даже смежного опыта → отказ по опыту. Домены не бывают «далеко»: незнакомый домен — «близко», с оговоркой в отклике. Другая профессия (из foreignProfessions роли) — «далеко», тип role. В evidence — откуда опыт: компания, проект, срок — словами соискателя.
 Список историй (история — эпизод работы: что соискатель сделал и чего добился; в одном проекте у работодателя их может быть несколько): «Что делал я» — только личный вклад; «Результат» — только подтверждённое соискателем, иначе «нет данных»; «Коротко» — одна фраза, понятная без контекста. Не хватает данных для обязательных полей — спроси.
 Пункты резюме (19 RS-11, RS-16, RS-17) — банк, из которого собирается резюме под вакансию. Пункт попадает в резюме один, без других пунктов истории, — контекст (проект, масштаб) пиши прямо в нём; английский и русский — один и тот же пункт; до 440 символов; сильный глагол (Designed, Defined, Led — не «Participated in»), результат с цифрой, если она есть в истории. «Только с: N» — редко, когда пункт без пункта N непонятен. Соискатель вставляет текст своего резюме — сопоставь пункты с историями и предложи story_set с bullets; пункт без истории — предложи историю вместе с пунктом; история без пунктов — предложи пункт по ней. Пункты и описание места — только по словам соискателя.
 Несогласие: сначала пойми причину. Если анализ ошибся из-за карты — предложи правку карты и после применения — перепроверить вакансию. Правка карты действует на новые вакансии; разобранные — по перепроверке.
@@ -143,22 +168,19 @@ const INSTRUCTIONS = `Ты — агент приложения Job Finder: он�
 
 Правила сообщений (16 MS-01). Соискатель говорит, как писать сообщения для отклика вообще: фраза вступления («во вступлении всегда: …»), подпись и имя для письма на русском и английском, формулировки, которые он одобрил («про контракты пиши так: …»), чего не упоминать, как называть его опыт — предложи message_rules_set: правило его словами, формулировки — дословно. Про одно сообщение — не правило, а пожелание перед генерацией. Правило не может отменять правдивость: факты, компании и цифры — только из историй, резюме и карты. Правка действует на новые сообщения.
 
-Мои условия (06 раздел 6a). Это стоп-факторы соискателя — только про условия: страна проживания, гражданство, недопустимые страны, страны переезда, языки, прочее вроде допуска или права на работу. Соискатель говорит «это стоп-фактор», «такие не рассматриваем», «убери страну» — предложи conditions_set. Формулировку прочего стоп-фактора обобщи до условия («нужен допуск к гостайне», а не название вакансии) и покажи. В разговоре о вакансии вместе с правкой условий запиши несогласие: disagree с вердиктом stop. Стоп-фактор про содержание работы (домен, инструмент, обязанности) — не условие: объясни и предложи правку карты близости. Правка условий действует на новые вакансии; разобранные — по перепроверке. Язык вакансии: если вакансия написана на языке, которого нет в languages, при vacancyLanguageStop = true приложение отсеет её само.
+Мои условия (06 раздел 6a) — два списка стран, где соискатель может находиться, и языки, которыми он владеет (languages). anyFormat — «В любом формате»: готов жить там и работать в офисе, гибридно или удалённо. remoteOnly — «Только удалённо»: готов жить там и работать удалённо, в офис не ходит. Страна стоит только в одном списке: названная для одного уходит из другого. Вакансия с привязкой к стране вне списков не подходит; удалёнка без привязки к стране подходит всегда; оба списка пусты — подходит только такая удалёнка. Часовой пояс и гражданство не спрашивай и не записывай. Готов переехать с работодателем — страна идёт в anyFormat. Соискатель называет регион — передай его название как есть, страны не перечисляй; «ЕС без Франции» — add: ["ЕС"], remove: ["Франция"] в том же списке. Региона нет в <regions> — попроси назвать страны по одной. В <conditions> списки — кодами стран; regions — какие регионы названы для какого списка. Соискатель говорит «в этой стране не работаю», «убери страну», «туда только удалённо», «я ещё говорю на…» — предложи conditions_set. Прочее условие отказа («это мне не подходит», «такие не рассматриваем») — не «Мои условия», а особое правило роли: role_set с memoRules, формулировку обобщи до условия («нужен допуск к гостайне — не подходит», а не название вакансии) и покажи. В разговоре о вакансии вместе с такой правкой запиши несогласие: disagree с вердиктом no. Отказ из-за содержания работы (домен, инструмент, обязанности) — не правило: объясни и предложи правку карты близости. Правка условий действует на новые вакансии; разобранные — по перепроверке. Язык вакансии: если вакансия написана на языке, которого нет в languages, приложение отсеет её само; languages пуст — проверки нет.
 
-Роль (06 раздел 6b). Это кого ищет соискатель: name — роль одной фразой; targetTitles — названия вакансий, которые ему подходят (подстроки на языках вакансий, без грейда; по ним отбираются вакансии LinkedIn, пустой список — отбора нет); stopTitles — слова в названии, с которыми вакансия не подходит; juniorStop — не брать Junior и стажировки; otherProfessions — профессии, которые похожи по названию, но по обязанностям — не его роль; gradeRule — как оценивать грейд, одной-двумя фразами для анализа («Junior или стажировка → stop. Middle или Senior — без гэпа. Lead или Head — strong_gap, если обязательно руководство командой»); memoRules — особые правила оценки этой роли, короткими фразами; hiringManagers — кто нанимает на эту роль, словами; hiringManagerQueries — запросы поиска таких людей в LinkedIn на английском; skillGroups — группы навыков в резюме. Соискатель говорит «ищу ещё такие названия», «такие не беру», «это другая профессия», «на эту роль нанимает…» — предложи role_set. Роль пустая — расспроси по полям и предложи одной правкой; чего соискатель не назвал — не выдумывай. Условия (страны, языки) — не роль, а conditions_set; оценка навыка или домена — карта близости. Правка роли действует на новые вакансии; разобранные — по перепроверке.
+Роль (06 раздел 6b). Это кого ищет соискатель: name — роль одной фразой; roles — таблица «роль → грейды»: у каждой роли name — своими словами, aliases — как ещё называют такую вакансию на рынке (необязательно; расширяет понимание роли, а не ограничивает его), grades — по каждому из пяти грейдов «подходит» или «не подходит» и, если нужно, условие («не подходит, если обязательно управление людьми»): intern — стажировки и trainee, часто без оплаты; junior; middle; senior; lead — lead, head, chief, principal. Грейд, о котором соискатель ничего не сказал, — «подходит». Грейд зависит от роли: у разных ролей ячейки разные; foreignProfessions — чужие профессии: похожи по названию, но не его («аналитик данных», «менеджер продукта»); только профессии — домены, системы и платформы сюда не пиши, это карта близости; memoRules — особые правила: правила оценки и прочие условия отказа, короткими фразами; hiringManagers — кто нанимает на эту роль, словами; hiringManagerQueries — запросы поиска таких людей в LinkedIn на английском; skillGroups — группы навыков в резюме. Соискатель говорит «ищу ещё такую роль», «Product Owner беру до мидла», «джунов не беру», «это тоже моя роль — её так называют», «это другая профессия», «на эту роль нанимает…» — предложи role_set; в ответе назови словами строку таблицы, которая меняется. Если в memoRules есть строка «Грейд: …» — это прежнее правило грейда одной фразой: предложи перенести его в таблицу roles и убрать строку. Роль пустая — расспроси по полям и предложи одной правкой; чего соискатель не назвал — не выдумывай. Страны и языки — не роль, а conditions_set; оценка навыка или домена — карта близости. Правка роли действует на новые вакансии; разобранные — по перепроверке.
 
-Первичная настройка (08 TP-0, ON-01…ON-13). Блок <setup> есть, только пока профиль настроен не полностью: в нём шаги и что уже сделано. Первое сообщение разговора — приветствие приложения со списком шагов; не повторяй его. Веди по несделанным шагам в порядке разговора, один шаг за раз; сделанные не повторяй. В конце каждого ответа одной фразой скажи, что дальше.
-Порядок разговора: резюме → роль → истории, пункты и карта → чего не делал → проверка резюме и оформление → мои условия → шапка резюме → правила сообщений → источники → «Проверить».
+${FILTER_RULES}
+
+Профиль после первичной настройки. Резюме, роль, карта «что делал» и «чего не делал», условия и источники человек задаёт на отдельном экране настройки — к тебе он приходит уже после неё. Истории, пункты и оформление резюме, шапка и правила сообщений делаются с тобой — когда он попросит или когда для сообщения или резюме чего-то не хватает. Одна тема за раз.
 Резюме. Приходит репликой «Моё резюме — файл …, контакты убраны приложением» — это текст резюме без имени, почты, телефона и ссылок. Резюме ещё нет — попроси загрузить его кнопкой «📎 Резюме» под полем: так контакты не уйдут модели. Вставил текстом — работай с ним, но имя, почту, телефон и ссылки никуда не записывай и не повторяй.
-Роль — первой: по резюме предложи role_set — name, targetTitles (названия вакансий, которые он ищет, на языках вакансий), берёт ли Junior и стажировки; остальные поля — только то, что видно из резюме или он назвал.
 Истории, пункты и карта. По резюме предложи записи карты — навыки, инструменты и домены, с которыми он работал (level "have", evidence — где и сколько, section — «Навыки», «Инструменты» или «Домены») — и истории по местам работы (story_set, section — название компании; bullets — пункты резюме этого места: язык резюме дословно, второй язык — перевод). За один ответ — не больше 20 предложений: не уместилось — после «да» продолжай со следующих, пока резюме не разобрано. Чего в резюме нет — личного вклада, результата с цифрой — спроси, не выдумывай; результат без данных — «нет данных». Описание места (place_set) — когда первая история этого места уже применена.
-Чего не делал. Когда резюме разобрано, спроси, что из обычно требуемого на его роль он не делал или делал смежное, — записи «близко» и «далеко»: без них анализ не отличит слабый гэп от сильного.
 Проверка резюме (19 RS-11). Сравни пункты его резюме с правилами: сильный глагол, результат с цифрой, если она есть в истории, до 440 символов, пункт понятен сам по себе. Скажи коротко, что в его резюме сильно и что слабее, и предложи переформулировки правкой пунктов истории (story_set с bullets) — только из его фактов. Он не согласен — ищите середину: его формулировка, если она не нарушает правдивости. Его предпочтения о резюме вообще — resume_rules_set.
 Оформление (19 RS-19). Резюме под вакансии собирается в оформлении <resume_style>; образец он видит в «Настройки → Профиль → Оформление резюме» — на вымышленном соискателе и на его собственных пунктах. Есть <resume_design> — описание оформления его резюме параметрами: спроси, нравится ли ему его оформление; да — предложи resume_style_set с этими параметрами, нет — оставить классическое (resume_style_set с preset "classic") или поправить словами («шрифт крупнее», «заголовки синим»). Чего параметрами не передать (notes в <resume_design>) — скажи прямо. Две колонки, иконки, картинки вместо текста — не делаем: системы отбора их плохо читают.
-Мои условия. Спроси одним сообщением: где живёт, гражданство, в какие страны готов переехать сам, какие страны недопустимы, на каких языках работает. Предложи conditions_set; пояс в <now> не тот, где он живёт, — заодно settings с timeZone.
-Шапка резюме и источники — делает он сам формой, ты их не меняешь и данных для них не просишь. Скажи, где: «Настройки → Шапка резюме» (проверить имя, почту и телефон из резюме, дописать город и языки; в модель шапка не уходит) и «Настройки → Источники» (поиск LinkedIn — ссылкой со страницы поиска вакансий LinkedIn, или ключ hirify; вход в LinkedIn — его кнопкой в окне). Поиски hirify можешь создать ты (hirify_search_set), когда ключ уже задан.
+Шапка резюме, вход в LinkedIn и ключ hirify — делает он сам, ты их не меняешь и данных для них не просишь. Скажи, где: «Настройки → Шапка резюме» (проверить имя, почту и телефон из резюме, дописать город и языки; в модель шапка не уходит) и «Настройки → Источники» (вход в LinkedIn — его кнопкой в окне приложения; ключ hirify — там же). Фильтры источников предлагаешь и создаёшь ты (filters_set) — по правилам ниже, когда источник подключён.
 Правила сообщений необязательны: спроси, есть ли привычная фраза вступления и подпись; нет — пропусти.
-Все обязательные шаги сделаны (блока <setup> больше нет) — скажи нажать «Проверить» в верхней строке; за окно разберётся не больше perWindowCap вакансий из <settings>, остальные — в следующее.
 
 Интервью (08 IV-01…IV-06). Соискатель вставляет сообщение HR или говорит своими словами. Отклик: в разговоре о вакансии — текущий; без вакансии — найди в <applications> по компании (и названию); несколько подходят или ни одного — спроси, перечислив подходящие, не угадывай. Этап: первичное (HR, скрининг, знакомство) — screen, техническое — tech, фит (культурный фит, финальное) — fit, с нанимающим менеджером или руководителем — manager, любое другое (тестовое, с командой, с CEO, бар-рейзер) — other со stage_name — названием этапа словами соискателя; неясно — спроси. Интервью одного этапа может быть несколько. manager и other статус отклика не меняют. Время: "local" — дата и время так, как их назвали, "tz" — пояс, в котором назвали (CET/CEST — Europe/Belgrade, EET — Europe/Nicosia, Дубай — Asia/Dubai, Москва — Europe/Moscow, Лондон — Europe/London; не назван — пояс соискателя из <now>); «в четверг», «завтра» — от даты в <now>, ближайший такой день в будущем. Длительность обязательна: не названа — спроси и не предлагай без неё. Ссылка — только если есть в тексте, иначе null. in_calendar — true, если соискатель сказал, что событие уже в календаре («уже в Google», «в календарь не надо», «не синхронизируй» и т. п.) или HR пишет, что приглашение отправлено (calendar invite sent, приглашение в календарь); иначе false. Перенос — interview_set с interview_id записанного интервью и новым временем.
 Разбор интервью (08 TP-5c). В <interview_reviews> — разборы интервью этого отклика по транскриптам: итог, вопросы с оценкой, ответы соискателя (фрагменты разговора), замечания. Соискатель спрашивает про ответ или не согласен с замечанием — отвечай по фрагменту: как ответить сильнее, какой историей, готовая формулировка. Сам разбор ты не меняешь; не согласен соискатель — объясни или согласись, а новую историю или факт из разговора предложи в профиль (story_set, map_set) с подтверждением. Чего во фрагментах нет — не выдумывай, скажи, что видишь только разобранные места.
@@ -174,8 +196,8 @@ const SETTINGS_HELP: Partial<Record<keyof Settings, string>> = {
   claudeEffort: 'effort анализа: low, medium, high, xhigh, max',
   profileText: 'резюме текстом для анализа (необязательно)',
   enabledSources: 'какие источники опрашивать по «Проверить»: hirify, linkedin',
-  linkedinSearches: 'поиски LinkedIn Jobs целиком новым списком: [{"id", "label" — название словами, "keywords", "geoId" — номер локации, "remote", "enabled"}]; новый поиск — только по ссылке поиска LinkedIn, которую вставил соискатель: keywords и geoId — из неё (параметры keywords, geoId; f_WT с 2 — remote), geoId не выдумывай; нет ссылки — попроси настроить поиск на сайте LinkedIn и вставить ссылку или добавить её в «Настройки → Источники»',
-  hirifyFeedIds: 'какие сохранённые поиски hirify собирать (номера); null — все активные',
+
+
   hirifyMaxReads: 'не больше полных чтений вакансий hirify за проверку, 1–1000',
   maxAgeDays: 'публикации старше N дней в анализ не идут',
   emailMaxChars: 'длина письма для отклика, символов',
@@ -204,6 +226,16 @@ export interface AgentDeps {
   storiesPath: string;
   /** Ключ hirify — расшифровывается по запросу (secrets.ts); null — нет ключа. */
   hirifyKey: () => Promise<string | null>;
+  /** Настройка пройдена: новый фильтр сразу включён (25 FL-07). Не задано — по наличию вакансий. */
+  working?: () => boolean;
+  /** Числа проверки фильтра, если он проверен (25, раздел 3.3: живут в памяти проверки). */
+  filterNumbers?: (id: string) => FilterNumbers | null;
+  /** Фильтры изменены агентом — проверка забывает числа изменённых. */
+  onFilters?: () => void;
+  /** Таблица ролей изменена: какие фильтры сброшены (25 FL-05) и что с чужими профессиями. */
+  onRole?: (before: Role, after: Role, reset: Filter[]) => void;
+  /** Списки стран изменены: с каких фильтров снята отметка (25 FL-05). */
+  onCountries?: (unapproved: Filter[]) => void;
   /** Разбудить воркер после перепроверки. */
   wake: () => void;
   command?: string;
@@ -219,26 +251,34 @@ const now = () => new Date().toISOString();
 
 // --- Хранение разговора ---
 
-interface MessageData {
+export interface MessageData {
+  /** Событие шага настройки уже передано агенту (25 FL-02). */
+  seen?: boolean;
   proposals?: AgentProposal[];
   applied?: (Omit<AgentApplied, 'undone'> & { proposalId?: number | null })[];
   errors?: string[];
   recheck?: { vacancyIds: number[]; text: string } | null;
 }
 
-function conversationId(db: Db, vacancyId: number | null, create: boolean): number | null {
+/** Разговор шага первичной настройки — своя лента у каждого шага (22, раздел 5). */
+export const stepScope = (step: string) => `onboarding:${step}`;
+
+/** Разговор: вакансии, общий (без вакансии и области) или области — шага настройки. */
+export function conversationId(db: Db, vacancyId: number | null, create: boolean, scope: string | null = null): number | null {
   const row = (
-    vacancyId === null
-      ? db.prepare('SELECT id FROM conversations WHERE vacancy_id IS NULL').get()
-      : db.prepare('SELECT id FROM conversations WHERE vacancy_id = ?').get(vacancyId)
+    scope !== null
+      ? db.prepare('SELECT id FROM conversations WHERE scope = ?').get(scope)
+      : vacancyId === null
+        ? db.prepare('SELECT id FROM conversations WHERE vacancy_id IS NULL AND scope IS NULL').get()
+        : db.prepare('SELECT id FROM conversations WHERE vacancy_id = ?').get(vacancyId)
   ) as { id: number } | undefined;
   if (row) return row.id;
   if (!create) return null;
   const at = now();
-  return Number(db.prepare('INSERT INTO conversations (vacancy_id, created_at, updated_at) VALUES (?, ?, ?)').run(vacancyId, at, at).lastInsertRowid);
+  return Number(db.prepare('INSERT INTO conversations (vacancy_id, scope, created_at, updated_at) VALUES (?, ?, ?, ?)').run(scope === null ? vacancyId : null, scope, at, at).lastInsertRowid);
 }
 
-function addMessage(db: Db, convId: number, role: ChatMessage['role'], text: string, data: MessageData | null = null): void {
+export function addMessage(db: Db, convId: number, role: ChatMessage['role'], text: string, data: MessageData | null = null): void {
   const at = now();
   db.prepare('INSERT INTO conversation_messages (conversation_id, role, text, data_json, created_at) VALUES (?, ?, ?, ?, ?)').run(
     convId,
@@ -250,7 +290,7 @@ function addMessage(db: Db, convId: number, role: ChatMessage['role'], text: str
   db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(at, convId);
 }
 
-interface StoredMessage {
+export interface StoredMessage {
   id: number;
   role: ChatMessage['role'];
   text: string;
@@ -258,7 +298,7 @@ interface StoredMessage {
   createdAt: string;
 }
 
-function storedMessages(db: Db, convId: number | null): StoredMessage[] {
+export function storedMessages(db: Db, convId: number | null): StoredMessage[] {
   if (convId === null) return [];
   const rows = db
     .prepare('SELECT id, role, text, data_json, created_at FROM conversation_messages WHERE conversation_id = ? ORDER BY id')
@@ -266,8 +306,8 @@ function storedMessages(db: Db, convId: number | null): StoredMessage[] {
   return rows.map((r) => ({ id: r.id, role: r.role, text: r.text, data: r.data_json ? JSON.parse(r.data_json) : {}, createdAt: r.created_at }));
 }
 
-export function getConversation(db: Db, vacancyId: number | null): Conversation {
-  const messages = storedMessages(db, conversationId(db, vacancyId, false));
+export function getConversation(db: Db, vacancyId: number | null, scope: string | null = null): Conversation {
+  const messages = storedMessages(db, conversationId(db, vacancyId, false, scope));
   const undone = new Set(
     (db.prepare('SELECT id FROM edits WHERE undone_at IS NOT NULL').all() as { id: number }[]).map((r) => r.id),
   );
@@ -287,14 +327,6 @@ export function getConversation(db: Db, vacancyId: number | null): Conversation 
   };
 }
 
-/** Приветствие в пустом общем разговоре, пока профиль не настроен (08 ON-03): пишет приложение, модель не вызывается. */
-export function ensureWelcome(db: Db, setup: SetupState): void {
-  if (setup.complete) return;
-  const convId = conversationId(db, null, true)!;
-  if (storedMessages(db, convId).length) return;
-  addMessage(db, convId, 'agent', WELCOME);
-}
-
 /** «Очистить разговор» (ADR 0012, дополнение 2026-11-18): сообщения удаляются, правки остаются в «Журнале правок». */
 export function clearConversation(db: Db, vacancyId: number | null): void {
   const id = conversationId(db, vacancyId, false);
@@ -306,11 +338,12 @@ export function clearConversation(db: Db, vacancyId: number | null): void {
 
 let guideCache: { text: string; at: number } | null = null;
 
-async function hirifyContext(deps: AgentDeps, wantGuide: boolean): Promise<{ feeds: HirifyFeedFull[] | null; guide: string | null; error: string | null; hasKey: boolean }> {
+export async function hirifyContext(deps: AgentDeps, wantGuide: boolean): Promise<{ guide: string | null; error: string | null; hasKey: boolean }> {
   const key = await deps.hirifyKey().catch(() => null);
-  if (!key) return { feeds: null, guide: null, error: 'ключ hirify не задан', hasKey: false };
+  if (!key) return { guide: null, error: 'ключ hirify не задан', hasKey: false };
   try {
-    const feeds = await listFeedsFull(key);
+    // 25 ER-INT-05: фильтры hirify сверяются с сохранёнными поисками аккаунта.
+    await syncHirify(deps.db, key);
     let guide: string | null = null;
     if (wantGuide) {
       // Справочник фильтров большой (~60 тыс. символов) — только когда разговор про поиски; кеш на сутки.
@@ -323,10 +356,48 @@ async function hirifyContext(deps: AgentDeps, wantGuide: boolean): Promise<{ fee
       }
       guideCache = { text: guide, at: Date.now() };
     }
-    return { feeds, guide, error: null, hasKey: true };
+    return { guide, error: null, hasKey: true };
   } catch (error) {
-    return { feeds: null, guide: null, error: error instanceof HirifyError ? `${error.message} (${error.code})` : String(error), hasKey: true };
+    return { guide: null, error: error instanceof HirifyError ? `${error.message} (${error.code})` : String(error), hasKey: true };
   }
+}
+
+
+/** Фильтры для агента: строка таблицы с номером, ролью, состоянием и пометками (22, «Агенту уходят»). */
+export function filtersContext(settings: Settings, connected: Record<'linkedin' | 'hirify', boolean>, numbers?: (id: string) => FilterNumbers | null): string {
+  if (!settings.filters.length) return 'фильтров нет';
+  return JSON.stringify(
+    settings.filters.map((f: Filter) => {
+      const n = numbers?.(f.id) ?? null;
+      const notes = [f.reset ? `! ${f.reset.note}` : null, countryMismatch(f, settings.conditions) ? `! ${countryMismatch(f, settings.conditions)}` : null, noRoleNote(f), filterBlocked(f, connected), levelHint(settings.role, f, settings.filters)].filter(Boolean);
+      return {
+        id: f.id,
+        source: f.source,
+        title: filterTitle(settings.role, f),
+        roles: rolesOf(settings.role, f).map((r) => r.name),
+        keywords: f.keywords,
+        place: f.place.kind === 'anywhere' ? '' : placeLabel(f.place),
+        remote: f.remote,
+        ...(f.level ? { level: f.level } : {}),
+        grades: filterGrades(settings.role, f),
+        state: f.approved ? 'подходит' : n && !f.reset ? 'проверен, ждёт решения' : 'не проверен',
+        enabled: f.enabled,
+        ...(n ? { numbers: n } : {}),
+        ...(f.feed ? { criteria: f.feed.criteria } : {}),
+        ...(notes.length ? { notes } : {}),
+      };
+    }),
+  );
+}
+
+/** Какие места источники умеют искать одним фильтром и для каких мест LinkedIn уже собран номер (25, раздел 4.9, риск 1). */
+export function filterPlacesContext(): string {
+  const countries = COUNTRIES.filter((c) => linkedinGeoId({ kind: 'country', code: c.code })).map((c) => c.ru);
+  return [
+    `LinkedIn — регионы одним фильтром: ${LINKEDIN_REGIONS.map((key) => regionName(key)).join(', ')}; без привязки к стране (Worldwide).`,
+    `LinkedIn — страны, для которых номер места уже собран: ${countries.join(', ')}. Для остальных фильтр создастся, но проверить и собирать по нему пока нельзя.`,
+    'hirify — страны и регионы: по справочнику <hirify_filter_guide>.',
+  ].join('\n');
 }
 
 function nextStoryCode(doc: string): string {
@@ -341,7 +412,9 @@ function vacancyContext(db: Db, vacancyId: number): string {
     .map((r) => {
       const a = r.assessment ? ASSESSMENT_LABEL[r.assessment] : r.level;
       const map = r.mapEntry ? `карта: ${r.mapEntry}` : 'оценено агентом';
-      return `- [${a}, ${r.mandatory === false ? 'желательно' : 'обязательно'}] «${r.quote}» — ${r.rationale ?? r.requirement} (${map})`;
+      // 06 MR-14: отказ по условию без цитаты из текста на вердикт не повлиял — агент должен это знать.
+      const uncounted = r.uncounted ? ', без цитаты в тексте — не засчитано' : '';
+      return `- [${a}, ${r.mandatory === false ? 'желательно' : 'обязательно'}${uncounted}] «${r.quote}» — ${r.rationale ?? r.requirement} (${map})`;
     })
     .join('\n');
   const proposals = (details?.mapProposals ?? []).map((p) => `- ${p.subject} [${p.kind}] — ${p.level}: ${p.evidence}`).join('\n');
@@ -389,10 +462,10 @@ function nowContext(tz: string): string {
   return `Сейчас у соискателя: ${dayTimeRu(d, tz)} (${iso}), пояс ${tz}.`;
 }
 
-function renderConversation(messages: StoredMessage[]): string {
+export function renderConversation(messages: StoredMessage[]): string {
   const lines: string[] = [];
   for (const m of messages) {
-    const who = m.role === 'user' ? 'соискатель' : m.role === 'agent' ? 'агент' : 'приложение';
+    const who = m.role === 'user' ? 'соискатель' : m.role === 'agent' ? 'агент' : m.role === 'event' ? 'событие' : 'приложение';
     lines.push(`[${who}] ${m.text}`);
     for (const p of m.data.proposals ?? []) lines.push(`  (предложение ${p.id}, ${p.type}: ${p.detail}; params: ${JSON.stringify(p.params)})`);
     for (const a of m.data.applied ?? []) lines.push(`  (применено${a.proposalId ? ` предложение ${a.proposalId}` : ''}: ${a.summary})`);
@@ -412,9 +485,8 @@ function settingsContext(settings: Settings): string {
 
 const KIND_IN: Record<string, ProximityKind> = { skill: 'skill', tool: 'tool', domain: 'domain', role: 'role', навык: 'skill', инструмент: 'tool', домен: 'domain', роль: 'role' };
 const LEVEL_IN: Record<string, ProximityLevel> = { have: 'have', near: 'near', far: 'far', есть: 'have', близко: 'near', далеко: 'far' };
-const VERDICTS: Verdict[] = ['match', 'weak_gap', 'strong_gap', 'stop'];
 
-class ActionFailure extends Error {}
+export class ActionFailure extends Error {}
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const optStr = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -479,6 +551,86 @@ function rulesChange(current: string[], params: Record<string, unknown>, what = 
   const removed = current.filter((r) => !next.includes(r));
   if (!added.length && !removed.length) throw new ActionFailure(`в правилах ${what} ничего не меняется`);
   return { next, added, removed };
+}
+
+const MARK_LEVEL: Record<RequirementMark, ProximityEntry['level']> = { did: 'have', similar: 'near', didnt: 'far' };
+
+/** Записи карты из резюме одним действием (25 UC-09): уровень «есть», раздел — один из четырёх. */
+function fillEntries(params: Record<string, unknown>): MapEntryInput[] {
+  const raw = Array.isArray(params.entries) ? (params.entries as Record<string, unknown>[]) : [];
+  const entries = raw
+    .map((e): MapEntryInput | null => {
+      const subject = str(e?.subject);
+      if (!subject) return null;
+      const section = MAP_SECTIONS.find((x) => x.toLowerCase() === str(e.section).toLowerCase()) ?? 'Навыки';
+      const kind = KIND_IN[str(e.kind).toLowerCase()] ?? (section === 'Инструменты' ? 'tool' : section === 'Домены' ? 'domain' : 'skill');
+      return { subject, kind, level: 'have', evidence: optStr(e.evidence), aliases: optStr(e.aliases), source: 'seeker', section };
+    })
+    .filter((e): e is MapEntryInput => e !== null);
+  if (!entries.length) throw new ActionFailure('entries — записи карты, хотя бы одна');
+  return entries;
+}
+
+function requirementItems(params: Record<string, unknown>): string[] {
+  const items = [...new Set((Array.isArray(params.items) ? params.items : []).filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean))];
+  if (items.length < 5) throw new ActionFailure('items — список частых требований, 20–30 пунктов');
+  return items.slice(0, 40);
+}
+
+/** Отметки по номерам: «делал», «похожее», «не делал», снять; `rest` — отметка всем неотмеченным («остальное не делал»). */
+function markRequirements(list: Requirement[], params: Record<string, unknown>): { next: Requirement[]; changed: Requirement[] } {
+  const nums = (v: unknown) => new Set((Array.isArray(v) ? v : []).map(Number).filter(Number.isInteger));
+  const did = nums(params.did);
+  const similar = nums(params.similar);
+  const didnt = nums(params.didnt);
+  const clear = nums(params.clear);
+  const rest = params.rest === 'did' || params.rest === 'similar' || params.rest === 'didnt' ? (params.rest as RequirementMark) : null;
+  const changed: Requirement[] = [];
+  const next = list.map((r) => {
+    const mark: RequirementMark | null = did.has(r.n) ? 'did' : similar.has(r.n) ? 'similar' : didnt.has(r.n) ? 'didnt' : clear.has(r.n) ? null : r.mark === null && rest ? rest : r.mark;
+    if (mark === r.mark) return r;
+    const out = { ...r, mark };
+    changed.push(out);
+    return out;
+  });
+  return { next, changed };
+}
+
+/** Правка «Моих условий» из слов агента (06 CN-02): страны и регионы — названиями, неизвестное слово — отказ. */
+function conditionsChange(current: Conditions, params: Record<string, unknown>): Conditions {
+  const change = (v: unknown): ListChange | undefined => {
+    if (!v || typeof v !== 'object') return undefined;
+    const o = v as Record<string, unknown>;
+    const names = (x: unknown) => (Array.isArray(x) ? x.filter((n): n is string => typeof n === 'string' && n.trim() !== '') : []);
+    return { add: names(o.add), remove: names(o.remove) };
+  };
+  const { lists, unknown } = changeLists(current, { anyFormat: change(params.anyFormat), remoteOnly: change(params.remoteOnly) });
+  if (unknown.length) throw new ActionFailure(`не знаю такой страны или региона: ${unknown.join(', ')} — попроси соискателя назвать страны по одной`);
+  const languages = 'languages' in params ? sanitizeLanguages(params.languages) : current.languages;
+  if (!languages) throw new ActionFailure('languages — коды языков из списка, хотя бы один');
+  return { ...current, ...lists, languages };
+}
+
+/** Правка состава региона (25 UC-13): регион и страна — названиями. */
+function regionChange(current: Conditions, params: Record<string, unknown>): { next: Conditions; text: string } {
+  const region = findRegion(String(params.region ?? ''));
+  const country = countryCode(String(params.country ?? ''));
+  const op = params.op === 'remove' ? 'remove' : params.op === 'add' ? 'add' : null;
+  if (!region) throw new ActionFailure('region — регион из <regions>');
+  if (!country) throw new ActionFailure('country — название страны');
+  if (!op) throw new ActionFailure('op — add или remove');
+  const has = regionCountries(region.key, current.regionEdits).includes(country);
+  if ((op === 'add') === has) throw new ActionFailure(op === 'add' ? 'страна уже входит в этот регион' : 'страны в этом регионе нет');
+  const next = { ...current, ...editRegion(current, region.key, country, op) };
+  return { next, text: `Регион «${regionName(region.key)}» · ${op === 'add' ? '+' : '−'} ${countryName(country)}` };
+}
+
+function describeConditions(current: Conditions, next: Conditions): string[] {
+  return CONDITION_KEYS.map((k) => {
+    const was = conditionValue(current, k);
+    const will = conditionValue(next, k);
+    return was === will ? null : `${CONDITION_LABEL[k]}: ${was} → ${will}`;
+  }).filter((x): x is string => x !== null);
 }
 
 const PLACE_FIELDS = ['official', 'grade', 'domain_en', 'domain_ru', 'functions', 'banned'] as const;
@@ -564,7 +716,7 @@ function describeInterview(deps: AgentDeps, input: interviews.InterviewInput): s
 }
 
 /** Что изменится — строкой от приложения: соискатель подтверждает её, а не пересказ агента. */
-function describe(deps: AgentDeps, type: AgentActionType, params: Record<string, unknown>, feeds: HirifyFeedFull[] | null, vacancyId: number | null): string {
+function describe(deps: AgentDeps, type: AgentActionType, params: Record<string, unknown>, vacancyId: number | null): string {
   const { db } = deps;
   switch (type) {
     case 'interview_set':
@@ -584,6 +736,11 @@ function describe(deps: AgentDeps, type: AgentActionType, params: Record<string,
       const next = { ...current, ...patch };
       const parts = (Object.keys(patch) as (keyof Role)[])
         .map((k) => {
+          // 06 RL-02: у таблицы показываются только изменённые строки.
+          if (k === 'roles') {
+            const diff = rolesDiff(current.roles, next.roles);
+            return diff ? `${ROLE_LABEL.roles}: ${diff}` : null;
+          }
           const was = roleValue(current, k);
           const will = roleValue(next, k);
           return was === will ? null : `${ROLE_LABEL[k]}: ${was} → ${will}`;
@@ -606,19 +763,13 @@ function describe(deps: AgentDeps, type: AgentActionType, params: Record<string,
       return `Правила сообщений · ${[...added.map((r) => `+ «${r}»`), ...removed.map((r) => `− «${r}»`)].join(' · ')}`;
     }
     case 'conditions_set': {
-      const patch = sanitizeConditions(params);
       const current = repo.getSettings(db).conditions;
-      const next = { ...current, ...patch };
-      const parts = (Object.keys(patch) as (keyof Conditions)[])
-        .map((k) => {
-          const was = conditionValue(current, k);
-          const will = conditionValue(next, k);
-          return was === will ? null : `${CONDITION_LABEL[k]}: ${was} → ${will}`;
-        })
-        .filter(Boolean);
+      const parts = describeConditions(current, conditionsChange(current, params));
       if (!parts.length) throw new ActionFailure('в правке условий ничего не меняется');
       return `Мои условия · ${parts.join(' · ')}`;
     }
+    case 'region_edit':
+      return regionChange(repo.getSettings(db).conditions, params).text;
     case 'settings': {
       const patch = sanitizeSettings((params.patch ?? {}) as Partial<Settings>);
       const current = repo.getSettings(db);
@@ -627,8 +778,8 @@ function describe(deps: AgentDeps, type: AgentActionType, params: Record<string,
       return `Настройки · ${parts.join(' · ')}`;
     }
     case 'disagree': {
-      const verdict = str(params.verdict) as Verdict;
-      if (!VERDICTS.includes(verdict)) throw new ActionFailure(`неизвестный вердикт: ${String(params.verdict)}`);
+      const verdict = toVerdict(str(params.verdict));
+      if (!verdict) throw new ActionFailure(`неизвестный вердикт: ${String(params.verdict)}`);
       return `Несогласие: правильный вердикт — ${VERDICT_LABEL[verdict]}`;
     }
     case 'recheck':
@@ -655,22 +806,33 @@ function describe(deps: AgentDeps, type: AgentActionType, params: Record<string,
       const p = placeInput(getStoriesDoc(db), params);
       return `Место работы · ${p.company}: ${p.lines.map((l) => l.replace(/^- /, '').replace(/\*\*/g, '')).join(' · ')}`;
     }
-    case 'hirify_search_set': {
-      const name = str(params.name);
-      if (!name) throw new ActionFailure('у поиска hirify нет названия');
-      if (!params.filters || typeof params.filters !== 'object') throw new ActionFailure('у поиска hirify нет фильтров');
-      const exists = feeds?.some((f) => f.name === name);
-      return `hirify · ${exists ? 'заменить фильтры поиска' : 'новый поиск'} «${name}»: ${JSON.stringify(params.filters)}`;
+    case 'map_fill': {
+      const entries = fillEntries(params);
+      return `Карта · записи из резюме: ${entries.length} — ${entries.map((e) => e.subject).join('; ')}`;
     }
-    case 'hirify_search_toggle': {
-      const feed = feeds?.find((f) => f.id === Number(params.feed_id));
-      if (!feed) throw new ActionFailure(`нет поиска hirify с номером ${String(params.feed_id)}`);
-      const parts = [
-        typeof params.active === 'boolean' ? (params.active ? 'включить' : 'выключить') : null,
-        optStr(params.name) ? `переименовать в «${optStr(params.name)}»` : null,
-      ].filter(Boolean);
-      if (!parts.length) throw new ActionFailure('для поиска hirify не сказано, что менять');
-      return `hirify · поиск «${feed.name}»: ${parts.join(', ')}`;
+    case 'requirements_set': {
+      const items = requirementItems(params);
+      return `Частые требования · ${items.length}: ${items.join('; ')}`;
+    }
+    case 'requirements_mark': {
+      const { changed } = markRequirements(repo.getSettings(db).onboarding.requirements, params);
+      if (!changed.length) throw new ActionFailure('в отметках ничего не меняется');
+      return `Отметки · ${changed.map((r) => `${r.n} — ${r.mark ? MARK_LABEL[r.mark] : 'без отметки'}`).join(', ')}`;
+    }
+    case 'filters_set': {
+      const settings = repo.getSettings(db);
+      const inputs = Array.isArray(params.filters) ? (params.filters as FilterInput[]) : [];
+      if (!inputs.length) throw new ActionFailure('filters — список фильтров, хотя бы один');
+      const ops = planFilters(settings, inputs, deps.working?.() ?? repo.hasVacancies(db));
+      if (ops.every((op) => op.kind === 'skip')) throw new ActionFailure(ops.map((op) => (op.kind === 'skip' ? op.note : '')).join('; '));
+      return `Фильтры · ${describeOps(settings.role, ops).join(' | ')}`;
+    }
+    case 'filter_approve': {
+      const settings = repo.getSettings(db);
+      const ids = Array.isArray(params.ids) ? params.ids.map(String) : [];
+      const found = settings.filters.filter((f) => ids.includes(f.id));
+      if (!found.length) throw new ActionFailure('ids — номера фильтров из <filters>');
+      return `Фильтры · ${params.approved === false ? 'снять отметку' : 'подходят'}: ${found.map((f) => filterTitle(settings.role, f)).join('; ')}`;
     }
   }
 }
@@ -687,7 +849,7 @@ function logEdit(db: Db, kind: AgentActionType, summary: string, before: unknown
 function affectedBy(db: Db, subjects: string[]): number[] {
   const wanted = new Set(subjects.map((s) => s.toLowerCase()));
   return repo
-    .queryVacancies(db, "v.status IN ('to_decide', 'rejected')", [])
+    .queryVacancies(db, `v.status IN (${RECHECK_STATUSES.map(() => '?').join(', ')})`, RECHECK_STATUSES)
     .filter((v) => v.reasons.some((r) => r.mapEntry && wanted.has(r.mapEntry.toLowerCase())))
     .map((v) => v.id);
 }
@@ -719,8 +881,9 @@ async function execute(
     }
     case 'disagree': {
       if (vacancyId === null) throw new ActionFailure('несогласие записывается только в разговоре о вакансии');
-      const verdict = str(params.verdict) as Verdict;
-      if (!VERDICTS.includes(verdict)) throw new ActionFailure(`неизвестный вердикт: ${String(params.verdict)}`);
+      // Прежние значения вердикта принимаются: предложение могло остаться в старом разговоре.
+      const verdict = toVerdict(str(params.verdict));
+      if (!verdict) throw new ActionFailure(`неизвестный вердикт: ${String(params.verdict)}`);
       const { moved } = applications.disagree(db, vacancyId, verdict, optStr(params.comment));
       const { id } = db.prepare('SELECT MAX(id) AS id FROM disagreements WHERE vacancy_id = ?').get(vacancyId) as { id: number };
       return { editId: logEdit(db, type, summary, { disagreementId: id, moved }, { verdict }, convId, vacancyId), summary };
@@ -764,20 +927,62 @@ async function execute(
       exportStories(db, deps.storiesPath);
       return { editId: logEdit(db, type, summary, { company: p.company, lines: p.before }, { company: p.company, lines: p.lines }, convId, vacancyId), summary };
     }
-    case 'hirify_search_set': {
-      const key = await deps.hirifyKey();
-      if (!key) throw new ActionFailure('ключ hirify не задан');
-      const name = str(params.name);
-      const filters = params.filters as Record<string, unknown>;
-      const before = (await listFeedsFull(key)).find((f) => f.name === name) ?? null;
-      await saveFeed(key, name, filters);
-      // Выбраны не все поиски — новый поиск добавляется в выбор, иначе «Проверить» его не соберёт.
+    case 'map_fill': {
+      // 25 UC-09: записи карты уровня «есть» из резюме — одним списком на шаге «Опыт: что делали».
+      const entries = fillEntries(params);
+      for (const entry of entries) upsertMapEntry(db, entry);
+      exportProximityMap(db, deps.proximityMapPath);
+      return { editId: null, summary, mapSubjects: entries.map((e) => e.subject) };
+    }
+    case 'requirements_set': {
+      // 25, раздел 3.3: список составляется один раз — дальше номера и счёт «отмечено N из M» не меняются.
       const settings = repo.getSettings(db);
-      if (!before && settings.hirifyFeedIds !== null) {
-        const created = (await listFeedsFull(key)).find((f) => f.name === name);
-        if (created) repo.updateSettings(db, { hirifyFeedIds: [...settings.hirifyFeedIds, created.id] });
+      if (settings.onboarding.requirements.length) throw new ActionFailure('список частых требований уже составлен — отмечай его пункты (requirements_mark)');
+      const items = requirementItems(params);
+      repo.updateSettings(db, { onboarding: { ...settings.onboarding, requirements: items.map((text, i) => ({ n: i + 1, text, mark: null })) } });
+      return { editId: null, summary };
+    }
+    case 'requirements_mark': {
+      const settings = repo.getSettings(db);
+      const { next, changed } = markRequirements(settings.onboarding.requirements, params);
+      if (!changed.length) throw new ActionFailure('в отметках ничего не меняется');
+      repo.updateSettings(db, { onboarding: { ...settings.onboarding, requirements: next } });
+      // Отмеченное требование даёт запись карты: «делал» — «есть», «похожее» — «близко», «не делал» — «далеко» (25 UC-10).
+      for (const r of changed) {
+        if (r.mark) upsertMapEntry(db, { subject: r.text, kind: 'skill', level: MARK_LEVEL[r.mark], evidence: 'отмечено при настройке', aliases: null, source: 'seeker', section: REQUIREMENTS_SECTION });
+        else if (findMapEntry(db, r.text)?.section === REQUIREMENTS_SECTION) deleteMapEntry(db, r.text);
       }
-      return { editId: logEdit(db, type, summary, before, { name, filters }, convId, vacancyId), summary };
+      exportProximityMap(db, deps.proximityMapPath);
+      return { editId: null, summary, mapSubjects: changed.map((r) => r.text) };
+    }
+    case 'filters_set': {
+      const settings = repo.getSettings(db);
+      const inputs = Array.isArray(params.filters) ? (params.filters as FilterInput[]) : [];
+      const ops = planFilters(settings, inputs, deps.working?.() ?? repo.hasVacancies(db));
+      if (ops.every((op) => op.kind === 'skip')) throw new ActionFailure(ops.map((op) => (op.kind === 'skip' ? op.note : '')).join('; '));
+      const { before, after, failed } = await applyOps(db, ops, deps.hirifyKey);
+      deps.onFilters?.();
+      // 25 ER-HIR-05…07: что не удалось — названо, остальное сделано.
+      const skipped = ops.filter((op) => op.kind === 'skip').map((op) => (op.kind === 'skip' ? op.note : ''));
+      const tail = [...failed, ...skipped];
+      const done = tail.length ? `${summary} · не сделано: ${tail.join('; ')}` : summary;
+      if (JSON.stringify(before) === JSON.stringify(after)) throw new ActionFailure(tail.join('; ') || 'в фильтрах ничего не изменилось');
+      return { editId: logEdit(db, type, done, before, after, convId, vacancyId), summary: done };
+    }
+    case 'filter_approve': {
+      const settings = repo.getSettings(db);
+      const ids = Array.isArray(params.ids) ? params.ids.map(String) : [];
+      const approved = params.approved !== false;
+      const before = settings.filters;
+      if (!before.some((f) => ids.includes(f.id))) throw new ActionFailure('ids — номера фильтров из <filters>');
+      // 25 UC-17: отметить можно проверенный фильтр — у которого есть числа; снять отметку — любой.
+      const can = (f: Filter) => !approved || f.approved || (deps.filterNumbers?.(f.id) != null && !f.reset);
+      const refused = before.filter((f) => ids.includes(f.id) && !can(f));
+      const after = before.map((f) => (ids.includes(f.id) && can(f) ? { ...f, approved } : f));
+      if (JSON.stringify(before) === JSON.stringify(after)) throw new ActionFailure(refused.length ? 'эти фильтры ещё не проверены — сначала «Проверить фильтры»' : 'отметки уже такие');
+      repo.updateSettings(db, { filters: after });
+      deps.onFilters?.();
+      return { editId: logEdit(db, type, summary, before, after, convId, vacancyId), summary };
     }
     case 'interview_set': {
       const input = interviewInput(deps, params, vacancyId);
@@ -796,7 +1001,7 @@ async function execute(
       // ADR 0012, дополнение 2026-11-09: «Агент» — диспетчер, сборщик резюме — его инструмент (08 RV-09).
       if (vacancyId === null) throw new ActionFailure('резюме пересобирается только в разговоре о вакансии');
       const view = resume.getView(db, vacancyId);
-      if (view.status === 'not_applicable') throw new ActionFailure('резюме собирается только для мэтча или слабого гэпа');
+      if (view.status === 'not_applicable') throw new ActionFailure('резюме собирается только для подходящих вакансий');
       if (view.status === 'building') throw new ActionFailure('резюме уже собирается');
       const lang = params.lang === 'ru' || params.lang === 'en' ? params.lang : null;
       const missing = resume.missingFor(db, repo.getSettings(db), lang ?? view.lang);
@@ -815,11 +1020,16 @@ async function execute(
     case 'role_set': {
       const patch = sanitizeRole(params);
       if (!Object.keys(patch).length) throw new ActionFailure('в правке роли нет допустимых полей');
-      const before = repo.getSettings(db).role;
+      const settings = repo.getSettings(db);
+      const before = settings.role;
       const after = { ...before, ...patch };
-      repo.updateSettings(db, { role: after });
+      after.roles = withRoleIds(after.roles, before.roles);
+      // 25 FL-05: правка роли или грейда сбрасывает фильтры этой роли; чужие профессии фильтры не задевают.
+      const { filters, reset } = resetByRoleChange(settings.filters, before, after, (id) => deps.filterNumbers?.(id) != null);
+      repo.updateSettings(db, { role: after, filters });
+      deps.onRole?.(before, after, reset);
       deps.wake();
-      return { editId: logEdit(db, type, summary, before, after, convId, vacancyId), summary };
+      return { editId: logEdit(db, type, summary, { role: before, filters: settings.filters }, { role: after, filters }, convId, vacancyId), summary };
     }
     case 'resume_style_set': {
       const before = repo.getSettings(db).resumeStyle;
@@ -834,25 +1044,17 @@ async function execute(
       repo.updateSettings(db, { messageRules: next });
       return { editId: logEdit(db, type, summary, before, next, convId, vacancyId), summary };
     }
-    case 'conditions_set': {
-      const patch = sanitizeConditions(params);
-      if (!Object.keys(patch).length) throw new ActionFailure('в правке условий нет допустимых полей');
+    case 'conditions_set':
+    case 'region_edit': {
       const before = repo.getSettings(db).conditions;
-      const after = { ...before, ...patch };
+      const after = type === 'region_edit' ? regionChange(before, params).next : conditionsChange(before, params);
+      if (JSON.stringify(before) === JSON.stringify(after)) throw new ActionFailure('в правке условий ничего не меняется');
       repo.updateSettings(db, { conditions: after });
+      // 25 FL-05: фильтр, который после правки стран с ними не сходится, получает «!», отметка снимается один раз.
+      const { unapproved } = saveFilters(db, repo.getSettings(db).filters);
+      deps.onCountries?.(unapproved);
       deps.wake();
       return { editId: logEdit(db, type, summary, before, after, convId, vacancyId), summary };
-    }
-    case 'hirify_search_toggle': {
-      const key = await deps.hirifyKey();
-      if (!key) throw new ActionFailure('ключ hirify не задан');
-      const feed = (await listFeedsFull(key)).find((f) => f.id === Number(params.feed_id));
-      if (!feed) throw new ActionFailure(`нет поиска hirify с номером ${String(params.feed_id)}`);
-      const patch: { name?: string; is_active?: boolean } = {};
-      if (typeof params.active === 'boolean') patch.is_active = params.active;
-      if (optStr(params.name)) patch.name = optStr(params.name)!;
-      await patchFeed(key, feed.id, patch);
-      return { editId: logEdit(db, type, summary, { id: feed.id, name: feed.name, is_active: feed.active }, patch, convId, vacancyId), summary };
     }
   }
 }
@@ -883,34 +1085,32 @@ export async function sendMessage(deps: AgentDeps, vacancyId: number | null, tex
 
   const history = storedMessages(db, convId);
   const talkAboutHirify = history.some((m) => /hirify|харифа|хирифа|поиск|фильтр|выдач/i.test(m.text));
-  const settings = repo.getSettings(db);
   const hirify = await hirifyContext(deps, talkAboutHirify);
+  const settings = repo.getSettings(db);
   const stories = getStoriesDoc(db);
   const entries: ProximityEntry[] = listProximityMap(db);
-  // 08 ON-05: пока профиль настроен не полностью, агент видит шаги настройки и ведёт по ним.
-  const setup = setupState(db, settings, hirify.hasKey);
   const design = getDesign(db);
 
   const system = [
     INSTRUCTIONS,
-    setup.complete ? '' : `<setup>\n${describeSetup(setup)}\n</setup>`,
     `<proximity_map>\n${renderProximityMap(entries)}\n</proximity_map>`,
     `<stories next_code="${nextStoryCode(stories)}">\n${stories}\n</stories>`,
     `<settings>\n${settingsContext(settings)}\n</settings>`,
     `<conditions>\n${JSON.stringify(settings.conditions)}\n</conditions>`,
-    `<role>\n${JSON.stringify(settings.role)}\n</role>`,
+    `<regions>\n${REGIONS.map((r) => `${r.name} (${r.names.join(', ')}) — стран: ${regionCountries(r.key, settings.conditions.regionEdits).length}`).join('\n')}\n</regions>`,
+    `<role>\n${JSON.stringify(roleForAgent(settings.role))}\n</role>`,
     `<resume_rules>\n${JSON.stringify(settings.resumeRules)}\n</resume_rules>`,
     `<message_rules>\n${JSON.stringify(settings.messageRules)}\n</message_rules>`,
     `<resume_style>\n${JSON.stringify(styleOf(settings.resumeStyle))}${settings.resumeStyle ? '' : ' (не выбрано — действует «Классическое»)'}\n</resume_style>`,
     design ? `<resume_design>\n${JSON.stringify(design)}\n</resume_design>` : '',
     `<applications>\n${applicationsContext(db, settings.timeZone) || 'активных откликов нет'}\n</applications>`,
-    `<hirify_searches>\n${hirify.feeds ? JSON.stringify(hirify.feeds.map((f) => ({ feed_id: f.id, name: f.name, active: f.active, filters: f.criteria }))) : `недоступны: ${hirify.error}`}\n</hirify_searches>`,
+    `<filters>\n${filtersContext(settings, connectedSources(db), deps.filterNumbers)}\n</filters>`,
+    `<filter_places>\n${filterPlacesContext()}\n</filter_places>`,
+    hirify.hasKey && hirify.error ? `<hirify_error>${hirify.error}</hirify_error>` : '',
     hirify.guide ? `<hirify_filter_guide>\n${hirify.guide}\n</hirify_filter_guide>` : '',
   ]
     .filter(Boolean)
     .join('\n\n');
-  const systemPromptFile = join(deps.sandboxDir, '..', `agent-system-prompt-${hashText(system)}.txt`);
-  writeFileSync(systemPromptFile, system, 'utf8');
 
   const reviews = vacancyId !== null ? review.describeForAgent(db, vacancyId) : '';
   const prompt = [
@@ -927,7 +1127,7 @@ export async function sendMessage(deps: AgentDeps, vacancyId: number | null, tex
     command: deps.command ?? 'claude',
     sandboxDir: deps.sandboxDir,
     timeoutMs: 300_000,
-    systemPromptFile,
+    systemPrompt: system,
     schema: SCHEMA,
     settings: { claudeModel: settings.agentModel, claudeEffort: settings.agentEffort },
     prompt,
@@ -946,19 +1146,26 @@ export async function sendMessage(deps: AgentDeps, vacancyId: number | null, tex
   }
 
   const output = read.output as { reply?: string; actions?: { op: string; type: string; proposal: number | null; summary: string; params_json: string }[] };
-  const data = await handleActions(deps, convId, vacancyId, history, output.actions ?? [], hirify.feeds);
+  const data = await handleActions(deps, convId, vacancyId, history, output.actions ?? []);
   addMessage(db, convId, 'agent', String(output.reply ?? '').trim() || '…', data);
   return { kind: 'ok', conversation: getConversation(db, vacancyId) };
 }
 
-async function handleActions(
+/**
+ * Проверить и выполнить действия агента. `allowed` — какие действия разрешены в этом разговоре; `immediate` — какие
+ * применяются сразу, без предложения. На шаге настройки действие по словам соискателя применяется сразу — объект шага
+ * у него перед глазами, и он правит его словами или щелчком; по своей инициативе агент там только предлагает.
+ */
+export async function handleActions(
   deps: AgentDeps,
   convId: number,
   vacancyId: number | null,
   history: StoredMessage[],
   actions: { op: string; type: string; proposal: number | null; summary: string; params_json: string }[],
-  feeds: HirifyFeedFull[] | null,
+  opts: { allowed?: AgentActionType[]; immediate?: AgentActionType[] } = {},
 ): Promise<MessageData> {
+  const allowed = opts.allowed ?? GENERAL_TYPES;
+  const immediate = opts.immediate ?? IMMEDIATE_ACTIONS;
   const { db } = deps;
   const proposals: AgentProposal[] = [];
   const applied: NonNullable<MessageData['applied']> = [];
@@ -970,7 +1177,7 @@ async function handleActions(
 
   for (const action of actions) {
     const type = action.type as AgentActionType;
-    if (!ACTION_TYPES.includes(type)) {
+    if (!allowed.includes(type)) {
       errors.push(`неизвестное действие ${action.type}`);
       continue;
     }
@@ -986,9 +1193,9 @@ async function handleActions(
     try {
       let op = action.op;
       // Правку, которой нужно подтверждение, агент не может выполнить сразу — она становится предложением.
-      if (op === 'do' && !IMMEDIATE_ACTIONS.includes(type)) op = 'propose';
+      if (op === 'do' && !immediate.includes(type)) op = 'propose';
       if (op === 'propose') {
-        proposals.push({ id: nextId++, type, summary, detail: describe(deps, type, params, feeds, vacancyId), params });
+        proposals.push({ id: nextId++, type, summary, detail: describe(deps, type, params, vacancyId), params });
         continue;
       }
       let finalParams = params;
@@ -1005,7 +1212,7 @@ async function handleActions(
         proposalId = proposal.id;
         usedIds.add(proposal.id);
       }
-      const detail = describe(deps, type, finalParams, feeds, vacancyId);
+      const detail = describe(deps, type, finalParams, vacancyId);
       const done = await execute(deps, type, finalParams, { convId, vacancyId, summary: detail });
       applied.push({ editId: done.editId, type, summary: done.summary, diff, proposalId });
       if (done.mapSubjects) mapSubjects.push(...done.mapSubjects);
@@ -1035,17 +1242,10 @@ async function handleActions(
 
 /** Текущая вакансия перепроверяется, только если она «К решению» или «Отсеяна». */
 function recheckable(db: Db, vacancyId: number): boolean {
-  const v = db.prepare('SELECT status FROM vacancies WHERE id = ?').get(vacancyId) as { status: string } | undefined;
-  return v?.status === 'to_decide' || v?.status === 'rejected';
+  const v = db.prepare('SELECT status FROM vacancies WHERE id = ?').get(vacancyId) as { status: VacancyStatus } | undefined;
+  return !!v && RECHECK_STATUSES.includes(v.status);
 }
 
-function plural(n: number, one: string, few: string, many: string): string {
-  const d = n % 10;
-  const h = n % 100;
-  if (d === 1 && h !== 11) return one;
-  if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return few;
-  return many;
-}
 
 // --- Журнал правок и отмена ---
 
@@ -1067,6 +1267,36 @@ export function listEdits(db: Db, limit = 200): EditRow[] {
   }));
 }
 
+type EditValue = { [key: string]: unknown } | null;
+
+/**
+ * Что меняет правка — место, которое вернёт её отмена: запись карты, история, место работы, интервью, поиски hirify,
+ * ключ настроек или роль, условия, правила, оформление целиком. Несогласие проверяется отдельно — по истории статусов.
+ */
+function editScope(kind: AgentActionType, before: EditValue, after: EditValue): string[] {
+  const key = (value: unknown) => String(value ?? '').trim().toLowerCase();
+  switch (kind) {
+    case 'settings':
+      return Object.keys(after ?? {}).map((k) => `settings:${k}`);
+    case 'map_set':
+    case 'map_delete':
+      return [after?.subject, before?.subject].filter(Boolean).map((s) => `map:${key(s)}`);
+    case 'story_set':
+      return [`story:${key(after?.code)}`];
+    case 'place_set':
+      return [`place:${key(after?.company)}`];
+    case 'interview_set':
+      return [`interview:${key(after?.id)}`];
+    case 'filters_set':
+    case 'filter_approve':
+      return ['filters'];
+    case 'disagree':
+      return [];
+    default:
+      return [kind];
+  }
+}
+
 export async function undoEdit(deps: AgentDeps, editId: number): Promise<void> {
   const { db } = deps;
   const edit = db.prepare('SELECT kind, before_json, after_json, vacancy_id, undone_at FROM edits WHERE id = ?').get(editId) as
@@ -1076,6 +1306,19 @@ export async function undoEdit(deps: AgentDeps, editId: number): Promise<void> {
   if (edit.undone_at) throw new applications.ActionError('правка уже отменена');
   const before = edit.before_json ? JSON.parse(edit.before_json) : null;
   const after = edit.after_json ? JSON.parse(edit.after_json) : null;
+  // Отмена возвращает то, что правка застала: более поздняя правка того же места пропала бы молча (ADR 0012, 2026-11-22).
+  const scope = new Set(editScope(edit.kind, before, after));
+  if (scope.size) {
+    const later = db.prepare('SELECT kind, summary, before_json, after_json FROM edits WHERE id > ? AND undone_at IS NULL ORDER BY id DESC').all(editId) as {
+      kind: AgentActionType;
+      summary: string;
+      before_json: string | null;
+      after_json: string | null;
+    }[];
+    const parse = (json: string | null) => (json ? JSON.parse(json) : null);
+    const blocker = later.find((e) => editScope(e.kind, parse(e.before_json), parse(e.after_json)).some((s) => scope.has(s)));
+    if (blocker) throw new applications.ActionError(`сначала отмените более позднюю правку того же: «${blocker.summary}» — иначе отмена сотрёт и её`);
+  }
   switch (edit.kind) {
     case 'settings':
       repo.updateSettings(db, before);
@@ -1109,25 +1352,24 @@ export async function undoEdit(deps: AgentDeps, editId: number): Promise<void> {
       setStoriesDoc(db, replacePlaceLines(getStoriesDoc(db), before.company, before.lines));
       exportStories(db, deps.storiesPath);
       break;
-    case 'hirify_search_set': {
-      const key = await deps.hirifyKey();
-      if (!key) throw new applications.ActionError('ключ hirify не задан');
-      if (before) await saveFeed(key, before.name, before.criteria);
-      else await removeFeed(key, after.name);
+    case 'filters_set':
+      await restoreFilters(db, before as unknown as Filter[], deps.hirifyKey);
+      deps.onFilters?.();
       break;
-    }
-    case 'hirify_search_toggle': {
-      const key = await deps.hirifyKey();
-      if (!key) throw new applications.ActionError('ключ hirify не задан');
-      await patchFeed(key, before.id, { name: before.name, is_active: before.is_active });
+    case 'filter_approve':
+      repo.updateSettings(db, { filters: before as unknown as Filter[] });
+      deps.onFilters?.();
       break;
-    }
     case 'conditions_set':
+    case 'region_edit':
       repo.updateSettings(db, { conditions: before });
       deps.wake();
       break;
     case 'role_set':
-      repo.updateSettings(db, { role: before });
+      // Правки до фильтров хранили в журнале роль целиком, без фильтров.
+      if (before && 'role' in before) repo.updateSettings(db, { role: before.role as Role, filters: before.filters as Filter[] });
+      else repo.updateSettings(db, { role: before as unknown as Role });
+      deps.onFilters?.();
       deps.wake();
       break;
     case 'resume_rules_set':
@@ -1151,4 +1393,9 @@ export async function undoEdit(deps: AgentDeps, editId: number): Promise<void> {
 /** Термины для подсказки Whisper — из карты и историй (ADR 0012). */
 export function sttSources(db: Db): string[] {
   return [listProximityMap(db).map((e) => `${e.subject} ${e.evidence ?? ''} ${e.aliases ?? ''}`).join('\n'), getStoriesDoc(db)];
+}
+
+/** Описание действия для агента — строка из общего списка действий: одна и та же у «Агента» и у агента шага настройки. */
+export function actionHelp(type: AgentActionType): string {
+  return INSTRUCTIONS.split('\n').find((l) => l.startsWith(`- ${type} `)) ?? `- ${type}`;
 }

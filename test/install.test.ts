@@ -1,4 +1,4 @@
-// Установка у другого человека и чистая копия (20 — срез 6): работа без hirify, поиск LinkedIn ссылкой, выгрузка без личных данных.
+// Установка у другого человека и чистая копия (20 — срез 6): работа без hirify, выгрузка без личных данных.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -6,44 +6,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { findWhisper } from '../src/server/config.ts';
 import { DEFAULT_SETTINGS } from '../src/shared/types.ts';
-import { addLinkedinSearch, parseLinkedinSearchUrl } from '../src/shared/linkedin-search.ts';
-import type { ParsedSearch } from '../src/shared/linkedin-search.ts';
-import { sanitizeSettings } from '../src/server/settings.ts';
 import { CLAUDE_STUB, INCLUDE, distributionProblem, findLeaks, remoteOwners, selectFiles, stripDevOnly } from '../scripts/export-clean.ts';
 import { execFileSync } from 'node:child_process';
 
 const ROOT = join(import.meta.dirname, '..');
-const searchOf = (p: ParsedSearch) => {
-  if (p.kind !== 'ok') throw new Error(p.message);
-  return p.search;
-};
-
 test('05 DS-10: у нового профиля ни один источник не включён — hirify необязателен', () => {
   assert.deepEqual(DEFAULT_SETTINGS.enabledSources, []);
-  assert.deepEqual(DEFAULT_SETTINGS.linkedinSearches, []);
-});
-
-test('05 DS-09: поиск LinkedIn — из ссылки страницы поиска вакансий', () => {
-  const ok = parseLinkedinSearchUrl(' https://www.linkedin.com/jobs/search/?currentJobId=1&geoId=101855366&keywords=line%20cook&location=Serbia&f_WT=1%2C2 ');
-  assert.deepEqual(ok, { kind: 'ok', search: { label: 'Serbia', keywords: 'line cook', geoId: '101855366', remote: true } });
-  const plain = parseLinkedinSearchUrl('https://linkedin.com/jobs/search-results/?keywords=sous%20chef&geoId=106774002');
-  assert.deepEqual(plain, { kind: 'ok', search: { label: 'локация 106774002', keywords: 'sous chef', geoId: '106774002', remote: false } });
-
-  const error = (text: string) => (parseLinkedinSearchUrl(text) as { message: string }).message;
-  assert.match(error('line cook в Сербии'), /это не ссылка/);
-  assert.match(error('https://www.linkedin.com/feed/?keywords=x&geoId=1'), /поиск вакансий LinkedIn/);
-  assert.match(error('https://evil.example/jobs/?keywords=x&geoId=1'), /поиск вакансий LinkedIn/);
-  assert.match(error('https://www.linkedin.com/jobs/search/?geoId=1'), /нет слов поиска/);
-  assert.match(error('https://www.linkedin.com/jobs/search/?keywords=cook&location=Serbia'), /нет локации/);
-
-  const one = addLinkedinSearch([], searchOf(ok))!;
-  assert.equal(one[0].id, 'search-1');
-  assert.equal(one[0].enabled, true);
-  assert.equal(addLinkedinSearch(one, searchOf(ok)), null, 'тот же поиск второй раз не добавляется');
-  const two = addLinkedinSearch(one, searchOf(plain))!;
-  assert.deepEqual(two.map((s) => s.id), ['search-1', 'search-2']);
-  // Список проходит проверку настроек — его сохраняет форма и может сохранить агент (ADR 0012, действие settings).
-  assert.deepEqual(sanitizeSettings({ linkedinSearches: two }).linkedinSearches, two);
+  assert.deepEqual(DEFAULT_SETTINGS.filters, []);
 });
 
 test('20, срез 6: чистая копия — только список разрешённого, без docs/, CLAUDE.md и проб', () => {

@@ -2,6 +2,7 @@ import { Component, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Reason, TaskKind, VacancyRow, VacancyStatus, Verdict } from '../shared/types.ts';
 import { STATUS_LABEL, VERDICT_LABEL } from '../shared/types.ts';
+import { daysSince } from '../shared/time.ts';
 
 // Общие мелочи интерфейса: бейджи, даты, загрузка списков.
 
@@ -87,11 +88,13 @@ export function applyTheme(theme: Theme): void {
 
 /** Ответ заглушки — без оценки близости: выводим её из уровня. */
 export function levelToAssessment(r: Reason): NonNullable<Reason['assessment']> {
-  return r.level === 'covered' ? 'covered' : r.level === 'stop' ? 'stop' : r.level === 'strong_gap' ? 'far' : 'near';
+  return r.level === 'covered' ? 'covered' : r.level === 'refusal' ? 'condition' : 'near';
 }
 
 export function mainReason(row: VacancyRow): string {
-  const reason = row.reasons.find((r) => r.level === row.verdict) ?? row.reasons[0];
+  // Причина строки — та, что определила вердикт: отказ у «Не подходит», оговорка у «Подходит с оговорками».
+  const worst = row.verdict === 'no' ? 'refusal' : row.verdict === 'caveats' ? 'caveat' : 'covered';
+  const reason = row.reasons.find((r) => r.level === worst) ?? row.reasons[0];
   return reason ? (reason.rationale ?? reason.requirement) : '—';
 }
 
@@ -112,7 +115,7 @@ export function formatTime(iso: string): string {
 
 export function daysAgo(iso: string | null): string {
   if (!iso) return '—';
-  const days = Math.floor((Date.now() - Date.parse(iso)) / 86_400_000);
+  const days = daysSince(iso);
   if (days <= 0) return 'сегодня';
   if (days === 1) return 'вчера';
   return `${days} дн. назад`;

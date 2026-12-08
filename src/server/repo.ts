@@ -6,13 +6,20 @@ import type {
   Reason,
   Settings,
   SourceResult,
+  TitleDroppedRow,
   VacancyRow,
   VacancyStatus,
   Verdict,
   WorkerPause,
   TaskKind,
 } from '../shared/types.ts';
-import { DEFAULT_SETTINGS } from '../shared/types.ts';
+import { ACTIVE_STATUSES, DEFAULT_SETTINGS, verdictStatus } from '../shared/types.ts';
+import type { AppState } from '../shared/types.ts';
+import { sanitizeConditions } from '../shared/conditions.ts';
+import { sanitizeFilters } from '../shared/filters.ts';
+import { sanitizeOnboarding } from '../shared/setup.ts';
+import type { Filter } from '../shared/filters.ts';
+import { sanitizeRole, upgradeRole, withRoleIds } from '../shared/role.ts';
 import { workingOn } from './tasks.ts';
 
 // Доступ к данным. Вся работа с SQL — здесь.
@@ -37,13 +44,40 @@ export function setSetting(db: Db, key: string, value: unknown): void {
   );
 }
 
+/** В базе есть хотя бы одна вакансия — профиль настроен ещё до экрана настройки (25 FL-07). */
+export function hasVacancies(db: Db): boolean {
+  return db.prepare('SELECT 1 FROM vacancies LIMIT 1').get() !== undefined;
+}
+
+/** Прежние поиски LinkedIn (до фильтров, 05 DS-09 в редакции до 2026-12-03) — в фильтры как есть: слова, номер места, «удалённо». */
+function legacyLinkedinFilters(searches: unknown): Filter[] {
+  if (!Array.isArray(searches)) return [];
+  return (searches as { label?: string; keywords?: string; geoId?: string; remote?: boolean; enabled?: boolean }[])
+    .filter((s) => s && typeof s.keywords === 'string' && /^\d+$/.test(String(s.geoId)))
+    .map((s, i) => ({
+      id: `f${i + 1}`, source: 'linkedin' as const, roleIds: [], keywords: s.keywords!, place: { kind: 'other' as const, label: String(s.label ?? '') }, remote: s.remote === true, level: null,
+      approved: s.enabled !== false, enabled: s.enabled !== false, reset: null, countryFlagged: false, geoId: String(s.geoId), feed: null,
+    }));
+}
+
 export function getSettings(db: Db): Settings {
-  const stored = getSetting<Partial<Settings>>(db, 'settings') ?? {};
+  const raw = getSetting<Record<string, unknown>>(db, 'settings') ?? {};
+  // Прежние поля поисков — до фильтров: у профиля с вакансиями переводятся в фильтры, у остальных отбрасываются (25, раздел 4.2).
+  const { linkedinSearches: legacySearches, hirifyFeedIds: legacyFeeds, ...rest } = raw;
+  const stored = rest as Partial<Settings>;
+  const migrate = stored.filters === undefined && (legacySearches !== undefined || legacyFeeds !== undefined) && hasVacancies(db);
+  // 06 версия 1.18: роль и условия в прежнем виде переводятся в нынешний при чтении — ничего не теряется,
+  // прежние поля уходят из базы со следующей записью настроек.
+  const legacyExtra = (stored.conditions as Record<string, unknown> | undefined)?.extra;
+  const role = { ...DEFAULT_SETTINGS.role, ...sanitizeRole(upgradeRole(stored.role, legacyExtra)) };
   return {
     ...DEFAULT_SETTINGS,
     ...stored,
-    conditions: { ...DEFAULT_SETTINGS.conditions, ...(stored.conditions ?? {}) },
-    role: { ...DEFAULT_SETTINGS.role, ...(stored.role ?? {}) },
+    filters: stored.filters === undefined ? (migrate ? legacyLinkedinFilters(legacySearches) : []) : sanitizeFilters(stored.filters),
+    hirifyLegacyFeeds: stored.filters === undefined ? (migrate ? ((legacyFeeds as number[] | null | undefined) ?? 'all') : null) : (stored.hirifyLegacyFeeds ?? null),
+    conditions: { ...DEFAULT_SETTINGS.conditions, ...sanitizeConditions(stored.conditions) },
+    role: { ...role, roles: withRoleIds(role.roles, role.roles) },
+    onboarding: sanitizeOnboarding(stored.onboarding),
   };
 }
 
@@ -125,19 +159,6 @@ export function createVacancy(db: Db, pub: NewPublication): number {
       'INSERT INTO jobs (vacancy_id, state, attempts, next_attempt_at, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)',
     ).run(vacancyId, 'pending', at, at, at);
     return vacancyId;
-  });
-}
-
-/** Отсеяна по правилу без анализа (06 TR-01, TR-02): вакансия сразу в «Отсеянные · по правилу», задание закрыто. */
-export function rejectByRule(db: Db, vacancyId: number, reason: { requirement: string; quote: string }): void {
-  transaction(db, () => {
-    const at = now();
-    const reasons: Reason[] = [{ level: 'stop', requirement: reason.requirement, quote: reason.quote, quoteFound: true, mandatory: true, kind: 'condition', assessment: 'stop' }];
-    db.prepare(
-      `INSERT INTO analyses (vacancy_id, verdict, reasons_json, analyzer, model, duration_ms, created_at) VALUES (?, 'stop', ?, 'rule', NULL, 0, ?)`,
-    ).run(vacancyId, JSON.stringify(reasons), at);
-    setStatus(db, vacancyId, 'rejected', { verdict: 'stop', analysisError: null });
-    db.prepare("UPDATE jobs SET state = 'done', last_error = NULL, updated_at = ? WHERE vacancy_id = ?").run(at, vacancyId);
   });
 }
 
@@ -223,7 +244,7 @@ export function releaseJob(db: Db, jobId: number): void {
   db.prepare("UPDATE jobs SET state = 'pending', updated_at = ? WHERE id = ?").run(now(), jobId);
 }
 
-/** Раскладка по вердикту (BR-01…BR-05): мэтч и слабый гэп — «К решению», остальное — «Отсеяна». */
+/** Раскладка по вердикту (BR-01…BR-05): подходящие — «К решению», «Не подходит» — «Отсеяна». */
 export function saveAnalysis(
   db: Db,
   job: Job,
@@ -258,8 +279,7 @@ export function saveAnalysis(
       result.versions?.rulesHash ?? null,
       result.versions?.mapHash ?? null,
     );
-    const status: VacancyStatus = result.verdict === 'match' || result.verdict === 'weak_gap' ? 'to_decide' : 'rejected';
-    setStatus(db, job.vacancyId, status, { verdict: result.verdict, analysisError: null });
+    setAnalysisResult(db, job.vacancyId, verdictStatus(result.verdict), { verdict: result.verdict, analysisError: null });
     db.prepare("UPDATE jobs SET state = 'done', last_error = NULL, updated_at = ? WHERE id = ?").run(at, job.id);
   });
 }
@@ -278,7 +298,7 @@ export function failJob(db: Db, job: Job, error: string, retryDelayMs: number): 
         at,
         job.id,
       );
-      setStatus(db, job.vacancyId, 'to_decide', { verdict: null, analysisError: error });
+      setAnalysisResult(db, job.vacancyId, 'to_decide', { verdict: null, analysisError: error });
       return 'failed';
     }
     const next = new Date(Date.now() + retryDelayMs).toISOString();
@@ -293,23 +313,32 @@ export function failJob(db: Db, job: Job, error: string, retryDelayMs: number): 
   });
 }
 
-function setStatus(
+/** Статусы, которые система пересчитывает сама (08 ST-01), — пока их владелец система. */
+const SYSTEM_STATUSES: VacancyStatus[] = ['new', 'to_decide', 'rejected'];
+
+/**
+ * Итог разбора у вакансии. Статус меняется, только если он системный (08 ST-01): соискатель мог пропустить вакансию,
+ * откликнуться или не согласиться с вердиктом, пока она ждала перепроверки или повтора, — его решение разбор не трогает.
+ * Тогда обновляется только вердикт; неудачный разбор прежний вердикт не стирает, а ставит пометку ошибки.
+ */
+function setAnalysisResult(
   db: Db,
   vacancyId: number,
   status: VacancyStatus,
   fields: { verdict: Verdict | null; analysisError: string | null },
 ): void {
   const at = now();
-  db.prepare(
-    "UPDATE vacancies SET status = ?, verdict = ?, analysis_error = ?, status_owner = 'system', updated_at = ? WHERE id = ?",
-  ).run(
-    status,
-    fields.verdict,
-    fields.analysisError,
-    at,
-    vacancyId,
-  );
-  db.prepare('INSERT INTO status_events (vacancy_id, status, actor, at) VALUES (?, ?, ?, ?)').run(vacancyId, status, 'system', at);
+  const moved = db
+    .prepare(
+      `UPDATE vacancies SET status = ?, verdict = ?, analysis_error = ?, updated_at = ?
+       WHERE id = ? AND status_owner = 'system' AND status IN (${SYSTEM_STATUSES.map(() => '?').join(', ')})`,
+    )
+    .run(status, fields.verdict, fields.analysisError, at, vacancyId, ...SYSTEM_STATUSES).changes;
+  if (moved) {
+    db.prepare('INSERT INTO status_events (vacancy_id, status, actor, at) VALUES (?, ?, ?, ?)').run(vacancyId, status, 'system', at);
+    return;
+  }
+  db.prepare('UPDATE vacancies SET verdict = COALESCE(?, verdict), analysis_error = ? WHERE id = ?').run(fields.verdict, fields.analysisError, vacancyId);
 }
 
 // --- виденные ID источника (DS-06) ---
@@ -329,6 +358,87 @@ export function markSeen(db: Db, sourceId: string, externalIds: string[]): void 
     const at = now();
     for (const id of externalIds) insert.run(sourceId, id, at);
   });
+}
+
+// --- отбор по названию (06 раздел 1): память решений и список отсеянных ---
+
+/** Сколько дней отсеянные по названию видны в списке и ждут «Всё-таки проверить» (06 TR-09). */
+export const TITLE_DROPPED_DAYS = 30;
+
+export interface TitleCardRow {
+  externalId: string;
+  title: string;
+  company: string | null;
+  url: string | null;
+}
+
+/** Сохранённые решения по карточкам источника (TR-08): решение и вернул ли карточку соискатель. */
+export function titleDecisions(db: Db, sourceId: string, externalIds: string[]): Map<string, { decision: string; restored: boolean }> {
+  const found = new Map<string, { decision: string; restored: boolean }>();
+  const select = db.prepare('SELECT decision, restored_at FROM title_decisions WHERE source_id = ? AND external_id = ?');
+  for (const id of externalIds) {
+    const row = select.get(sourceId, id) as { decision: string; restored_at: string | null } | undefined;
+    if (row) found.set(id, { decision: row.decision, restored: row.restored_at !== null });
+  }
+  return found;
+}
+
+export function saveTitleDecisions(
+  db: Db,
+  sourceId: string,
+  rows: (TitleCardRow & { decision: string; role: string | null; grade: string | null })[],
+): void {
+  if (rows.length === 0) return;
+  transaction(db, () => {
+    const insert = db.prepare(
+      `INSERT INTO title_decisions (source_id, external_id, title, company, url, decision, role, grade, decided_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(source_id, external_id) DO NOTHING`,
+    );
+    const at = now();
+    for (const r of rows) insert.run(sourceId, r.externalId, r.title, r.company, r.url, r.decision, r.role, r.grade, at);
+  });
+}
+
+/** Список «по названию» (TR-09, 08 UX-25): отсеянные за последние дни, новые сверху; возвращённые соискателем — нет. */
+export function listTitleDropped(db: Db, days = TITLE_DROPPED_DAYS): TitleDroppedRow[] {
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  const rows = db
+    .prepare(
+      `SELECT source_id, external_id, title, company, url, decision, role, grade, decided_at FROM title_decisions
+       WHERE decision != 'keep' AND restored_at IS NULL AND decided_at >= ? ORDER BY decided_at DESC, rowid DESC`,
+    )
+    .all(since) as unknown as { source_id: string; external_id: string; title: string; company: string | null; url: string | null; decision: TitleDroppedRow['decision']; role: string | null; grade: string | null; decided_at: string }[];
+  return rows.map((r) => ({ sourceId: r.source_id, externalId: r.external_id, title: r.title, company: r.company, url: r.url, decision: r.decision, role: r.role, grade: r.grade, decidedAt: r.decided_at }));
+}
+
+/**
+ * «Всё-таки проверить» (TR-09): карточка уходит из списка и снова становится невиденной — источник прочитает её
+ * в следующую проверку, минуя отбор по названию. Нет такой отсеянной карточки — false.
+ */
+export function restoreTitleDecision(db: Db, sourceId: string, externalId: string): boolean {
+  return transaction(db, () => {
+    const changed = db
+      .prepare("UPDATE title_decisions SET restored_at = ? WHERE source_id = ? AND external_id = ? AND decision != 'keep' AND restored_at IS NULL")
+      .run(now(), sourceId, externalId).changes;
+    if (!changed) return false;
+    db.prepare('DELETE FROM source_seen WHERE source_id = ? AND external_id = ?').run(sourceId, externalId);
+    return true;
+  });
+}
+
+/** Возвращённые соискателем карточки, которые источник ещё не прочитал: читаются первыми, даже если ушли из выдачи. */
+export function restoredTitleCards(db: Db, sourceId: string, days = TITLE_DROPPED_DAYS): TitleCardRow[] {
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  const rows = db
+    .prepare(
+      `SELECT d.external_id, d.title, d.company, d.url FROM title_decisions d
+       WHERE d.source_id = ? AND d.restored_at >= ?
+         AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.source_id = d.source_id AND p.external_id = d.external_id)
+       ORDER BY d.restored_at`,
+    )
+    .all(sourceId, since) as unknown as { external_id: string; title: string; company: string | null; url: string | null }[];
+  return rows.map((r) => ({ externalId: r.external_id, title: r.title, company: r.company, url: r.url }));
 }
 
 // --- проверки источников ---
@@ -487,21 +597,16 @@ export function listDuplicates(db: Db): DuplicateRow[] {
   }));
 }
 
-export function counts(db: Db): { inbox: number; unseen: number; applications: number; rejected: number; rejectedUnseen: number; duplicates: number; interviews: number; interviewsPending: number } {
-  const at = new Date().toISOString();
-  const one = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
+/** Счётчики вкладок. Числа «Календаря» — из interviews.upcoming(): те же интервью, что в «Ближайших» и «Как прошло?». */
+export function counts(db: Db): Omit<AppState['counts'], 'interviews' | 'interviewsPending'> {
+  const one = (sql: string, ...params: string[]) => (db.prepare(sql).get(...params) as { n: number }).n;
   return {
     inbox: one("SELECT COUNT(*) AS n FROM vacancies WHERE status = 'to_decide'"),
     unseen: one("SELECT COUNT(*) AS n FROM vacancies WHERE status = 'to_decide' AND seen_at IS NULL"),
-    applications: one("SELECT COUNT(*) AS n FROM vacancies WHERE status IN ('applied', 'ignored', 'reply', 'screen', 'tech', 'fit')"),
+    applications: one(`SELECT COUNT(*) AS n FROM vacancies WHERE status IN (${ACTIVE_STATUSES.map(() => '?').join(', ')})`, ...ACTIVE_STATUSES),
     rejected: one("SELECT COUNT(*) AS n FROM vacancies WHERE status = 'rejected'"),
     // 08 BR-06: на проверку — отсеянные системой; «Отсеяно вами» не проверяется.
     rejectedUnseen: one("SELECT COUNT(*) AS n FROM vacancies WHERE status = 'rejected' AND status_owner = 'system' AND seen_at IS NULL"),
     duplicates: one('SELECT COUNT(*) AS n FROM publications WHERE is_copy = 1'),
-    // 08 TP-5b: предстоящие интервью — на вкладке «Календарь»; прошедшие без «Как прошло?» — IV-07.
-    interviews: (db.prepare('SELECT COUNT(*) AS n FROM interviews WHERE outcome IS NULL AND starts_at >= ?').get(at) as { n: number }).n,
-    interviewsPending: (
-      db.prepare("SELECT COUNT(*) AS n FROM interviews WHERE outcome IS NULL AND datetime(starts_at, '+' || duration_min || ' minutes') < datetime(?)").get(at) as { n: number }
-    ).n,
   };
 }

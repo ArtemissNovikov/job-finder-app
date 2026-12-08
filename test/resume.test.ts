@@ -49,7 +49,7 @@ ${PLACE}
 - English C1.
 `;
 
-function setup(verdict: Verdict = 'match', title = 'System Analyst') {
+function setup(verdict: Verdict = 'ok', title = 'System Analyst') {
   const db = openDb(':memory:');
   migrate(db);
   setStoriesDoc(db, BANK);
@@ -65,7 +65,7 @@ const body = (summary: string) => ({ summary, places: [{ title: 'System Analyst'
 const doc = (summary: string) => resume.withFixed(body(summary), 'en', fixed);
 
 test('08 TP-3b: состояния — не к чему собирать, не хватает данных, нет резюме, ошибка, готово, могло устареть', async () => {
-  assert.equal(resume.getView(setup('strong_gap').db, 1).status, 'not_applicable');
+  assert.equal(resume.getView(setup('no').db, 1).status, 'not_applicable');
 
   const { db, id } = setup();
   assert.equal(resume.getView(db, id).status, 'missing', 'без шапки — «Не хватает данных»');
@@ -96,7 +96,7 @@ test('08 TP-3b: состояния — не к чему собирать, не �
 });
 
 test('08 RV-03: язык — язык вакансии; другой язык заменяет резюме целиком', () => {
-  const { db, id } = setup('match', 'Системный аналитик');
+  const { db, id } = setup('ok', 'Системный аналитик');
   assert.equal(resume.getView(db, id).lang, 'ru', 'русское название — русская вакансия');
   resume.saveDraft(db, id, 'en', doc('english'));
   resume.saveDraft(db, id, 'en', doc('english 2'));
@@ -152,7 +152,7 @@ test('ADR 0012: «Агент» пересобирает резюме сразу 
     hirifyKey: async () => null,
     wake: () => undefined,
     run: async (options) => {
-      prompts.push(`${readFileSync(options.systemPromptFile, 'utf8')}\n${options.prompt}`);
+      prompts.push(`${options.systemPrompt!}\n${options.prompt}`);
       const schema = options.schema as { properties?: Record<string, unknown> };
       if (schema.properties && 'places' in schema.properties) {
         return { kind: 'ok', stdout: JSON.stringify({ structured_output: body('rebuilt with Kafka first') }) };
@@ -320,7 +320,7 @@ test('19 RS-18: правила резюме — через «Агента» по
     hirifyKey: async () => null,
     wake: () => undefined,
     run: async (options) => {
-      const system = readFileSync(options.systemPromptFile, 'utf8');
+      const system = options.systemPrompt!;
       systems.push(system);
       const schema = options.schema as { properties?: Record<string, unknown> };
       if (schema.properties && 'places' in schema.properties) return { kind: 'ok', stdout: JSON.stringify({ structured_output: body('rebuilt') }) };

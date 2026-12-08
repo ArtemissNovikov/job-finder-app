@@ -27,8 +27,8 @@ test('20: файлы профиля из прежней папки копиру�
 });
 
 test('20: у нового профиля нет личных данных по умолчанию', () => {
-  assert.deepEqual(DEFAULT_SETTINGS.linkedinSearches, []);
-  assert.equal(DEFAULT_SETTINGS.conditions.residence, '');
+  assert.deepEqual(DEFAULT_SETTINGS.filters, []);
+  assert.deepEqual(DEFAULT_SETTINGS.conditions, { anyFormat: [], remoteOnly: [], regions: [], regionEdits: [], languages: [] });
   assert.deepEqual(DEFAULT_SETTINGS.resumeHeaders, { en: null, ru: null });
 });
 

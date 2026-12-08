@@ -6,8 +6,9 @@ import { initLog, log } from './log.ts';
 import { buildApp } from './app.ts';
 import { Worker } from './worker.ts';
 import { createSources } from './sources/registry.ts';
-import { createClaudeAnalyzer, setCallRecorder } from './analysis/claude.ts';
+import { cleanSystemPrompts, createClaudeAnalyzer, setCallRecorder } from './analysis/claude.ts';
 import { createPrefilter } from './analysis/prefilter.ts';
+import { createTitleScreen } from './analysis/title-screen.ts';
 import { recordCall } from './usage.ts';
 import { sweepIgnored } from './applications.ts';
 import { moveLegacyProfile, seedProfile } from './profile.ts';
@@ -23,6 +24,9 @@ log(sttProblem ? 'warn' : 'info', `распознавание речи: ${sttPro
 
 const backupPath = await backupOnStart(config.dbPath, config.backupDir);
 if (backupPath) log('info', `бэкап базы: ${backupPath}`);
+// Инструкции Claude живут только на время вызова; остатки прежних версий и сбоев — в папке данных не копятся (20).
+const leftovers = cleanSystemPrompts(config.dataDir);
+if (leftovers) log('info', `убраны старые файлы инструкций Claude: ${leftovers}`);
 
 const db = openDb(config.dbPath);
 migrate(db);
@@ -43,10 +47,13 @@ const sources = process.env.JOBFINDER_SOURCES
   : createSources(db);
 const worker = new Worker(db, {
   analyzer: createClaudeAnalyzer({ db, sandboxDir: config.sandboxDir, rulesPath: config.rulesPath }),
-  // 06 раздел 9 и GR-01: отсев и пометка грейда — по флагам модуля источника.
+  // 06 раздел 9: предварительный отсев — по флагу модуля источника.
   prefilter: createPrefilter({ sandboxDir: config.sandboxDir, rulesPath: config.rulesPath }),
-  sourceFlags: Object.fromEntries(sources.map((s) => [s.id, { prefilter: s.prefilter, gradeUnfiltered: s.gradeUnfiltered }])),
+  sourceFlags: Object.fromEntries(sources.map((s) => [s.id, { prefilter: s.prefilter }])),
 });
+
+// 06 раздел 1: отбор по названию дешёвой моделью — общий шаг сборщика для источников с названием.
+const titleScreen = createTitleScreen({ sandboxDir: config.sandboxDir, rulesPath: config.rulesPath });
 
 const shutdown = async () => {
   log('info', 'остановка');
@@ -61,6 +68,7 @@ const app = buildApp({
   db,
   worker,
   sources,
+  titleScreen,
   webDir: config.webDir,
   proximityMapPath: config.proximityMapPath,
   stylePath: config.stylePath,

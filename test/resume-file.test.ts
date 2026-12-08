@@ -88,7 +88,7 @@ test('ON-04: контакты находятся без модели — поч�
 
 test('ON-04, NFR-35: подтверждённые контакты вырезаются из текста; строки из одних подписей убираются', () => {
   const found = findContacts(RESUME);
-  const text = stripContacts(RESUME, Object.values(found));
+  const text = stripContacts(RESUME, [found]);
   for (const value of Object.values(found)) assert.ok(!text.includes(value), `в тексте нет «${value}»`);
   assert.match(text, /^Yerevan, Armenia/, 'город остаётся — он не контакт');
   assert.doesNotMatch(text, /Telegram/, 'строка с одной подписью убрана');
@@ -118,10 +118,13 @@ test('ON-04: загрузка → проверка контактов → шап
   const brief = await resumeUpload.receive(dir, new Uint8Array(Buffer.from(RESUME, 'utf8')), 'cv.txt');
   assert.equal(brief.lang, 'en');
   assert.equal(brief.found.email, 'alex.demo@example.com');
-  assert.ok(existsSync(join(dir, 'resume-source.txt')));
+  assert.ok(!existsSync(join(dir, 'resume-source.txt')), 'до подтверждения файл в папку профиля не ложится (25 UC-06 AF-1)');
+  assert.equal(brief.pages, null);
+  assert.deepEqual(brief.manual, {});
 
   // Человек поправил телефон и дописал LinkedIn с протоколом — в шапку уходит видимым текстом.
   const { message } = resumeUpload.confirm(db, brief.id, { ...brief.found, phone: '+374 55 000-000', linkedin: 'https://www.linkedin.com/in/demo-alex/' }, 'en');
+  assert.ok(existsSync(join(dir, 'resume-source.txt')));
   const header = repo.getSettings(db).resumeHeaders.en!;
   assert.equal(header.name, 'Alex Demin');
   assert.equal(header.phone, '+374 55 000-000');
@@ -130,6 +133,56 @@ test('ON-04: загрузка → проверка контактов → шап
   assert.match(message, /^Моё резюме — файл «cv\.txt», контакты убраны приложением:/);
   for (const value of ['Alex Demin', 'alex.demo@example.com', '+374 55 000 000', 'demo-alex', '@demo_alex']) assert.ok(!message.includes(value), `агенту не уходит «${value}»`);
 
-  await assert.rejects(resumeUpload.receive(dir, new Uint8Array(Buffer.from('скан', 'utf8')), 'scan.txt'), /почти нет текста/);
+  await assert.rejects(resumeUpload.receive(dir, new Uint8Array(Buffer.from('скан', 'utf8')), 'scan.txt'), /нет текста — похоже, это скан/);
   assert.throws(() => resumeUpload.confirm(db, 'нет-такой', brief.found, 'en'), /устарела/);
+});
+
+test('25 FL-06: контакт вырезается по сути, а не по написанию — ник, цифры телефона, регистр', () => {
+  const text = [
+    'ALEX DEMIN', 'Mail: Alex.Demo@Example.com', 'Tel: +374 (55) 000-000, моб. 37455000000',
+    'https://www.linkedin.com/in/demo-alex/?utm=1 · /in/demo-alex', 'Telegram: https://t.me/Demo_Alex, @demo_alex, demo_alex',
+    'Работал в команде demo_alexander, 2019–2023, тел. отдела 010 00 00',
+  ].join('\n');
+  const out = stripContacts(text, [{ name: 'Alex Demin', email: 'alex.demo@example.com', phone: '+374 55 000 000', linkedin: 'linkedin.com/in/demo-alex', telegram: '@demo_alex' }]);
+  for (const gone of [/alex demin/i, /alex\.demo@/i, /374/, /55\) 000/, /demo-alex/, /t\.me/, /@demo_alex/i, /(?<![\w])demo_alex(?![\w])/i]) assert.doesNotMatch(out, gone);
+  assert.match(out, /demo_alexander/, 'чужое слово, где ник — только часть, не трогается');
+  assert.match(out, /2019–2023/);
+  assert.match(out, /010 00 00/, 'другой номер остаётся');
+  // Ник вписан без «@» и без адреса — вырезаются все написания.
+  assert.doesNotMatch(stripContacts('tg: t.me/demo_alex\nli: linkedin.com/in/demo-alex', [{ telegram: 'demo_alex', linkedin: 'demo-alex' }]), /demo/);
+});
+
+test('25 UC-06: замена резюме — вписанное руками остаётся, из текста уходят оба значения; до кнопки действует прежнее', async () => {
+  const db = openDb(':memory:');
+  migrate(db);
+  const dir = mkdtempSync(join(tmpdir(), 'jf-replace-'));
+  const first = await resumeUpload.receive(dir, new Uint8Array(Buffer.from(RESUME, 'utf8')), 'cv.txt', db);
+  resumeUpload.confirm(db, first.id, { ...first.found, telegram: '@my_own_nick' }, 'en');
+  let s = repo.getSettings(db);
+  assert.deepEqual(s.contactsManual, ['telegram']);
+  assert.equal(s.resumeFile!.fileName, 'cv.txt');
+  assert.ok(!s.profileText.includes('alex.demo@example.com') && s.profileText.includes('payment reconciliation'), 'текст без контактов — в profileText');
+
+  const NEW = RESUME.replace('@demo_alex', 't.me/alex_second').replace('payments', 'lending') + '\nReach me: @my_own_nick';
+  const second = await resumeUpload.receive(dir, new Uint8Array(Buffer.from(NEW, 'utf8')), 'cv-2.txt', db);
+  assert.deepEqual(second.manual, { telegram: '@my_own_nick' }, 'вписанное руками возвращается вместе с найденным в новом файле');
+  assert.equal(second.found.telegram, 't.me/alex_second');
+  assert.equal(repo.getSettings(db).resumeFile!.fileName, 'cv.txt', 'до кнопки шага действует прежнее резюме');
+  assert.ok(repo.getSettings(db).profileText.includes('payments'));
+
+  resumeUpload.confirm(db, second.id, { ...second.found, telegram: second.manual.telegram! }, 'en');
+  s = repo.getSettings(db);
+  assert.equal(s.resumeHeaders.en!.telegram, '@my_own_nick');
+  assert.equal(s.resumeFile!.fileName, 'cv-2.txt');
+  assert.match(s.profileText, /lending/);
+  assert.doesNotMatch(s.profileText, /alex_second|my_own_nick/, 'из текста вырезаны и выбранный контакт, и найденный в файле');
+});
+
+test('25 ER-RES-01, ER-RES-06: файл не принят — причина одна из трёх; мало текста на страницу — предупреждение', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jf-refuse-'));
+  await assert.rejects(resumeUpload.receive(dir, new Uint8Array(Buffer.from('%PDF-1.4 мусор', 'latin1')), 'cv.pdf'), /повреждён или защищён паролем/);
+  await assert.rejects(resumeUpload.receive(dir, new Uint8Array(Array.from({ length: 400 }, (_, i) => (i * 7) % 9)), 'cv.bin'), /не PDF, не DOCX и не текстовый/);
+  const thin = await resumeUpload.receive(dir, pdfOf(['Alex Demin — Business Analyst', 'Lumen Pay, payments, reconciliation']), 'cv.pdf');
+  assert.equal(thin.pages, 1);
+  assert.match(thin.warning!, /часть резюме могла оказаться картинкой/);
 });

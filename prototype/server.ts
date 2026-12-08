@@ -25,7 +25,7 @@ const { seedMessageRules, seedRole } = await import('../src/server/role.ts');
 const { Worker } = await import('../src/server/worker.ts');
 const { createClaudeAnalyzer } = await import('../src/server/analysis/claude.ts');
 const { createPrefilter } = await import('../src/server/analysis/prefilter.ts');
-const { DEMO, DEMO_TITLE_REJECTED } = await import('./data.ts');
+const { DEMO, DEMO_TITLE_DROPPED } = await import('./data.ts');
 const { toRaw } = await import('./sources.ts');
 
 const config = loadConfig();
@@ -41,31 +41,36 @@ repo.updateSettings(db, {
   concurrency: 3,
   timeZone: 'Asia/Yerevan',
   conditions: {
-    residence: 'Армения',
-    citizenship: 'Казахстан',
-    bannedCountries: ['США', 'Россия'],
-    relocateSelf: ['Сербия', 'Черногория', 'Грузия', 'Кипр', 'ОАЭ'],
+    anyFormat: ['AM', 'CY', 'RS'],
+    remoteOnly: ['AE', 'BH', 'KW', 'OM', 'PT', 'QA', 'SA'],
+    regions: [{ region: 'gcc', list: 'remoteOnly' }],
+    regionEdits: [],
     languages: ['ru', 'en'],
-    vacancyLanguageStop: true,
-    extra: ['нужен допуск к государственной тайне'],
   },
-  linkedinSearches: [
-    { id: 'serbia', label: 'Сербия', keywords: '"business analyst"', geoId: '101855366', enabled: true },
-    { id: 'cyprus', label: 'Кипр', keywords: '"business analyst"', geoId: '106774002', enabled: true },
-    { id: 'armenia', label: 'Армения', keywords: '"business analyst"', geoId: '103030111', enabled: true },
-    { id: 'emea-remote', label: 'EMEA, удалённо', keywords: '"business analyst"', geoId: '91000007', remote: true, enabled: true },
-    { id: 'poland', label: 'Польша, релокация или виза', keywords: '"business analyst" AND (relocation OR visa)', geoId: '105072130', enabled: true },
+  // 05 DS-09: фильтры строит приложение из роли, грейдов и стран. Польши в списках стран нет — у её фильтра «!».
+  linkedinLoggedIn: true,
+  filters: [
+    { id: 'f1', source: 'linkedin', roleIds: ['r1'], keywords: 'business analyst', place: { kind: 'country', code: 'RS' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: '101855366', feed: null },
+    { id: 'f2', source: 'linkedin', roleIds: ['r1'], keywords: 'business analyst', place: { kind: 'country', code: 'CY' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: '106774002', feed: null },
+    { id: 'f3', source: 'linkedin', roleIds: ['r1'], keywords: 'business analyst', place: { kind: 'country', code: 'AM' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: '103030111', feed: null },
+    { id: 'f4', source: 'linkedin', roleIds: ['r1'], keywords: 'business analyst', place: { kind: 'region', key: 'emea' }, remote: true, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: '91000007', feed: null },
+    { id: 'f5', source: 'linkedin', roleIds: ['r1'], keywords: 'system analyst', place: { kind: 'country', code: 'PL' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: '105072130', feed: null },
+    { id: 'f6', source: 'hirify', roleIds: ['r1'], keywords: 'Аналитик', place: { kind: 'anywhere' }, remote: true, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: null, feed: { id: 1, name: 'Аналитик · удалённо', criteria: { remote: true } } },
   ],
 });
 
 // 1. Сбор: вакансии, отсеянная по названию, копия.
 const idOf = new Map<string, number>();
 for (const d of [...DEMO].reverse()) ingest(db, d.source, toRaw(d));
-for (const r of DEMO_TITLE_REJECTED) {
-  ingest(db, 'linkedin', {
-    ...toRaw({ ...DEMO[0], key: r.key, source: 'linkedin', title: r.title, company: r.company, daysAgo: r.daysAgo, text: `${r.title}\n${r.company}` }),
-    ruleRejection: { requirement: `название: ${r.word}`, quote: r.title },
-  });
+// Отсеянные по названию — не вакансии: только решения отбора и отметка «виденная» (06 TR-08, TR-09).
+for (const source of ['hirify', 'linkedin'] as const) {
+  const dropped = DEMO_TITLE_DROPPED.filter((r) => r.source === source);
+  repo.saveTitleDecisions(
+    db,
+    source,
+    dropped.map((r) => ({ externalId: r.key, title: r.title, company: r.company, url: toRaw({ ...DEMO[0], key: r.key, source }).url, decision: r.decision, role: r.role, grade: r.grade })),
+  );
+  repo.markSeen(db, source, dropped.map((r) => r.key));
 }
 for (const d of DEMO) {
   const pub = db.prepare('SELECT vacancy_id AS id FROM publications WHERE source_id = ? AND external_id = ?').get(d.source, d.key) as { id: number };
@@ -77,7 +82,7 @@ for (const d of DEMO) {
 const worker = new Worker(db, {
   analyzer: createClaudeAnalyzer({ db, sandboxDir: config.sandboxDir, rulesPath: config.rulesPath }),
   prefilter: createPrefilter({ sandboxDir: config.sandboxDir, rulesPath: config.rulesPath }),
-  sourceFlags: { linkedin: { prefilter: true, gradeUnfiltered: true } },
+  sourceFlags: { linkedin: { prefilter: true } },
   retryDelayMs: () => 0,
 });
 worker.stop();

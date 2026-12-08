@@ -203,7 +203,7 @@ function summaryOf(view: ResumeView | null): string {
   if (!view) return '';
   switch (view.status) {
     case 'not_applicable':
-      return 'только для мэтча и слабого гэпа';
+      return 'только для подходящих вакансий';
     case 'missing':
       return 'не хватает данных';
     case 'none':
@@ -453,7 +453,7 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
 
   if (!view) return <p className="muted small">Резюме…</p>;
 
-  if (view.status === 'not_applicable') return <p className="muted small">Резюме собирается только для мэтча или слабого гэпа.</p>;
+  if (view.status === 'not_applicable') return <p className="muted small">Резюме собирается только для подходящих вакансий.</p>;
   if (view.status === 'missing') {
     return (
       <div className="resume-missing">

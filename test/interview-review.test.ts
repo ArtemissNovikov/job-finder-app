@@ -35,7 +35,7 @@ function setup() {
   migrate(db);
   ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title: 'Analyst', company: 'Acme', description: 'REST, SQL, BPMN.', publishedAt: null });
   const [job] = repo.claimJobs(db, 1);
-  repo.saveAnalysis(db, job, { verdict: 'match', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+  repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
   app.apply(db, job.vacancyId, [{ type: 'telegram', value: '@hr' }]);
   repo.updateSettings(db, { resumeHeaders: { en: { name: 'Alex Demin', city: '', email: '', phone: '', linkedin: '', telegram: '', availability: '', languages: '', education: '' }, ru: null } });
   const interviewId = interviews.addPast(db, { vacancyId: job.vacancyId, stage: 'screen', stageName: null, startsAt: new Date(Date.now() - 86_400_000), employerTz: 'UTC' });

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import type { ChatMessage, Conversation, VacancyStatus, Verdict } from '../shared/types.ts';
 import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import { disagreeText } from './common.tsx';
-import { ACTIVE_STATUSES } from '../shared/types.ts';
+import { ACTIVE_STATUSES, isPositiveVerdict } from '../shared/types.ts';
 import { api } from './api.ts';
 import { MAX_RECORD_MS, Recorder, micError } from './voice.ts';
 
@@ -20,8 +20,6 @@ interface ChatProps {
   /** null — чат настроек, без вакансии. */
   vacancyId: number | null;
   prefill: ChatPrefill | null;
-  /** Профиль настроен не полностью — подсказка пустого чата про первичную настройку (08 ON-03). */
-  setup?: boolean;
   onClose: () => void;
   /** Агент что-то применил — обновить списки и карточку. */
   onChanged: () => void;
@@ -29,7 +27,7 @@ interface ChatProps {
 
 type MicState = 'idle' | 'rec' | 'stt';
 
-export function AgentChat({ vacancyId, prefill, setup, onClose, onChanged }: ChatProps) {
+export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps) {
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [input, setInput] = useState('');
   const [waiting, setWaiting] = useState(false);
@@ -229,10 +227,8 @@ export function AgentChat({ vacancyId, prefill, setup, onClose, onChanged }: Cha
         {!conversation && !error && <p className="muted">Загрузка…</p>}
         {conversation?.messages.length === 0 && (
           <p className="muted small">
-            {vacancyId === null && setup
-              ? 'Первичная настройка: загрузите резюме кнопкой «📎 Резюме» — приложение уберёт из него контакты, агент предложит роль, истории и карту близости. Если вставить резюме текстом в поле, имя, почта и телефон уйдут модели — лучше файлом.'
-              : vacancyId === null
-              ? 'Расскажите, что поправить: карту близости, истории, мои условия (стоп-факторы), настройки или поиски hirify.'
+            {vacancyId === null
+              ? 'Расскажите, что поправить: карту близости, истории, мои условия, роль, настройки или фильтры источников.'
               : 'Расскажите, с чем не согласны, какой опыт добавить, или вставьте сообщение HR об интервью. Правки агент сначала предложит — применит после «да».'}
           </p>
         )}
@@ -452,11 +448,11 @@ function chatHints(vacancyId: number | null, context: HintContext | null): { lab
   if (!context) return [];
   const disagree = { label: 'Не согласен с вердиктом', text: disagreeText(context.verdict) };
   // 08 RV-09: резюме правится разговором — агент вызывает сборщик (resume_build, ADR 0012).
-  const resume = context.verdict === 'match' || context.verdict === 'weak_gap' ? [{ label: 'Поправить резюме', text: 'Поправить резюме: ' }] : [];
+  const resume = isPositiveVerdict(context.verdict) ? [{ label: 'Поправить резюме', text: 'Поправить резюме: ' }] : [];
   if (ACTIVE_STATUSES.includes(context.status)) {
     return [interview, ...(context.interviews ? [{ label: 'Перенести интервью', text: 'Перенести интервью на ' }] : []), ...resume, disagree];
   }
-  return [...resume, disagree, { label: 'Это стоп-фактор', text: 'Это стоп-фактор: ' }, { label: 'Добавить опыт', text: 'Добавить опыт: ' }];
+  return [...resume, disagree, { label: 'Это мне не подходит', text: 'Это мне не подходит: ' }, { label: 'Добавить опыт', text: 'Добавить опыт: ' }];
 }
 
 function localMessage(text: string): ChatMessage {

@@ -1,9 +1,8 @@
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Db } from './db.ts';
 import type { Grade, ReviewAnalysis, ReviewBrief, ReviewNote, ReviewQuestion, ReviewState, ReviewView, Turn } from '../shared/review.ts';
 import { GRADE_LABEL } from '../shared/review.ts';
 import { ASSESSMENT_LABEL, interviewTitle } from '../shared/types.ts';
+import { isoDate } from '../shared/time.ts';
 import { ActionError, getCard } from './applications.ts';
 import { getInterview, interviewsOf } from './interviews.ts';
 import * as repo from './repo.ts';
@@ -296,8 +295,6 @@ export async function analyze(options: { db: Db; sandboxDir: string; command?: s
     const turns = JSON.parse(row.turns_json) as Turn[];
     const card = getCard(db, interview.vacancyId);
     const system = [INSTRUCTIONS, `<stories>\n${getStoriesDoc(db)}\n</stories>`].join('\n\n');
-    const systemPromptFile = join(sandboxDir, '..', `review-system-prompt-${hashText(system)}.txt`);
-    writeFileSync(systemPromptFile, system, 'utf8');
     const prompt = [
       `<vacancy>\nНазвание: ${card.row.title}\nКомпания: ${card.row.company ?? 'Неизвестно'}\n\n${card.description}\n</vacancy>`,
       `<requirements>\n${requirementsOf(interview.vacancyId, db) || '(анализ не выделил требований)'}\n</requirements>`,
@@ -309,7 +306,7 @@ export async function analyze(options: { db: Db; sandboxDir: string; command?: s
       command,
       sandboxDir,
       timeoutMs: 600_000,
-      systemPromptFile,
+      systemPrompt: system,
       schema: SCHEMA,
       settings: { claudeModel: settings.agentModel, claudeEffort: settings.agentEffort },
       prompt,
@@ -340,10 +337,11 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}�
 /** Разборы интервью отклика для «Агента» (IR-09): замечания и разобранные места разговора, не весь транскрипт. */
 export function describeForAgent(db: Db, vacancyId: number): string {
   const parts: string[] = [];
+  const tz = repo.getSettings(db).timeZone;
   for (const interview of interviewsOf(db, vacancyId)) {
     const v = view(db, interview.id);
     if (v.state === 'none') continue;
-    const head = `${interviewTitle(interview)}, ${interview.startsAt.slice(0, 10)} (интервью ${interview.id})`;
+    const head = `${interviewTitle(interview)}, ${isoDate(new Date(interview.startsAt), tz)} (интервью ${interview.id})`;
     if (!v.analysis) {
       parts.push(`${head}: транскрипт загружен, разбора нет (${v.state}).`);
       continue;

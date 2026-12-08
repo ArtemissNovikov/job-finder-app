@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Db } from './db.ts';
-import { DEFAULT_ROLE, roleIsEmpty, sanitizeRole } from '../shared/role.ts';
+import { DEFAULT_ROLE, roleIsEmpty, sanitizeRole, upgradeRole } from '../shared/role.ts';
 import { MESSAGE_RULE_MAX, cleanRules } from '../shared/resume.ts';
 import * as repo from './repo.ts';
 
@@ -16,7 +16,8 @@ export function seedRole(db: Db, path: string): boolean {
   } catch {
     return false; // файла нет или он не читается — роль задаст соискатель через агента
   }
-  const patch = sanitizeRole(raw);
+  // role.json может быть в прежнем виде (до 2026-11-19, 06 версия 1.18) — переводится в нынешний.
+  const patch = sanitizeRole(upgradeRole(raw));
   if (!Object.keys(patch).length) return false;
   repo.updateSettings(db, { role: { ...DEFAULT_ROLE, ...patch } });
   return true;

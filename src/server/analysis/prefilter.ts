@@ -1,22 +1,18 @@
-import { withConditions } from '../../shared/conditions.ts';
-import { withRole } from '../../shared/role.ts';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { extractConditionsBlock, withConditions } from '../../shared/conditions.ts';
+import { readFileSync } from 'node:fs';
 import type { Settings } from '../../shared/types.ts';
-import { hashText } from '../profile.ts';
-import { readStructured, runClaude } from './claude.ts';
+import { buildUserPrompt, quoteInVacancy, readStructured, runClaude } from './claude.ts';
 import type { AnalysisInput } from './types.ts';
 
-// Предварительный отсев дешёвой моделью (06 раздел 9): только явные стоп-факторы условий из закрытого списка (PF-01, PF-02).
-// Инструкция — блок 06 между метками «отсева» (PF-06): правка действует со следующей вакансии, как у памятки (ST-04).
+// Предварительный отсев дешёвой моделью (06 раздел 9): только явные отказы по условию из закрытого списка (PF-01, PF-02).
+// Инструкция — блок «отсева» файла правил с тем же блоком условий, что у анализа (PF-06, CN-03): правка действует
+// со следующей вакансии, как у памятки (ST-04).
 
+// 06 PF-02: три основания блока условий; грейд, роль и особые правила оценивает анализ.
 export const FACTOR_LABEL: Record<string, string> = {
-  citizenship: 'гражданство или право на работу',
-  remote_country: 'удалёнка только из другой страны',
-  office_country: 'офис в недопустимой стране',
+  banned_country: 'страна не подходит',
   language: 'обязательный язык',
-  grade: 'грейд',
-  other: 'стоп-фактор соискателя',
+  text_language: 'язык текста',
 };
 
 export const PREFILTER_SCHEMA = {
@@ -49,34 +45,35 @@ export function createPrefilter(options: { sandboxDir: string; rulesPath: string
   const { sandboxDir, rulesPath, command = 'claude', timeoutMs = 180_000 } = options;
   return {
     async check(input, settings) {
-      let prompt: string | null;
+      let rules: string;
       try {
-        prompt = extractPrefilterPrompt(readFileSync(rulesPath, 'utf8'));
+        rules = readFileSync(rulesPath, 'utf8');
       } catch (error) {
         return { kind: 'error', message: `не прочитаны правила rules/vacancy.md: ${(error as Error).message}` };
       }
-      if (!prompt) return { kind: 'error', message: 'в rules/vacancy.md не найдена инструкция предварительного отсева (06 PF-06)' };
-      // 06 CN-03, RL-03: условия и роль соискателя — из настроек профиля.
-      prompt = withRole(withConditions(prompt, settings.conditions), settings.role);
-      const file = join(sandboxDir, '..', `prefilter-system-prompt-${hashText(prompt)}.txt`);
-      writeFileSync(file, prompt, 'utf8');
+      const instruction = extractPrefilterPrompt(rules);
+      if (!instruction) return { kind: 'error', message: 'в rules/vacancy.md не найдена инструкция предварительного отсева (06 PF-06)' };
+      const conditionsBlock = extractConditionsBlock(rules);
+      if (!conditionsBlock) return { kind: 'error', message: 'в rules/vacancy.md не найден блок условий (06 CN-03)' };
+      // 06 CN-03: блок условий — тот же, что у анализа; значения — из настроек профиля.
+      const prompt = withConditions(instruction, settings.conditions, conditionsBlock);
       const started = Date.now();
       const run = await runClaude({
         command,
         sandboxDir,
         timeoutMs,
-        systemPromptFile: file,
+        systemPrompt: prompt,
         schema: PREFILTER_SCHEMA,
         settings: { claudeModel: settings.prefilterModel, claudeEffort: settings.prefilterEffort },
-        prompt: `<vacancy>\nНазвание: ${input.title}\nКомпания: ${input.company ?? 'Неизвестно'}\n${input.hints ? `Подсказки источника: ${JSON.stringify(input.hints)}\n` : ''}\n${input.description}\n</vacancy>`,
+        prompt: buildUserPrompt(input),
         label: { kind: 'prefilter', vacancyId: input.vacancyId ?? null },
       });
       if (run.kind !== 'ok') return run;
       const read = readStructured(run.stdout);
       if (read.kind !== 'ok') return read;
       const out = read.output as { stop: boolean; factor: string | null; quote: string | null; reason: string };
-      // PF-03: отсев — только с цитатой из текста; без неё вакансия идёт дальше.
-      const quoteFound = !!out.quote && input.description.toLowerCase().includes(out.quote.toLowerCase().slice(0, 60));
+      // PF-03: отсев — только с цитатой из названия или текста, проверка как у анализа (MR-08); без неё вакансия идёт дальше.
+      const quoteFound = !!out.quote && quoteInVacancy(input, out.quote, 60);
       const stop = out.stop && !!out.factor && quoteFound;
       return { kind: 'ok', stop, factor: stop ? out.factor : null, quote: stop ? out.quote : null, reason: out.reason, model: settings.prefilterModel, durationMs: Date.now() - started };
     },

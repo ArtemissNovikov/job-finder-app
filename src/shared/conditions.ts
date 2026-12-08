@@ -1,5 +1,9 @@
+import { countryName } from './countries.ts';
+import { EMPTY_LISTS, describeList, sanitizeLists } from './country-lists.ts';
+import type { CountryLists } from './country-lists.ts';
+
 // «Мои условия» (06 раздел 6a, CN-01…CN-06): личные условия соискателя — значения, а не правила.
-// Правила оценки — в 06; сюда — страны, гражданство, языки и прочие стоп-факторы условий.
+// Правила оценки — в 06; сюда — два списка стран «где могу» (06 LR-03) и языки. Где искать, задают фильтры источника (06 раздел 6).
 
 /** Языки, которые различает проверка языка вакансии (06 MR-13). */
 export const LANGUAGE_LABEL: Record<string, string> = {
@@ -36,91 +40,73 @@ export const LANGUAGE_PREP: Record<string, string> = {
   zh: 'китайском', ja: 'японском', ko: 'корейском',
 };
 
-export interface Conditions {
-  /** Страна проживания (C-13): удалёнка оттуда подходит. */
-  residence: string;
-  citizenship: string;
-  /** LR-03: офис, гибрид, релокация или удалёнка только оттуда — стоп-фактор. */
-  bannedCountries: string[];
-  /** LR-04: страны, куда соискатель переедет сам. */
-  relocateSelf: string[];
-  /** Языки, которыми соискатель владеет (MR-12, MR-13) — коды из LANGUAGE_LABEL. */
+export interface Conditions extends CountryLists {
+  /** Языки, которыми соискатель владеет (MR-12, MR-13) — коды из LANGUAGE_LABEL. Заданы — проверка языка вакансии включена. */
   languages: string[];
-  /** MR-13: отсеивать вакансии, написанные на другом языке. */
-  vacancyLanguageStop: boolean;
-  /** Прочие стоп-факторы условий своими словами (CN-01). */
-  extra: string[];
 }
 
-/** У нового профиля условия пустые: их задаёт соискатель через агента (CN-02). Отсев по языку вакансии выключен, пока языки не названы. */
-export const DEFAULT_CONDITIONS: Conditions = {
-  residence: '',
-  citizenship: '',
-  bannedCountries: [],
-  relocateSelf: [],
-  languages: [],
-  vacancyLanguageStop: false,
-  extra: [],
-};
+/**
+ * У нового профиля условия пустые: их задаёт соискатель через агента (CN-02). Языков нет — нет и проверки языка вакансии.
+ * Оба списка стран пусты — подходит только удалёнка без привязки к стране (LR-03).
+ */
+export const DEFAULT_CONDITIONS: Conditions = { ...EMPTY_LISTS, languages: [] };
 
 const strList = (v: unknown): string[] | null =>
   Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...new Set(v.map((x) => x.trim()).filter(Boolean))] : null;
 
-/** Проверка правки условий — общая для агента и сервера; неверные поля отбрасываются. */
-export function sanitizeConditions(body: unknown): Partial<Conditions> {
-  const b = (body ?? {}) as Record<string, unknown>;
-  const patch: Partial<Conditions> = {};
-  if (typeof b.residence === 'string' && b.residence.trim()) patch.residence = b.residence.trim();
-  if (typeof b.citizenship === 'string' && b.citizenship.trim()) patch.citizenship = b.citizenship.trim();
-  for (const key of ['bannedCountries', 'relocateSelf', 'extra'] as const) {
-    const list = strList(b[key]);
-    if (list) patch[key] = list;
-  }
-  const langs = strList(b.languages)?.map((l) => l.toLowerCase());
-  if (langs && langs.length && langs.every((l) => l in LANGUAGE_LABEL)) patch.languages = langs;
-  if (typeof b.vacancyLanguageStop === 'boolean') patch.vacancyLanguageStop = b.vacancyLanguageStop;
-  return patch;
+/** Языки из правки: только известные коды; иначе — null, правка языков не принимается. */
+export function sanitizeLanguages(v: unknown): string[] | null {
+  const langs = strList(v)?.map((l) => l.toLowerCase());
+  return langs && langs.length && langs.every((l) => l in LANGUAGE_LABEL) ? langs : null;
 }
 
-export const CONDITION_LABEL: Record<keyof Conditions, string> = {
-  residence: 'Страна проживания',
-  citizenship: 'Гражданство',
-  bannedCountries: 'Недопустимые страны',
-  relocateSelf: 'Переезд сам',
+/** Условия из базы: списки стран проверены, прежние поля отброшены: до 2026-12-03 вместо двух списков был один, со странами, куда нельзя. */
+export function sanitizeConditions(body: unknown): Conditions {
+  const b = (body ?? {}) as Record<string, unknown>;
+  return { ...sanitizeLists(b), languages: sanitizeLanguages(b.languages) ?? [] };
+}
+
+export const CONDITION_KEYS = ['anyFormat', 'remoteOnly', 'languages'] as const;
+export type ConditionKey = (typeof CONDITION_KEYS)[number];
+
+export const CONDITION_LABEL: Record<ConditionKey, string> = {
+  anyFormat: 'Страны: в любом формате',
+  remoteOnly: 'Страны: только удалённо',
   languages: 'Языки',
-  vacancyLanguageStop: 'Отсев по языку вакансии',
-  extra: 'Прочие стоп-факторы',
 };
 
 /** Значение условия строкой — для интерфейса и строки «что изменится». */
-export function conditionValue(c: Conditions, key: keyof Conditions): string {
-  const v = c[key];
-  if (key === 'languages') return (v as string[]).map((l) => LANGUAGE_LABEL[l] ?? l).join(', ');
-  if (typeof v === 'boolean') return v ? 'да' : 'нет';
-  if (Array.isArray(v)) return v.length ? v.join(', ') : '—';
-  return String(v);
+export function conditionValue(c: Conditions, key: ConditionKey): string {
+  if (key === 'languages') return c.languages.map((l) => LANGUAGE_LABEL[l] ?? l).join(', ') || '—';
+  return describeList(c, key);
 }
 
-/** Условия для памятки анализа и инструкции отсева (06 CN-03) — на месте метки {{условия}}. */
-export function renderConditions(c: Conditions): string {
-  const langs = c.languages.map((l) => LANGUAGE_LABEL[l] ?? l).join(' и ');
-  const lines = [
-    // Пустой профиль: условия ещё не заданы — анализ не должен отсеивать по стране.
-    c.citizenship && c.residence
-      ? `Соискатель: гражданин страны ${c.citizenship}, живёт в стране ${c.residence} и может работать удалённо оттуда.`
-      : 'Страна проживания и гражданство соискателя не заданы: по стране, формату работы и праву на работу стоп-фактор не ставь, отметь это как вопрос.',
-    c.relocateSelf.length
-      ? `Готов переехать сам: ${c.relocateSelf.join(', ')}; в другие страны — только если работодатель перевозит (релокация, виза).`
-      : 'Сам никуда не переезжает; в другие страны — только если работодатель перевозит (релокация, виза).',
-    c.bannedCountries.length ? `Недопустимые страны — офис, гибрид, релокация или удалёнка только оттуда: ${c.bannedCountries.join(', ')}.` : '',
-    langs ? `Языки: ${langs}.` : '',
-    c.extra.length ? `Прочие стоп-факторы соискателя: ${c.extra.join('; ')}.` : '',
-  ];
-  return lines.filter(Boolean).join('\n');
-}
-
+// Метки текстов для модели (06 CN-03): блок условий — в памятке и отсеве, значения — в самом блоке.
 export const CONDITIONS_MARK = '{{условия}}';
+export const ANY_FORMAT_MARK = '{{страны любой формат}}';
+export const REMOTE_ONLY_MARK = '{{страны удалённо}}';
+export const LANGUAGES_MARK = '{{языки}}';
 
-export function withConditions(text: string, c: Conditions): string {
-  return text.split(CONDITIONS_MARK).join(renderConditions(c));
+/** Блок условий — текст между метками файла правил: один для памятки анализа и инструкции отсева (06 CN-03). */
+export function extractConditionsBlock(rules: string): string | null {
+  const match = rules.match(/<!-- начало условий -->\s*([\s\S]*?)\s*<!-- конец условий -->/);
+  return match ? match[1].trim() : null;
+}
+
+/** Блок условий со значениями соискателя. Модели уходят только страны — регионы нужны для показа (22). Список пуст — «нет». */
+export function renderConditions(c: Conditions, block: string): string {
+  const langs = c.languages.map((l) => LANGUAGE_LABEL[l] ?? l).join(' и ');
+  const names = (codes: string[]) => (codes.length ? codes.map(countryName).join(', ') : 'нет');
+  return block
+    .split(ANY_FORMAT_MARK)
+    .join(names(c.anyFormat))
+    .split(REMOTE_ONLY_MARK)
+    .join(names(c.remoteOnly))
+    .split(LANGUAGES_MARK)
+    .join(langs || 'не заданы — по языку не отказывай');
+}
+
+/** Текст для модели с блоком условий на месте метки `{{условия}}`. */
+export function withConditions(text: string, c: Conditions, block: string): string {
+  return text.split(CONDITIONS_MARK).join(renderConditions(c, block));
 }

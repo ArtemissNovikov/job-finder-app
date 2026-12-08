@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { migrate, openDb } from '../src/server/db.ts';
+import * as repo from '../src/server/repo.ts';
+import { buildApp, isLocalHost, isLocalOrigin } from '../src/server/app.ts';
+import type { Worker } from '../src/server/worker.ts';
+
+// 11 NFR-02: сервер отвечает только запросам к своему адресу и со своих страниц (CSRF, DNS rebinding).
+
+test('NFR-02: Host и Origin — только этот компьютер', () => {
+  assert.equal(isLocalHost('127.0.0.1:47821'), true);
+  assert.equal(isLocalHost('localhost:5173'), true);
+  assert.equal(isLocalHost('[::1]:47821'), true);
+  assert.equal(isLocalHost('evil.example:47821'), false);
+  assert.equal(isLocalHost('127.0.0.1.evil.example'), false);
+  assert.equal(isLocalHost(undefined), false);
+  assert.equal(isLocalOrigin('http://127.0.0.1:47821'), true);
+  assert.equal(isLocalOrigin('http://localhost:5173'), true);
+  assert.equal(isLocalOrigin('https://evil.example'), false);
+  assert.equal(isLocalOrigin('null'), false);
+});
+
+test('NFR-02: запрос с чужого сайта или чужого имени хоста — 403, своё — как обычно', async () => {
+  const db = openDb(':memory:');
+  migrate(db);
+  const dir = mkdtempSync(join(tmpdir(), 'jf-access-'));
+  // Настройка пройдена — иначе остальное приложение недоступно (22, раздел 5).
+  repo.updateSettings(db, { onboarding: { ...repo.getSettings(db).onboarding, done: true } });
+  let shutdowns = 0;
+  const app = buildApp({
+    db,
+    worker: { wake: () => undefined, resume: () => undefined } as unknown as Worker,
+    sources: [],
+    webDir: dir,
+    proximityMapPath: join(dir, 'map.md'),
+    stylePath: join(dir, 'style.md'),
+    resumePath: join(dir, 'resume.md'),
+    storiesPath: join(dir, 'stories.md'),
+    profileDir: dir,
+    sandboxDir: dir,
+    dataDir: dir,
+    whisper: { exe: '', model: '', dir },
+    selfUrl: 'http://127.0.0.1:0',
+    onShutdown: () => void shutdowns++,
+  });
+  try {
+    const post = (headers: Record<string, string>) => app.inject({ method: 'POST', url: '/api/worker/resume', headers });
+    assert.equal((await post({ host: '127.0.0.1:47821' })).statusCode, 200, 'без Origin — свой запрос');
+    assert.equal((await post({ host: '127.0.0.1:47821', origin: 'http://127.0.0.1:47821' })).statusCode, 200);
+    assert.equal((await post({ host: '127.0.0.1:47821', origin: 'https://evil.example' })).statusCode, 403, 'CSRF');
+    assert.equal((await post({ host: '127.0.0.1:47821', origin: 'null' })).statusCode, 403);
+    assert.equal((await app.inject({ method: 'GET', url: '/api/state', headers: { host: 'evil.example:47821' } })).statusCode, 403, 'DNS rebinding');
+    assert.equal((await app.inject({ method: 'POST', url: '/api/shutdown', headers: { host: '127.0.0.1:47821', origin: 'https://evil.example' } })).statusCode, 403);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(shutdowns, 0, 'чужой сайт приложение не закрыл');
+  } finally {
+    await app.close();
+  }
+});

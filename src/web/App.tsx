@@ -1,11 +1,13 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { VERDICT_LABEL } from '../shared/types.ts';
-import type { AppState, DuplicateRow, EditRow, HirifyStatus, LinkedinSearch, LinkedinState, ProximityEntry, Settings, SourceInfo, SourceProbe, SourceResult, StoriesView, UsageSummary, VacancyRow, Verdict } from '../shared/types.ts';
+import { VERDICTS, VERDICT_LABEL, refusalKind } from '../shared/types.ts';
+import { plural } from '../shared/text.ts';
+import type { AppState, TitleDroppedRow, DuplicateRow, EditRow, HirifyStatus, LinkedinState, ProximityEntry, Settings, SourceInfo, SourceProbe, SourceResult, StoriesView, UsageSummary, VacancyRow, Verdict } from '../shared/types.ts';
 import { api } from './api.ts';
-import { CONDITION_LABEL, conditionValue } from '../shared/conditions.ts';
+import { conditionValue } from '../shared/conditions.ts';
+import { COUNTRIES_RULE, CountryListsView } from './Countries.tsx';
 import type { Conditions } from '../shared/conditions.ts';
-import { ROLE_LABEL, roleValue } from '../shared/role.ts';
+import { GRADES, GRADE_LABEL, ROLE_FIELDS, ROLE_LABEL, gradeCellText, roleValue } from '../shared/role.ts';
 import type { Role } from '../shared/role.ts';
 import { Card } from './Card.tsx';
 import { AgentChat } from './Chat.tsx';
@@ -14,8 +16,9 @@ import { ResumeDocument, ResumeHeaderForm } from './Resume.tsx';
 import { STYLE_LABEL, styleName, styleOf, styleValue } from '../shared/resume-style.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
 import { SAMPLE_DOC, SAMPLE_HEADER } from '../shared/resume-sample.ts';
-import { SetupGuide } from './Setup.tsx';
-import { addLinkedinSearch, parseLinkedinSearchUrl } from '../shared/linkedin-search.ts';
+import { Onboarding } from './Onboarding.tsx';
+import { countryMismatch, filterBlocked, filterTitle, noRoleNote } from '../shared/filters.ts';
+import type { Filter, FilterSource } from '../shared/filters.ts';
 import type { ChatPrefill } from './Chat.tsx';
 import { Applications } from './Applications.tsx';
 import { MOD, RowTask, SortHeader, TabGuard, Toast, VerdictBadge, applyTheme, daysAgo, disagreeText, formatTime, isUnseen, rowStripe, mainReason, notes, savedTheme, sortRows, sourceGroup, sourceLabel, useList, useSort } from './common.tsx';
@@ -42,6 +45,8 @@ export function App() {
   const [chat, setChat] = useState<ChatPrefill | null>(null);
   /** «Агент» в верхней строке (Ctrl+K): разговор без вакансии на месте списка (08, «Чат агента»). */
   const [globalChat, setGlobalChat] = useState<ChatPrefill | null>(null);
+  // Разговор с агентом в «Настройках» живёт в разделе «Профиль»; другой раздел открывает его с началом реплики.
+  const [settingsAsk, setSettingsAsk] = useState<ChatPrefill | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -70,14 +75,6 @@ export function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-
-  // 08 ON-01: первое открытие — общий разговор агента открывается сам, один раз за загрузку страницы.
-  const autoOpened = useRef(false);
-  useEffect(() => {
-    if (!state || autoOpened.current) return;
-    autoOpened.current = true;
-    if (isFirstRun(state)) setGlobalChat({ text: '', nonce: Date.now() });
-  }, [state]);
 
   const changed = useCallback(() => {
     setBump((n) => n + 1);
@@ -114,8 +111,6 @@ export function App() {
     setSelected({ id });
   };
   const split = selected !== null && tab !== 'settings' && tab !== 'duplicates';
-  // 08 ON-01: вакансий ещё нет и профиль не настроен — «С чего начать» вместо пустых «Входящих».
-  const setupFull = isFirstRun(state);
   const chatOpen = split && chat !== null;
   const agentOpen = globalChat !== null && !chatOpen && tab !== 'settings';
   const openChat = (text: string) => {
@@ -139,6 +134,9 @@ export function App() {
     open(row.id);
     openChat(disagreeText(row.verdict));
   };
+
+  // 22, раздел 5: пока настройка не пройдена, открыт только экран настройки — остальное приложение недоступно (25 FL-07).
+  if (!state.setupPassed) return <Onboarding onDone={refresh} />;
 
   return (
     <div className="app">
@@ -172,14 +170,11 @@ export function App() {
           {chatOpen && selected && (
             <AgentChat vacancyId={selected.id} prefill={chat} onClose={() => setChat(null)} onChanged={changed} />
           )}
-          {agentOpen && <AgentChat vacancyId={null} setup={!state.setup.complete} prefill={globalChat} onClose={() => setGlobalChat(null)} onChanged={changed} />}
+          {agentOpen && <AgentChat vacancyId={null} prefill={globalChat} onClose={() => setGlobalChat(null)} onChanged={changed} />}
           {/* Под чатом список скрыт, но живёт: обновляется и задаёт порядок навигации в карточке. */}
           <TabGuard key={tab}>
           <div hidden={chatOpen || agentOpen}>
-            {tab === 'inbox' && !state.setup.complete && !split && (
-              <SetupGuide setup={state.setup} full={setupFull} onAgent={(text) => (setChat(null), setGlobalChat({ text, nonce: Date.now() }))} onSettings={() => selectTab('settings')} />
-            )}
-            {tab === 'inbox' && !setupFull && (
+            {tab === 'inbox' && (
               <VacancyList key="inbox" list="inbox" version={version} sources={state.settings.enabledSources} selectedId={selected?.id ?? null} narrow={split} onOpen={open} onRows={setNavRows} onToast={setToast} onChanged={changed} />
             )}
             {tab === 'applications' && (
@@ -195,6 +190,9 @@ export function App() {
             {tab === 'rejected' && (
               <VacancyList key="rejected" list="rejected" version={version} sources={state.settings.enabledSources} selectedId={selected?.id ?? null} narrow={split} onOpen={open} onRows={setNavRows} onToast={setToast} onChanged={changed} onDisagree={disagree} />
             )}
+            {tab === 'rejected' && !split && (
+              <TitleDropped version={version} onToast={setToast} onAgent={(text) => (setChat(null), setGlobalChat({ text, nonce: Date.now() }))} />
+            )}
             {tab === 'calendar' && (
               <CalendarView settings={state.settings} version={version} onOpen={openApplication} onReschedule={reschedule} onToast={setToast} onChanged={changed} />
             )}
@@ -204,10 +202,10 @@ export function App() {
             <>
               <Appearance />
               <UsageView />
-              <ProfileSettings settings={state.settings} setupDone={state.setup.complete} onChanged={changed} />
+              <ProfileSettings settings={state.settings} onChanged={changed} ask={settingsAsk} />
               <ResumeHeaderForm settings={state.settings} onSaved={refresh} />
               <EditsJournal version={version} onChanged={changed} />
-              <SourcesSettings settings={state.settings} linkedinState={state.linkedin} onSaved={refresh} />
+              <SourcesSettings settings={state.settings} linkedinState={state.linkedin} onSaved={refresh} onAgent={() => setSettingsAsk({ text: 'Фильтры источников: ', nonce: Date.now() })} />
               <SettingsForm settings={state.settings} onSaved={refresh} />
             </>
           )}
@@ -233,11 +231,6 @@ export function App() {
 }
 
 /** Профиль не настроен и вакансий ещё нет — первый запуск (08 ON-01). */
-function isFirstRun(state: AppState): boolean {
-  const c = state.counts;
-  return !state.setup.complete && c.inbox + c.applications + c.rejected + c.duplicates === 0 && state.queue.pending + state.queue.running === 0 && !state.check.running;
-}
-
 function TabButton(props: { current: Tab; id: Tab; onSelect: (tab: Tab) => void; children: ReactNode }) {
   return (
     <button className={props.current === props.id ? 'tab active' : 'tab'} onClick={() => props.onSelect(props.id)}>
@@ -371,12 +364,11 @@ interface ListProps {
   onDisagree?: (row: VacancyRow) => void;
 }
 
-const VERDICT_ORDER: Verdict[] = ['match', 'weak_gap', 'strong_gap', 'stop'];
 
 /** Сортируемые колонки «Входящих» (08 UX-20). */
 const INBOX_SORT = {
   published: { value: (r) => r.publishedAt, first: 'desc' },
-  verdict: { value: (r) => (r.verdict ? VERDICT_ORDER.indexOf(r.verdict) : null), first: 'asc' },
+  verdict: { value: (r) => (r.verdict ? VERDICTS.indexOf(r.verdict) : null), first: 'asc' },
 } satisfies Record<string, SortColumn<VacancyRow>>;
 type InboxSort = keyof typeof INBOX_SORT;
 
@@ -398,7 +390,7 @@ function VacancyList({ list, version, sources, selectedId, narrow, onOpen, onRow
   }, [ordered]);
   if (!rows || !loaded) return null;
 
-  // 08 BR-06: «✓» в строке и «Отметить все просмотренными» в группе «по правилу» — с «Отменить».
+  // 08 BR-06: «✓» в строке и «Отметить все просмотренными» в группе «по условию» — с «Отменить».
   const markSeen = async (ids: number[], text: string) => {
     await api.rejectedSeen(ids);
     onChanged();
@@ -444,7 +436,7 @@ function VacancyList({ list, version, sources, selectedId, narrow, onOpen, onRow
               key={title}
               title={title}
               action={
-                title === 'По правилу' && unseen.length > 0 ? (
+                title === BY_CONDITION && unseen.length > 0 ? (
                   <button className="link group-action" onClick={() => markSeen(unseen.map((r) => r.id), `Отмечено просмотренными: ${unseen.length}`)}>
                     Отметить все просмотренными ({unseen.length})
                   </button>
@@ -471,13 +463,90 @@ function VacancyList({ list, version, sources, selectedId, narrow, onOpen, onRow
   );
 }
 
-/** BR-05, BR-09: по правилу (стоп-фактор), по оценке агента (сильный гэп), отсеяно вами (несогласие). */
+/**
+ * 08 UX-25, 06 TR-09: карточки, отсеянные по названию до чтения текста, — свёрнутый список под группами «Отсеянных».
+ * Это не вакансии: текста и вердикта у них нет; список — контроль отбора, в непросмотренные он не входит.
+ */
+function TitleDropped({ version, onToast, onAgent }: { version: string; onToast: (toast: ToastData) => void; onAgent: (text: string) => void }) {
+  const [rows, setRows] = useState<TitleDroppedRow[] | null>(null);
+  const [suggest, setSuggest] = useState<TitleDroppedRow | null>(null);
+  const load = useCallback(() => api.titleDropped().then(setRows, () => setRows([])), []);
+  useEffect(() => {
+    void load();
+  }, [version, load]);
+  if (!rows || (rows.length === 0 && !suggest)) return null;
+  const restore = async (row: TitleDroppedRow) => {
+    await api.restoreTitleDropped(row.sourceId, row.externalId);
+    await load();
+    onToast({ text: `Будет прочитана при следующей проверке: ${row.title}` });
+    // Отсеяна как чужая профессия, а соискатель её вернул — возможно, это ещё одно название его роли (06 RL-02).
+    setSuggest(row.decision === 'drop_role' ? row : null);
+  };
+  return (
+    <details className="title-dropped">
+      <summary>По названию · {rows.length} за 30 дней</summary>
+      <p className="muted small">
+        Карточки, которые отсеяны по названию до чтения текста: не ваша роль или не ваш грейд по таблице ролей. Текст вакансии не читался, вердикта нет. Нашли здесь нужную —
+        верните её: она будет прочитана и разобрана при следующей проверке.
+      </p>
+      {suggest && (
+        <p className="small title-suggest">
+          «{suggest.title}» — это тоже ваша роль?{' '}
+          <button
+            className="link"
+            onClick={() => {
+              onAgent(`«${suggest.title}» — это тоже моя роль: добавь это название в «как ещё называют». `);
+              setSuggest(null);
+            }}
+          >
+            Добавить название к роли через агента
+          </button>
+        </p>
+      )}
+      {rows.length > 0 && (
+        <table className="title-dropped-table">
+          <tbody>
+            {rows.map((row) => (
+              <tr key={`${row.sourceId}:${row.externalId}`}>
+                <td>
+                  {row.url ? (
+                    <a href={row.url} target="_blank" rel="noreferrer">
+                      {row.title}
+                    </a>
+                  ) : (
+                    row.title
+                  )}
+                  <div className="muted small">{[row.company, sourceLabel(row.sourceId)].filter(Boolean).join(' · ')}</div>
+                </td>
+                <td className="muted">{row.decision === 'drop_grade' ? `не мой грейд${row.grade ? `: ${row.grade}` : ''}` : 'не моя роль'}</td>
+                <td className="muted small">{new Date(row.decidedAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}</td>
+                <td>
+                  <button type="button" onClick={() => void restore(row)}>
+                    Всё-таки проверить
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </details>
+  );
+}
+
+const BY_CONDITION = 'По условию';
+
+/**
+ * 08 BR-06: группы — по виду причины отказа, а не по вердикту: «по условию» (страна, язык, грейд, особое правило),
+ * «по опыту» (далеко от опыта, другая профессия), «отсеяно вами» (несогласие). Отказы обоих видов — «по условию».
+ */
 function rejectedGroups(rows: VacancyRow[]): [string, VacancyRow[]][] {
   const byUser = rows.filter((r) => r.statusOwner === 'user');
   const bySystem = rows.filter((r) => r.statusOwner !== 'user');
+  const byCondition = (r: VacancyRow) => r.reasons.some((reason) => refusalKind(reason) === 'condition');
   return [
-    ['По правилу', bySystem.filter((r) => r.verdict === 'stop')],
-    ['По оценке агента', bySystem.filter((r) => r.verdict !== 'stop')],
+    [BY_CONDITION, bySystem.filter(byCondition)],
+    ['По опыту', bySystem.filter((r) => !byCondition(r))],
     ['Отсеяно вами', byUser],
   ];
 }
@@ -650,6 +719,7 @@ const KIND_LABEL: Record<string, string> = {
   message: 'Сообщения',
   resume: 'Резюме',
   prefilter: 'Предварительный отсев',
+  titles: 'Отбор по названию',
   contacts: 'Поиск контактов',
   agent: 'Агент',
   probe: 'Пробы',
@@ -714,7 +784,7 @@ function UsageView() {
 
 /** Профиль соискателя: карта близости (06 MR-09, ADR 0008) — мастер в базе, правится в разговоре с агентом (ADR 0012). */
 /** «Настройки → Профиль» (08 UI-04): сводка карты и историй, одна кнопка агента, просмотр карты с поиском и списка историй. */
-function ProfileSettings({ settings, setupDone, onChanged }: { settings: Settings; setupDone: boolean; onChanged: () => void }) {
+function ProfileSettings({ settings, onChanged, ask }: { settings: Settings; onChanged: () => void; ask: ChatPrefill | null }) {
   const [entries, setEntries] = useState<ProximityEntry[] | null>(null);
   const [stories, setStories] = useState<StoriesView | null>(null);
   const [view, setView] = useState<'map' | 'stories' | 'conditions' | 'role' | 'rules' | 'messages' | 'style' | null>(null);
@@ -728,6 +798,14 @@ function ProfileSettings({ settings, setupDone, onChanged }: { settings: Setting
     load();
   }, [load]);
 
+  // Разговор открыли из другого раздела настроек («Источники» — фильтры через агента).
+  const top = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!ask) return;
+    setChat(ask);
+    top.current?.scrollIntoView({ block: 'start' });
+  }, [ask]);
+
   // Общий разговор при закрытии не удаляется (ADR 0012, дополнение 2026-11-18).
   const closeChat = () => setChat(null);
   const toggle = (next: 'map' | 'stories' | 'conditions' | 'role' | 'rules' | 'messages' | 'style') => setView(view === next ? null : next);
@@ -735,7 +813,7 @@ function ProfileSettings({ settings, setupDone, onChanged }: { settings: Setting
   const count = (level: string) => entries?.filter((e) => e.level === level).length ?? 0;
   const storyCount = stories?.places.reduce((n, p) => n + p.stories.length, 0) ?? 0;
   return (
-    <div className="settings">
+    <div className="settings" ref={top}>
       <h2>Профиль</h2>
       <div className="wide profile-tiles">
         <div className="profile-tile">
@@ -762,18 +840,17 @@ function ProfileSettings({ settings, setupDone, onChanged }: { settings: Setting
         <div className="profile-tile">
           <strong>Мои условия</strong>
           <span className="muted">
-            живу: {settings.conditions.residence || 'не задано'} · переезд сам: {settings.conditions.relocateSelf.length}{' '}
-            {plural(settings.conditions.relocateSelf.length, 'страна', 'страны', 'стран')} · языки: {conditionValue(settings.conditions, 'languages')}
+            языки: {conditionValue(settings.conditions, 'languages')} · стран: в любом формате — {settings.conditions.anyFormat.length}, только удалённо — {settings.conditions.remoteOnly.length}
           </span>
         </div>
         <div className="profile-tile">
           <strong>Роль</strong>
-          {settings.role.name || settings.role.targetTitles.length ? (
+          {settings.role.roles.length ? (
             <span className="muted">
-              {settings.role.name || 'без названия'} · целевых названий: {settings.role.targetTitles.length} · не берём: {settings.role.stopTitles.length}
+              {settings.role.name || 'без названия'} · ролей в таблице: {settings.role.roles.length} · чужих профессий: {settings.role.foreignProfessions.length}
             </span>
           ) : (
-            <span className="warn-text">Роль не задана — вакансии не отбираются по названию и грейду</span>
+            <span className="warn-text">Таблица ролей и грейдов пустая — роль и грейд вакансий не оцениваются</span>
           )}
         </div>
         <div className="profile-tile">
@@ -829,13 +906,12 @@ function ProfileSettings({ settings, setupDone, onChanged }: { settings: Setting
         </button>
       </div>
       <p className="wide muted small">
-        Правки — только через агента: карта, истории, мои условия (стоп-факторы), роль, правила резюме и сообщений, общее. Хранятся в приложении; после каждой правки выгружаются в папку данных приложения (profile).
+        Правки — только через агента: карта, истории, мои условия, роль, правила резюме и сообщений, общее. Хранятся в приложении; после каждой правки выгружаются в папку данных приложения (profile).
       </p>
       {chat && (
         <div className="wide settings-chat">
           <AgentChat
             vacancyId={null}
-            setup={!setupDone}
             prefill={chat}
             onClose={closeChat}
             onChanged={() => {
@@ -958,9 +1034,38 @@ function ResumeRulesView({ rules, summaryMax, onEdit }: { rules: string[]; summa
 function RoleView({ role, onEdit }: { role: Role; onEdit: () => void }) {
   return (
     <div className="wide conditions">
+      <strong>{ROLE_LABEL.roles}</strong>
+      {role.roles.length ? (
+        <table className="role-grades">
+          <thead>
+            <tr>
+              <th>Роль</th>
+              <th>Как ещё называют</th>
+              {GRADES.map((g) => (
+                <th key={g}>{GRADE_LABEL[g]}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {role.roles.map((row) => (
+              <tr key={row.name}>
+                <th>{row.name}</th>
+                <td className="muted">{row.aliases.join(', ') || '—'}</td>
+                {GRADES.map((g) => (
+                  <td key={g} className={row.grades[g].fits ? 'grade-yes' : 'grade-no'}>
+                    {gradeCellText(row.grades[g])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="warn-text">Таблица пустая: роль и грейд вакансий не оцениваются. Попросите агента её заполнить — «ищу такие роли, беру такие грейды».</p>
+      )}
       <table className="conditions-table">
         <tbody>
-          {(Object.keys(ROLE_LABEL) as (keyof Role)[]).map((key) => (
+          {ROLE_FIELDS.filter((key) => key !== 'roles').map((key) => (
             <tr key={key}>
               <th>{ROLE_LABEL[key]}</th>
               <td>{roleValue(role, key)}</td>
@@ -969,7 +1074,8 @@ function RoleView({ role, onEdit }: { role: Role; onEdit: () => void }) {
         </tbody>
       </table>
       <p className="muted small">
-        Роль — кого вы ищете: по названиям отбираются вакансии LinkedIn, остальное уходит в правила анализа, поиск контактов и резюме. Правка действует на новые вакансии.
+        Роль — кого вы ищете: по таблице оцениваются роль и грейд каждой вакансии, остальное уходит в правила анализа, поиск контактов и резюме. Грейд без условия «не подходит» — вакансия уходит в
+        «Отсеянные»; с условием — условие проверяется по тексту. Правка действует на новые вакансии.
       </p>
       <div className="actions">
         <button type="button" onClick={onEdit}>Изменить через агента</button>
@@ -982,18 +1088,14 @@ function RoleView({ role, onEdit }: { role: Role; onEdit: () => void }) {
 function ConditionsView({ conditions, onEdit }: { conditions: Conditions; onEdit: () => void }) {
   return (
     <div className="wide conditions">
-      <table className="conditions-table">
-        <tbody>
-          {(Object.keys(CONDITION_LABEL) as (keyof Conditions)[]).map((key) => (
-            <tr key={key}>
-              <th>{CONDITION_LABEL[key]}</th>
-              <td>{conditionValue(conditions, key)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <p>
+        <span className="muted">Языки: </span>
+        {conditionValue(conditions, 'languages')}
+      </p>
+      <CountryListsView lists={conditions} />
       <p className="muted small">
-        Это стоп-факторы: вакансии, которые им не подходят, уходят в «Отсеянные». Вакансия на языке не из списка отсеивается без анализа. Правка действует на новые вакансии.
+        {conditions.anyFormat.length + conditions.remoteOnly.length === 0 ? 'Списки пусты — подойдёт только удалёнка откуда угодно. ' : ''}
+        {COUNTRIES_RULE} Вакансия на языке не из списка отсеивается без анализа. Правка действует на новые вакансии.
       </p>
       <div className="actions">
         <button type="button" onClick={onEdit}>Изменить через агента</button>
@@ -1002,13 +1104,6 @@ function ConditionsView({ conditions, onEdit }: { conditions: Conditions; onEdit
   );
 }
 
-function plural(n: number, one: string, few: string, many: string): string {
-  const d = n % 10;
-  const dd = n % 100;
-  if (d === 1 && dd !== 11) return one;
-  if (d >= 2 && d <= 4 && (dd < 12 || dd > 14)) return few;
-  return many;
-}
 
 const LEVEL_LABEL: Record<string, string> = { have: 'есть', near: 'близко', far: 'далеко' };
 const LEVEL_BADGE: Record<string, string> = { have: 'covered', near: 'near', far: 'far' };
@@ -1152,7 +1247,7 @@ function SourceChip({ result, probe, run }: { result: SourceResult; probe?: Sour
   const failed = probeNewer ? probe!.ok === false : !!result.error;
   const reason = probeNewer ? probe!.detail : result.error;
   const text = probing ? 'проверяю…' : failed ? (probeNewer ? 'нет доступа' : 'ошибка') : `+${result.newCount}${result.copies > 0 ? ` (копий ${result.copies})` : ''}`;
-  const hint = [probe?.ok ? `${probe.detail} · ${new Date(probe.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : null, result.ruleRejected ? `отсеяно по названию: ${result.ruleRejected}` : null]
+  const hint = [probe?.ok ? `${probe.detail} · ${new Date(probe.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : null, result.titleDropped ? `отсеяно по названию: ${result.titleDropped}` : null]
     .filter(Boolean)
     .join(' · ');
   if (failed && probe) {
@@ -1182,45 +1277,58 @@ function LinkedinChip({ state, run }: { state: LinkedinState; run: (action: () =
   );
 }
 
-/** Настройки LinkedIn Jobs (ADR 0014): поиски, лимит за проверку, вход. */
-/** Поиск LinkedIn — ссылкой со страницы поиска вакансий (05 DS-09): слова и локацию знает только LinkedIn. */
-function AddLinkedinSearch({ searches, busy, act }: { searches: LinkedinSearch[]; busy: boolean; act: (action: () => Promise<unknown>, done?: string) => void }) {
-  const [url, setUrl] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const add = () => {
-    const parsed = parseLinkedinSearchUrl(url);
-    if (parsed.kind === 'error') return setError(parsed.message);
-    const next = addLinkedinSearch(searches, parsed.search);
-    if (!next) return setError('такой поиск уже есть');
-    setError(null);
-    act(async () => {
-      await api.settings({ linkedinSearches: next });
-      setUrl('');
-    }, `Поиск «${parsed.search.label}» добавлен.`);
+/**
+ * Фильтры источника в «Настройках» (05 DS-09): включить, выключить, убрать. Добавляет и меняет фильтры агент — по ролям,
+ * грейдам и странам; на сайте источника ничего настраивать не нужно.
+ */
+function FilterList({ settings, source, connected, busy, act, onAgent }: { settings: Settings; source: FilterSource; connected: boolean; busy: boolean; act: (action: () => Promise<unknown>, done?: string) => void; onAgent: () => void }) {
+  const list = settings.filters.filter((f) => f.source === source);
+  const sources = { linkedin: source === 'linkedin' ? connected : true, hirify: source === 'hirify' ? connected : true };
+  // 08 ON-09: выключенные поиски не по ролям свёрнуты в одну строку; включённые остаются на виду.
+  const folded = (f: Filter) => noRoleNote(f) !== null && !f.enabled;
+  const line = (f: Filter) => {
+        const title = filterTitle(settings.role, f);
+        const notes = [f.reset?.note, countryMismatch(f, settings.conditions), noRoleNote(f), filterBlocked(f, sources)].filter(Boolean);
+        return (
+          <div key={f.id} className="row-gap">
+            <label className="check">
+              <input type="checkbox" checked={f.enabled} disabled={busy} onChange={(e) => act(() => api.toggleFilter(f.id, e.target.checked))} />
+              {title}
+              {notes.length > 0 && <span className="warn-text small"> · {notes.join(' · ')}</span>}
+            </label>
+            <button
+              type="button"
+              className="link"
+              disabled={busy}
+              onClick={() => window.confirm(`Убрать фильтр «${title}»?${source === 'hirify' ? ' Сохранённый поиск в hirify тоже удалится.' : ''}`) && act(() => api.deleteFilter(f.id))}
+            >
+              убрать
+            </button>
+          </div>
+        );
   };
+  const old = list.filter(folded);
   return (
-    <form
-      className="inline add-search"
-      onSubmit={(e) => {
-        e.preventDefault();
-        add();
-      }}
-    >
-      <label>
-        Добавить поиск: на linkedin.com/jobs введите слова поиска и местоположение, при желании — фильтр «Удалённо», и вставьте сюда ссылку из адресной строки
-        <input value={url} placeholder="https://www.linkedin.com/jobs/search/?keywords=…&geoId=…" onChange={(e) => setUrl(e.target.value)} />
-      </label>
-      <button type="submit" disabled={busy || !url.trim()}>
-        Добавить
+    <>
+      {list.length === 0 && <p className="muted">Фильтров нет — попросите агента: он предложит их по вашим ролям, грейдам и странам.</p>}
+      {list.filter((f) => !folded(f)).map(line)}
+      {old.length > 0 && (
+        <details className="filters-old">
+          <summary className="muted">
+            {source === 'hirify' ? 'Уже были в вашем hirify' : 'Из прежних настроек'} · не по вашим ролям ({old.length})
+          </summary>
+          {old.map(line)}
+          <p className="muted small">Чтобы поиск заработал, скажите агенту, к какой роли он относится. Ненужный — уберите.</p>
+        </details>
+      )}
+      <button type="button" className="quiet" disabled={busy} onClick={onAgent}>
+        Добавить или изменить фильтр — через агента
       </button>
-      {error && <p className="warn-text small">{error}</p>}
-    </form>
+    </>
   );
 }
 
-function LinkedinSettings({ settings, linkedin, busy, act }: { settings: Settings; linkedin: LinkedinState; busy: boolean; act: (action: () => Promise<unknown>, done?: string) => void }) {
-  const toggle = (id: string, on: boolean) =>
-    act(() => api.settings({ linkedinSearches: settings.linkedinSearches.map((s) => (s.id === id ? { ...s, enabled: on } : s)) }));
+function LinkedinSettings({ settings, linkedin, busy, act, onAgent }: { settings: Settings; linkedin: LinkedinState; busy: boolean; act: (action: () => Promise<unknown>, done?: string) => void; onAgent: () => void }) {
   return (
     <>
       <h2>LinkedIn</h2>
@@ -1234,26 +1342,8 @@ function LinkedinSettings({ settings, linkedin, busy, act }: { settings: Setting
         <button type="button" disabled={busy || linkedin === 'collecting' || linkedin === 'login_window'} onClick={() => act(api.linkedinLogin)}>
           Открыть окно LinkedIn
         </button>
-        <p className="muted">Поиски по локациям, за сутки (за неделю, если прошлый сбор был давно):</p>
-        {settings.linkedinSearches.length === 0 && <p className="muted">Поисков нет — добавьте ссылкой ниже.</p>}
-        {settings.linkedinSearches.map((s) => (
-          <div key={s.id} className="row-gap">
-            <label className="check">
-              <input type="checkbox" checked={s.enabled} disabled={busy} onChange={(e) => toggle(s.id, e.target.checked)} />
-              {s.label}
-              <span className="muted"> · {s.keywords}{s.remote ? ' · удалённо' : ''}</span>
-            </label>
-            <button
-              type="button"
-              className="link"
-              disabled={busy}
-              onClick={() => window.confirm(`Убрать поиск «${s.label}»?`) && act(() => api.settings({ linkedinSearches: settings.linkedinSearches.filter((x) => x.id !== s.id) }))}
-            >
-              убрать
-            </button>
-          </div>
-        ))}
-        <AddLinkedinSearch searches={settings.linkedinSearches} busy={busy} act={act} />
+        <p className="muted">Фильтры — за сутки (за неделю, если прошлый сбор был давно):</p>
+        <FilterList settings={settings} source="linkedin" connected={settings.linkedinLoggedIn && linkedin !== 'needs_login'} busy={busy} act={act} onAgent={onAgent} />
         <label className="inline-number">
           Не больше новых вакансий за проверку
           <input
@@ -1269,7 +1359,7 @@ function LinkedinSettings({ settings, linkedin, busy, act }: { settings: Setting
   );
 }
 
-function SourcesSettings({ settings, linkedinState, onSaved }: { settings: Settings; linkedinState: LinkedinState; onSaved: () => void }) {
+function SourcesSettings({ settings, linkedinState, onSaved, onAgent }: { settings: Settings; linkedinState: LinkedinState; onSaved: () => void; onAgent: () => void }) {
   const [sources, setSources] = useState<SourceInfo[] | null>(null);
   const [hirify, setHirify] = useState<HirifyStatus | null>(null);
   const [key, setKey] = useState('');
@@ -1304,14 +1394,6 @@ function SourcesSettings({ settings, linkedinState, onSaved }: { settings: Setti
     act(() => api.settings({ enabledSources: next }));
   };
 
-  const toggleFeed = (id: number, on: boolean) => {
-    if (!hirify) return;
-    const current = hirify.feeds.filter((f) => f.selected).map((f) => f.id);
-    const next = on ? [...current, id] : current.filter((f) => f !== id);
-    // Выбраны все — храним null: новые поиски, созданные на hirify, подхватываются сами.
-    act(() => api.settings({ hirifyFeedIds: next.length === hirify.feeds.length ? null : next }));
-  };
-
   return (
     <div className="settings">
       <h2>Источники</h2>
@@ -1335,7 +1417,7 @@ function SourcesSettings({ settings, linkedinState, onSaved }: { settings: Setti
         />
       </label>
 
-      <LinkedinSettings settings={settings} linkedin={linkedinState} busy={busy} act={act} />
+      <LinkedinSettings settings={settings} linkedin={linkedinState} busy={busy} act={act} onAgent={onAgent} />
 
       <h2>hirify</h2>
       <p className="wide muted">Необязательно: платный сервис вакансий hirify.me, нужен план с доступом к API. Без ключа приложение собирает только LinkedIn.</p>
@@ -1369,14 +1451,8 @@ function SourcesSettings({ settings, linkedinState, onSaved }: { settings: Setti
             </p>
           )}
           {hirify.error && <p className="warn-text">Ошибка hirify: {hirify.error}</p>}
-          <p className="muted">Сохранённые поиски (фильтры меняются на hirify.me):</p>
-          {hirify.feeds.length === 0 && !hirify.error && <p className="muted">Сохранённых поисков нет — создайте их на hirify.me.</p>}
-          {hirify.feeds.map((f) => (
-            <label key={f.id} className="check">
-              <input type="checkbox" checked={f.selected} disabled={busy} onChange={(e) => toggleFeed(f.id, e.target.checked)} />
-              {f.name}
-            </label>
-          ))}
+          <p className="muted">Фильтры — сохранённые поиски вашего аккаунта hirify:</p>
+          <FilterList settings={settings} source="hirify" connected={!hirify.error} busy={busy} act={act} onAgent={onAgent} />
           <label className="inline-number">
             Не больше новых вакансий за проверку
             <input
@@ -1413,7 +1489,7 @@ function SettingsForm({ settings, onSaved }: { settings: Settings; onSaved: () =
   };
   const save = async () => {
     // Только поля этой формы: источники меняются своими переключателями и не должны затираться черновиком.
-    const { enabledSources: _sources, hirifyFeedIds: _feeds, hirifyMaxReads: _reads, maxAgeDays: _age, linkedinSearches: _li, linkedinMaxReads: _liReads, ...own } = draft;
+    const { enabledSources: _sources, filters: _filters, hirifyMaxReads: _reads, maxAgeDays: _age, linkedinMaxReads: _liReads, ...own } = draft;
     await api.settings(own);
     setSaved(true);
     setDirty(false);

@@ -25,7 +25,7 @@ test('hirify: поиски → карточки → полный текст то
   await saveSecret(db, HIRIFY_SECRET, 'test-key');
   const calls: string[] = [];
   const card = (id: number) => ({ vacancy_id: id, title: `Аналитик ${id}`, slug: `analyst-${id}` });
-  repo.updateSettings(db, { hirifyFeedIds: [7] });
+  repo.updateSettings(db, { filters: [{ id: 'f1', source: 'hirify', roleIds: [], keywords: 'BA', place: { kind: 'anywhere' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: null, feed: { id: 7, name: 'BA', criteria: {} } }] });
   t.mock.method(globalThis, 'fetch', async (input: URL) => {
     calls.push(input.pathname);
     const json = (data: unknown, meta = {}) => new Response(JSON.stringify({ ok: true, data, meta }));
@@ -36,12 +36,12 @@ test('hirify: поиски → карточки → полный текст то
   });
 
   const source = createHirifySource(db);
-  const publications = await source.fetch({ isKnown: (id) => id === '1', isSeen: () => false, markSeen: () => {}, firstRun: false });
+  const publications = await source.fetch({ isKnown: (id) => id === '1', isSeen: () => false, markSeen: () => {}, firstRun: false, screenTitles: async (cards) => cards, restoredCards: () => [] });
   assert.deepEqual(
     publications.map((p) => [p.externalId, p.company, p.description]),
     [['2', 'Acme', 'Текст']],
   );
-  assert.ok(!calls.includes('/api/agent/feeds/8/vacancies'), 'поиск без галочки не читается');
+  assert.ok(!calls.includes('/api/agent/feeds/8/vacancies'), 'поиск, чей фильтр не включён, не читается');
   assert.ok(!calls.includes('/api/agent/vacancies/1'), 'известная вакансия не открывается повторно');
 });
 
@@ -68,7 +68,7 @@ function fakeHirify(t: { mock: { method: Function } }, ids: () => number[], crea
 test('DS-06, DS-07: первая проверка — самые свежие, хвост запоминается; дальше — только новые', { skip: process.platform !== 'win32' }, async (t) => {
   const db = freshDb();
   await saveSecret(db, HIRIFY_SECRET, 'test-key');
-  repo.updateSettings(db, { hirifyFeedIds: [7], hirifyMaxReads: 3, enabledSources: ['hirify'] });
+  repo.updateSettings(db, { filters: [{ id: 'f1', source: 'hirify', roleIds: [], keywords: 'BA', place: { kind: 'anywhere' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: null, feed: { id: 7, name: 'BA', criteria: {} } }], hirifyMaxReads: 3, enabledSources: ['hirify'] });
   const today = new Date().toISOString();
   let feed = [101, 105, 103, 110, 102, 108];
   const reads: number[] = [];
@@ -95,7 +95,7 @@ test('DS-06, DS-07: первая проверка — самые свежие, �
 test('DS-07: новых больше лимита — свежие сейчас, остальные при следующей проверке; старше N дней — не в анализ', { skip: process.platform !== 'win32' }, async (t) => {
   const db = freshDb();
   await saveSecret(db, HIRIFY_SECRET, 'test-key');
-  repo.updateSettings(db, { hirifyFeedIds: [7], hirifyMaxReads: 2, maxAgeDays: 14, enabledSources: ['hirify'] });
+  repo.updateSettings(db, { filters: [{ id: 'f1', source: 'hirify', roleIds: [], keywords: 'BA', place: { kind: 'anywhere' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: null, feed: { id: 7, name: 'BA', criteria: {} } }], hirifyMaxReads: 2, maxAgeDays: 14, enabledSources: ['hirify'] });
   repo.markSeen(db, 'hirify', ['1']); // не первая проверка
   const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
   const reads: number[] = [];

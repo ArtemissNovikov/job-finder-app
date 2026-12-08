@@ -1,7 +1,6 @@
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Db } from './db.ts';
 import type { Reason, Settings, VacancyCard } from '../shared/types.ts';
+import { isPositiveVerdict } from '../shared/types.ts';
 import type { ResumeDoc, ResumeHeader, ResumeLang, ResumeView } from '../shared/resume.ts';
 import { styleOf } from '../shared/resume-style.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
@@ -90,7 +89,7 @@ export function getView(db: Db, vacancyId: number): ResumeView {
   const failed = errorRow(db, vacancyId);
   const lang = current?.lang ?? failed?.lang ?? vacancyLang(card);
   const missing = missingFor(db, settings, lang);
-  const applicable = card.row.verdict === 'match' || card.row.verdict === 'weak_gap';
+  const applicable = isPositiveVerdict(card.row.verdict);
   const doc = current?.doc_json ? (JSON.parse(current.doc_json) as ResumeDoc) : null;
   const status: ResumeView['status'] = !applicable
     ? 'not_applicable'
@@ -185,7 +184,7 @@ export function storiesOfResume(db: Db, vacancyId: number): string[] {
 /** Резюме для «Агента» (ADR 0012): без шапки — чтобы понять «убери пункт про чатбот» и сказать, что поменялось. */
 export function describeForAgent(db: Db, vacancyId: number): string {
   const view = getView(db, vacancyId);
-  if (view.status === 'not_applicable') return 'Резюме для этой вакансии не собирается: вердикт не мэтч и не слабый гэп.';
+  if (view.status === 'not_applicable') return 'Резюме для этой вакансии не собирается: вердикт «Не подходит».';
   if (!view.draft) {
     const state = view.status === 'building' ? 'собирается' : view.status === 'missing' ? `не хватает: ${view.missing.join('; ')}` : 'не собрано';
     return `Резюме ещё нет (${state}). Язык вакансии: ${view.lang}.`;
@@ -233,7 +232,7 @@ const instructions = (summaryMax: number, skillGroups: string[]) => `Ты соб
 - title — название позиции из вакансии без грейда и домена вакансии, если на этом месте соискатель выполнял эту функцию (строка «Для резюме — функции»); иначе ближайшее из его функций там. Названия из «не ставится» не ставь; грейд — только из строки «грейд», «—» — без грейда.
 - domain — из строки «домен (EN / RU)» места, на языке резюме.
 - bullets — пункты из поля «Пункты резюме» историй этого места: текст после «EN:» или «RU:» на языке резюме, дословно, без номера. Пункт с «Только с: N» бери только вместе с пунктом N той же истории. Сверху — закрывающие главные требования вакансии; пункты одной истории — в порядке номеров; число у места — по релевантности вакансии, 2–5; у каждого места — хотя бы один. Пункты разных мест не смешивай.
-- skills — все навыки из требований вакансии, кроме оценённых как far (сильный гэп), словами вакансии; затем навыки карты с уровнем «есть» по важности для вакансии; ${skillGroups.length ? `по группам: ${skillGroups.join(', ')} (на русском — те же названия групп)` : 'по 3–5 группам, принятым в профессии соискателя; последняя — инструменты'}.
+- skills — все навыки из требований вакансии, кроме оценённых как far (далеко от опыта), словами вакансии; затем навыки карты с уровнем «есть» по важности для вакансии; ${skillGroups.length ? `по группам: ${skillGroups.join(', ')} (на русском — те же названия групп)` : 'по 3–5 группам, принятым в профессии соискателя; последняя — инструменты'}.
 - coverage — главные требования вакансии (до 8) и каким пунктом каждое закрыто (начало пункта); нет пункта — covered = null.
 - summary — пишешь последней, когда названия и пункты выбраны (19 RS-06). 2–3 предложения, до ${summaryMax} символов — так, как человек коротко рассказывает о себе рекрутеру, а не шаблон резюме. Первая фраза — кто соискатель для этой вакансии: название, которое ты поставил на последнем месте работы, и стаж в этой роли из <experience>; затем общий опыт, если он усиливает («<название> with 1+ year in <домен последнего места> and 5+ years as <прежняя роль> on <чем занимался>» — по этой схеме, своими словами). Стаж — только из <experience>: целые годы с «+», вверх не округляй. Дальше — 2–3 самых сильных совпадения: обязательные требования, закрытые выбранными пунктами, словами вакансии — через то, что соискатель делал, а не через качества; одна цифра из выбранных пунктов, если она про главное требование. Домен — ближайший к вакансии из опыта соискателя. Нельзя: качества без доказательства (results-driven, passionate, detail-oriented, team player, ответственный, коммуникабельный), штампы (leverage, spearheaded, seamless, robust, dynamic, обладаю опытом, имею навыки), список инструментов, повтор пункта целиком, факты и цифры не из историй. Перечитай: если фразу можно вставить в чужое резюме — перепиши конкретнее.
 - <seeker_rules> — правила резюме соискателя (19 RS-18): они важнее правил выше по форме и стилю — сводка, порядок и число пунктов, навыки, формулировки. Не отменяют: пункты — только из банка и дословно, факты и цифры — только из историй, названия — в границах мест, образование без степени.
@@ -256,7 +255,7 @@ export async function buildResume(
   const settings = repo.getSettings(db);
   const view = getView(db, vacancyId);
   const lang = request.lang ?? view.lang;
-  if (view.status === 'not_applicable') return { kind: 'error', message: 'резюме собирается только для мэтча или слабого гэпа' };
+  if (view.status === 'not_applicable') return { kind: 'error', message: 'резюме собирается только для подходящих вакансий' };
   if (view.status === 'building') return { kind: 'error', message: 'резюме уже собирается' };
   const missing = missingFor(db, settings, lang);
   if (missing.length) return { kind: 'error', message: `не хватает данных: ${missing.join('; ')}` };
@@ -266,8 +265,6 @@ export async function buildResume(
     const map = listProximityMap(db).filter((e) => e.level === 'have').map((e) => `- ${e.subject}`).join('\n');
     const rules = settings.resumeRules.length ? `<seeker_rules>\n${settings.resumeRules.map((r) => `- ${r}`).join('\n')}\n</seeker_rules>` : '';
     const system = [instructions(settings.resumeSummaryMaxChars, settings.role.skillGroups), `<stories>\n${getStoriesDoc(db)}\n</stories>`, `<skills_have>\n${map}\n</skills_have>`, rules].filter(Boolean).join('\n\n');
-    const systemPromptFile = join(sandboxDir, '..', `resume-system-prompt-${hashText(system)}.txt`);
-    writeFileSync(systemPromptFile, system, 'utf8');
     const prompt = [
       `Язык резюме: ${lang === 'en' ? 'английский' : 'русский'}.`,
       `<vacancy>\nНазвание: ${card.row.title}\nКомпания: ${card.row.company ?? 'Неизвестно'}\n\n${card.description}\n</vacancy>`,
@@ -282,7 +279,7 @@ export async function buildResume(
       command,
       sandboxDir,
       timeoutMs: 300_000,
-      systemPromptFile,
+      systemPrompt: system,
       schema: SCHEMA,
       settings: { claudeModel: settings.resumeModel, claudeEffort: settings.resumeEffort },
       prompt,

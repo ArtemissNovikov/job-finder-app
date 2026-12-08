@@ -1,127 +1,388 @@
-// Первичная настройка профиля (08 TP-0, ON-01…ON-08; 20 — срез 5).
+// Первичная настройка, этап 1 (22, разделы 4–5; 25 UC-01…UC-19, FL-01…FL-08): шаги и их закрытие, агент шага, правки
+// щелчком, конец настройки. Данные — вымышленные.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { migrate, openDb } from '../src/server/db.ts';
+import type { Db } from '../src/server/db.ts';
 import * as repo from '../src/server/repo.ts';
-import * as agent from '../src/server/agent.ts';
-import { describeSetup, setupState } from '../src/server/setup.ts';
-import { getStoriesDoc, listProximityMap, parseStoriesDoc, setStoriesDoc, upsertMapEntry } from '../src/server/profile.ts';
-import { DEFAULT_ROLE } from '../src/shared/role.ts';
+import * as setup from '../src/server/setup.ts';
+import { failedTurn, isThinking, resetTurns } from '../src/server/agent-setup.ts';
+import { createFilterCheck } from '../src/server/filter-check.ts';
+import { buildApp } from '../src/server/app.ts';
+import type { Worker } from '../src/server/worker.ts';
+import { ingest } from '../src/server/collector.ts';
+import { listProximityMap, upsertMapEntry } from '../src/server/profile.ts';
+import * as resumeUpload from '../src/server/resume-upload.ts';
+import type { AgentDeps } from '../src/server/agent.ts';
+import type { SourceModule } from '../src/server/sources/types.ts';
+import { DEFAULT_ROLE, sanitizeRole, withRoleIds } from '../src/shared/role.ts';
+import { DEFAULT_ONBOARDING, canClose, farStep, setupPassed, stepAvailable } from '../src/shared/setup.ts';
+import type { OnbStep, StepFacts } from '../src/shared/setup.ts';
+import type { Filter } from '../src/shared/filters.ts';
 
-const HEADER = { name: 'Alex Demin', city: 'Yerevan', email: 'alex.demo@example.com', phone: '', linkedin: '', telegram: '', availability: '', languages: 'English (C1)', education: '' };
+const RESUME = `Alex Demin
+alex.demo@example.com · +374 55 000 000 · linkedin.com/in/demo-alex
 
-function fresh() {
-  const db = openDb(':memory:');
-  migrate(db);
-  return db;
-}
-
-const state = (db: ReturnType<typeof fresh>, key = false) => setupState(db, repo.getSettings(db), key);
-const done = (db: ReturnType<typeof fresh>, key = false) => Object.fromEntries(state(db, key).steps.map((s) => [s.id, s.done]));
-
-test('ON-02: шаги считаются по данным профиля; пустой профиль — ничего не сделано', () => {
-  const db = fresh();
-  assert.equal(state(db).complete, false);
-  assert.deepEqual(done(db), { profile: false, role: false, design: false, conditions: false, header: false, messages: false, sources: false });
-  assert.deepEqual(state(db).steps.filter((s) => !s.required).map((s) => s.id), ['design', 'messages'], 'необязательные — оформление и правила сообщений');
-  assert.deepEqual(state(db).steps.map((s) => s.id), ['profile', 'role', 'design', 'conditions', 'header', 'messages', 'sources'], 'порядок разговора (08 ON-02)');
-
-  // Опыт — и карта, и истории.
-  upsertMapEntry(db, { subject: 'SQL', kind: 'tool', level: 'have', evidence: null, aliases: null, source: 'seeker', section: 'Инструменты' });
-  assert.equal(done(db).profile, false, 'одной карты мало');
-  setStoriesDoc(db, '## Lumen Pay\n\n### PR-01. Сверка\n\n- **Коротко:** сверка платежей\n');
-  assert.equal(done(db).profile, true);
-
-  repo.updateSettings(db, { conditions: { ...repo.getSettings(db).conditions, residence: 'Армения' } });
-  repo.updateSettings(db, { role: { ...DEFAULT_ROLE, name: 'Аналитик' } });
-  assert.deepEqual([done(db).conditions, done(db).role], [true, true]);
-
-  // Шапка: имя, город, почта и языки хотя бы на одном языке.
-  repo.updateSettings(db, { resumeHeaders: { en: { ...HEADER, languages: '' }, ru: null } });
-  assert.equal(done(db).header, false, 'без строки языков резюме не собирается (19 RS-14)');
-  repo.updateSettings(db, { resumeHeaders: { en: HEADER, ru: null } });
-  assert.equal(done(db).header, true);
-
-  // Источники: ключ hirify или включённый поиск LinkedIn.
-  assert.equal(done(db).sources, false);
-  assert.equal(done(db, true).sources, false, 'у нового профиля источников нет — ключ без включённого hirify не считается (05 DS-10)');
-  repo.updateSettings(db, { enabledSources: ['hirify'] });
-  assert.equal(done(db, true).sources, true);
-  repo.updateSettings(db, { enabledSources: ['linkedin'], linkedinSearches: [{ id: 'a', label: 'Сербия', keywords: 'cook', geoId: '1', enabled: true }] });
-  assert.equal(done(db).sources, true);
-
-  assert.equal(state(db).complete, true, 'правила сообщений не обязательны');
-  assert.equal(done(db).messages, false);
-});
+Line cook with 6 years in restaurants.
+Lumen Bistro — Line Cook, 2019–2024
+- Ran the grill station for a 120-seat restaurant.`;
 
 const action = (op: string, type: string, params: unknown, proposal: number | null = null) => ({ op, type, proposal, summary: type, params_json: JSON.stringify(params) });
+const ROLE_ROWS = [{ name: 'Line cook', aliases: ['cook'], grades: { intern: false, junior: false, middle: true, senior: true, lead: false } }];
 
-test('ON-05, ON-06: агент видит шаги настройки, пока профиль не настроен, и собирает профиль с нуля', async () => {
-  const db = fresh();
-  const dir = mkdtempSync(join(tmpdir(), 'jf-setup-'));
-  const calls: { system: string; schema: { properties: { actions: { maxItems: number } } } }[] = [];
-  const story = { code: 'PR-01', section: 'Lumen Pay', title: 'Сверка платежей', short: 'Спроектировал сверку платежей', did: 'Собрал требования', result: 'нет данных', bullets: [{ en: 'Designed payment reconciliation with three banks.', ru: 'Спроектировал сверку платежей с тремя банками.', only: null }] };
-  const replies: unknown[] = [
-    {
-      reply: 'Предлагаю.',
-      actions: [
-        action('propose', 'map_set', { subject: 'SQL', kind: 'tool', level: 'have', evidence: 'Lumen Pay, 3 года', section: 'Инструменты', aliases: null, replaces: null }),
-        action('propose', 'story_set', story),
-        action('propose', 'conditions_set', { residence: 'Армения', languages: ['ru', 'en'] }),
-        action('propose', 'role_set', { name: 'Системный аналитик', targetTitles: ['System Analyst'] }),
-      ],
-    },
-    { reply: 'Записал.', actions: [1, 2, 3, 4].map((n) => action('apply', ['map_set', 'story_set', 'conditions_set', 'role_set'][n - 1], {}, n)) },
-    { reply: 'Место.', actions: [action('propose', 'place_set', { company: 'Lumen Pay', official: 'Lumen Pay Ltd', grade: 'Senior', domain_en: 'payments', domain_ru: 'платежи', functions: 'анализ', banned: 'Product Owner' })] },
-    { reply: 'Готово.', actions: [action('apply', 'place_set', {}, 5)] },
-    { reply: 'Всё настроено.', actions: [] },
-  ];
-  const deps: agent.AgentDeps = {
-    db,
-    sandboxDir: dir,
-    dataDir: dir,
-    proximityMapPath: join(dir, 'map.md'),
-    storiesPath: join(dir, 'stories.md'),
+function world(replies: unknown[] = []) {
+  resetTurns();
+  const db = openDb(':memory:');
+  migrate(db);
+  const dir = mkdtempSync(join(tmpdir(), 'jf-onb-'));
+  const calls: { system: string; prompt: string; types: string[] }[] = [];
+  let fail: string | null = null;
+  const agent: AgentDeps = {
+    db, sandboxDir: dir, dataDir: dir, proximityMapPath: join(dir, 'map.md'), storiesPath: join(dir, 'stories.md'),
     hirifyKey: async () => null,
     wake: () => undefined,
     run: async (options) => {
-      calls.push({ system: readFileSync(options.systemPromptFile, 'utf8'), schema: options.schema as never });
-      return { kind: 'ok', stdout: JSON.stringify({ structured_output: replies.shift() }) };
+      calls.push({ system: options.systemPrompt!, prompt: options.prompt, types: (options.schema as { properties: { actions: { items: { properties: { type: { enum: string[] } } } } } }).properties.actions.items.properties.type.enum });
+      if (fail) return { kind: 'error', message: fail };
+      return { kind: 'ok', stdout: JSON.stringify({ structured_output: replies.shift() ?? { reply: 'Хорошо.', actions: [] } }) };
     },
   };
-  type Conv = { conversation: { messages: { proposals: unknown[]; applied: unknown[]; errors: string[] }[] } };
-  const say = async (text: string) => ((await agent.sendMessage(deps, null, text)) as Conv).conversation.messages.at(-1)!;
+  const previews: Record<string, string[]> = {};
+  const source: SourceModule = {
+    id: 'linkedin', name: 'LinkedIn', fetch: async () => [],
+    async preview(filters, emit) {
+      for (const f of filters) emit(f.id, { cards: (previews[f.id] ?? ['Line Cook', 'Pastry Chef']).map((title, i) => ({ externalId: `${f.id}-${i}`, title, company: 'Acme', url: null })), truncated: false });
+    },
+  };
+  const check = createFilterCheck({ db, sources: [source] });
+  let regularChecks = 0;
+  const deps: setup.SetupDeps = { db, agent, check, startCheck: () => void regularChecks++ };
+  /** Дождаться ответа агента шага и конца проверки. */
+  const settle = async () => {
+    for (let i = 0; i < 200; i++) {
+      await new Promise((r) => setTimeout(r, 2));
+      if (!(['role', 'did', 'didnt', 'conditions', 'sources'] as OnbStep[]).some(isThinking) && !check.state().running) return;
+    }
+    throw new Error('агент шага не ответил');
+  };
+  const lines = (step: OnbStep) => {
+    repo.updateSettings(db, { onboarding: { ...repo.getSettings(db).onboarding, openStep: step } });
+    return setup.viewOf(deps).conversation!.messages;
+  };
+  return { db, dir, deps, calls, check, settle, lines, previews, checks: () => regularChecks, failAgent: (m: string | null) => (fail = m) };
+}
 
-  let last = await say('Настроим профиль с нуля. Моё резюме: …');
-  assert.match(calls[0].system, /<setup>\n1\. \[не сделано\] Резюме и опыт — загрузите резюме/);
-  assert.match(calls[0].system, /5\. \[не сделано\] Шапка резюме — .*\(делает соискатель формой в «Настройках», не ты\)/);
-  assert.match(calls[0].system, /6\. \[не сделано, необязательно\] Правила сообщений/);
-  assert.equal(calls[0].schema.properties.actions.maxItems, 20, 'резюме разбирается за несколько ответов');
-  assert.equal(last.proposals.length, 4);
-  assert.equal(listProximityMap(db).length, 0, 'предложения ничего не меняют');
+/** Пройти шаг «Резюме»: загрузить файл и подтвердить контакты. */
+async function withResume(w: ReturnType<typeof world>) {
+  const brief = await resumeUpload.receive(w.dir, new Uint8Array(Buffer.from(RESUME, 'utf8')), 'cv.txt', w.db);
+  setup.confirmResume(w.deps, brief.id, brief.found, 'en');
+  await w.settle();
+}
+const setRole = (db: Db) => {
+  const role = { ...DEFAULT_ROLE, ...sanitizeRole({ name: 'повар', roles: ROLE_ROWS }) };
+  repo.updateSettings(db, { role: { ...role, roles: withRoleIds(role.roles, []) } });
+};
+/** Довести настройку до шага: предыдущие закрыты, обязательное для них выполнено. */
+const closeAll = (db: Db, upTo: OnbStep) => {
+  if (!repo.getSettings(db).resumeFile) repo.updateSettings(db, { resumeFile: { fileName: 'cv.txt', lang: 'en', pages: null, uploadedAt: 'x' }, profileText: 'Line cook, grill.' });
+  if (['didnt', 'conditions', 'sources'].includes(upTo)) upsertMapEntry(db, { subject: 'Гриль', kind: 'skill', level: 'have', evidence: '5 лет', aliases: null, source: 'seeker', section: 'Навыки' });
+  const o = repo.getSettings(db).onboarding;
+  const steps = { ...o.steps };
+  for (const s of ['resume', 'role', 'did', 'didnt', 'conditions'] as OnbStep[]) {
+    if (s === upTo) break;
+    steps[s] = { closed: true, stale: false, greeted: true };
+  }
+  repo.updateSettings(db, { onboarding: { ...o, started: true, steps, openStep: upTo } });
+};
+const filter = (id: string, more: Partial<Filter> = {}): Filter => ({
+  id, source: 'linkedin', roleIds: ['r1'], keywords: 'line cook', place: { kind: 'country', code: 'RS' }, remote: false, level: null, approved: false, enabled: false,
+  reset: null, countryFlagged: false, geoId: '101855366', feed: null, ...more,
+});
 
-  last = await say('да');
-  assert.deepEqual(last.errors, []);
-  assert.equal(last.applied.length, 4);
-  assert.equal(parseStoriesDoc(getStoriesDoc(db)).places[0].heading, 'Lumen Pay', 'история создала место работы в пустом списке');
-  assert.match(calls[2]?.system ?? '', /^$/, 'третьего вызова ещё не было');
+test('25 FL-01, FL-07: обязательное для закрытия шага; дальний шаг; пройдена — кнопкой или по вакансиям', () => {
+  const none: StepFacts = { hasResume: false, roles: 0, rolesWithGrade: 0, foreign: 0, have: 0, requirements: 0, marked: 0, languages: 0, anyFormat: 0, remoteOnly: 0, rules: 0, filters: 0, approved: 0 };
+  assert.deepEqual((['resume', 'role', 'did', 'didnt', 'conditions', 'sources'] as OnbStep[]).map((s) => canClose(s, none)), [false, false, false, true, true, false], 'шаги 4 и 5 закрываются всегда');
+  assert.equal(canClose('role', { ...none, roles: 2, rolesWithGrade: 0 }), false, 'роль без единого грейда не считается');
+  assert.equal(canClose('sources', { ...none, filters: 3, approved: 1 }), true);
 
-  // Описание места — когда история уже применена (ON-06).
-  last = await say('опиши место');
-  assert.match(calls[2].system, /1\. \[сделано\] Резюме и опыт.*\n2\. \[сделано\] Роль.*\n3\. \[не сделано, необязательно\] Резюме: пункты и оформление.*\n4\. \[сделано\] Мои условия/);
-  assert.deepEqual(last.errors, []);
-  last = await say('да');
-  assert.deepEqual(last.errors, []);
-  assert.match(getStoriesDoc(db), /официально:\*\* Lumen Pay Ltd/);
+  const o = { ...DEFAULT_ONBOARDING, steps: { ...DEFAULT_ONBOARDING.steps, resume: { closed: true, stale: false, greeted: false }, did: { closed: true, stale: false, greeted: true } } };
+  assert.equal(farStep(o), 'role');
+  assert.deepEqual([stepAvailable(o, 'resume'), stepAvailable(o, 'role'), stepAvailable(o, 'did')], [true, true, false], 'шаг после дальнего не открывается, даже если закрыт');
+  assert.deepEqual([setupPassed(DEFAULT_ONBOARDING, false), setupPassed(DEFAULT_ONBOARDING, true), setupPassed({ ...DEFAULT_ONBOARDING, done: true }, false)], [false, true, true]);
+});
 
-  // Профиль настроен — блока <setup> больше нет.
-  repo.updateSettings(db, { resumeHeaders: { en: HEADER, ru: null }, enabledSources: ['linkedin'], linkedinSearches: [{ id: 'a', label: 'Сербия', keywords: 'analyst', geoId: '1', enabled: true }] });
-  await say('что дальше?');
-  assert.ok(!calls[4].system.includes('<setup>\n'), 'настроенному профилю шаги не показываются');
-  assert.match(describeSetup(state(db)), /\[сделано\] Источники вакансий — LinkedIn — поисков: 1/);
+test('25 UC-01, UC-05, UC-07: первое открытие — пустой шаг «Резюме» без модели; после контактов агент сам начинает шаг «Роль» и только предлагает', async () => {
+  const w = world([
+    { reply: 'По резюме предлагаю таблицу.', actions: [action('do', 'role_set', { name: 'повар', roles: ROLE_ROWS, foreignProfessions: ['pastry chef'] })] },
+    { reply: 'Записал.', actions: [action('apply', 'role_set', {}, 1)] },
+  ]);
+  let view = setup.viewOf(w.deps);
+  assert.deepEqual([view.passed, view.openStep, view.far, view.conversation, view.resume], [false, 'resume', 'resume', null, null]);
+  assert.deepEqual(view.steps.map((s) => s.available), [true, false, false, false, false, false]);
+  assert.equal(view.steps[0].blocker, 'Сначала загрузите резюме');
+  assert.throws(() => setup.closeStep(w.deps, 'resume'), /Сначала загрузите резюме/);
+  assert.throws(() => setup.openStep(w.deps, 'role'), /сначала закройте шаг «Резюме»/);
+  assert.equal(w.calls.length, 0, 'на шаге «Резюме» модель не вызывается');
+
+  await withResume(w);
+  view = setup.viewOf(w.deps);
+  assert.deepEqual([view.openStep, view.far, view.resume!.fileName, view.contacts.email], ['role', 'role', 'cv.txt', 'alex.demo@example.com']);
+  assert.equal(repo.getSettings(w.db).onboarding.started, true);
+  // Агент начал сам: в запросе — текст резюме без контактов и только действия шага.
+  assert.equal(w.calls.length, 1);
+  assert.match(w.calls[0].system, /сейчас шаг «Роль»/);
+  assert.match(w.calls[0].system, /<resume>[\s\S]*Ran the grill station/);
+  assert.doesNotMatch(w.calls[0].system, /alex\.demo@example\.com|demo-alex|Alex Demin/, 'контакты модели не уходят');
+  assert.deepEqual(w.calls[0].types, ['role_set']);
+  assert.match(w.calls[0].prompt, /Шаг открыт впервые/);
+  // По своей инициативе агент только предлагает — «сразу» стало предложением.
+  assert.equal(view.conversation!.messages.at(-1)!.proposals.length, 1);
+  assert.equal(repo.getSettings(w.db).role.roles.length, 0);
+  assert.equal(view.steps[1].canClose, false);
+
+  setup.say(w.deps, 'role', 'да');
+  await w.settle();
+  view = setup.viewOf(w.deps);
+  assert.equal(view.role.roles[0].name, 'Line cook');
+  assert.equal(view.steps[1].canClose, true);
+  assert.equal(view.steps[1].summary, '1 роль, 1 чужая профессия');
+  setup.closeStep(w.deps, 'role');
+  await w.settle();
+  assert.equal(setup.viewOf(w.deps).openStep, 'did');
+});
+
+test('25 UC-09, UC-10: записи карты из резюме одним списком; частые требования — список один раз, отметки дают записи карты', async () => {
+  const w = world([
+    { reply: 'Вот что нашёл. Восьмое только в списке навыков.', actions: [action('do', 'map_fill', { entries: [
+      { subject: 'Опыт на кухне', section: 'Общее', evidence: '6 лет, с 2019 года' },
+      { subject: 'Гриль', section: 'Навыки', evidence: '5 лет, Lumen Bistro' },
+      { subject: 'HACCP', section: 'Инструменты', evidence: 'только в списке навыков' },
+    ] })] },
+    { reply: 'Убрал третье.', actions: [action('do', 'map_delete', { subject: 'HACCP' })] },
+    { reply: 'Отметьте номерами.', actions: [action('do', 'requirements_set', { items: ['Банкеты', 'Су-вид', 'Составление меню', 'Закупки', 'Обучение стажёров'] })] },
+    { reply: 'Отметил.', actions: [action('do', 'requirements_mark', { did: [1], similar: [2], rest: 'didnt' })] },
+  ]);
+  setRole(w.db);
+  closeAll(w.db, 'did');
+  setup.kick(w.deps, 'did');
+  await w.settle();
+  let view = setup.viewOf(w.deps);
+  assert.deepEqual(view.records.map((r) => [r.n, r.section, r.subject]), [[1, 'Общее', 'Опыт на кухне'], [2, 'Навыки', 'Гриль'], [3, 'Инструменты', 'HACCP']], 'черновик списка агент составляет сам — он показан на шаге');
+  assert.deepEqual(w.calls[0].types, ['map_fill', 'map_set', 'map_delete']);
+  setup.say(w.deps, 'did', 'третье убери');
+  await w.settle();
+  assert.match(w.calls[1].system, /<records>\n1\. \[Общее\] Опыт на кухне — 6 лет/);
+  view = setup.viewOf(w.deps);
+  assert.equal(view.records.length, 2, 'по словам соискателя правка применяется сразу');
+  assert.equal(view.steps[2].summary, '2 записи');
+
+  setup.closeStep(w.deps, 'did');
+  await w.settle();
+  view = setup.viewOf(w.deps);
+  assert.deepEqual([view.openStep, view.requirements.length], ['didnt', 5]);
+  setup.say(w.deps, 'didnt', 'делал 1, похожее 2, остальное не делал');
+  await w.settle();
+  view = setup.viewOf(w.deps);
+  assert.deepEqual(view.requirements.map((r) => r.mark), ['did', 'similar', 'didnt', 'didnt', 'didnt']);
+  assert.equal(view.steps[3].summary, 'отмечено 5 из 5');
+  const map = Object.fromEntries(listProximityMap(w.db).map((e) => [e.subject, e.level]));
+  assert.deepEqual([map['Банкеты'], map['Су-вид'], map['Закупки']], ['have', 'near', 'far'], '«делал» — «есть», «похожее» — «близко», «не делал» — «далеко»');
+  assert.equal(view.records.length, 2, 'записи из требований на шаге «что делали» не показываются');
+});
+
+test('25 UC-08, UC-03, FL-02, FL-05: галочка грейда — сразу, событием в ленту; фильтры роли сбрасываются; шаг без обязательного снова не закрыт', async () => {
+  const w = world();
+  setRole(w.db);
+  repo.updateSettings(w.db, { filters: [filter('f1', { approved: true })] });
+  closeAll(w.db, 'sources');
+  // На шаге «Источники» соискатель уже был: агент начинал там разговор.
+  const o = repo.getSettings(w.db).onboarding;
+  repo.updateSettings(w.db, { onboarding: { ...o, steps: { ...o.steps, sources: { closed: false, stale: false, greeted: true } } } });
+  setup.openStep(w.deps, 'role');
+  await w.settle();
+  setup.toggleGrade(w.deps, 'r1', 'junior', true);
+  assert.equal(repo.getSettings(w.db).role.roles[0].grades.junior.fits, true);
+  const f1 = repo.getSettings(w.db).filters[0];
+  assert.deepEqual([f1.approved, f1.reset?.note], [false, 'изменён грейд Junior у роли «Line cook»']);
+  assert.deepEqual(w.lines('role').filter((m) => m.role === 'event').map((m) => m.text), ['Вы включили Junior у роли «Line cook»', 'Проверка сброшена у фильтров: 1 — изменён грейд Junior у роли «Line cook». На шаге «Источники» у них «!»']);
+  assert.match(w.lines('sources').at(-1)!.text, /Проверка сброшена у фильтров: 1/);
+  assert.equal(repo.getSettings(w.db).onboarding.steps.sources.stale, true);
+
+  // Выключены все грейды единственной роли — шаг «Роль» снова не закрыт и становится дальним.
+  repo.updateSettings(w.db, { onboarding: { ...repo.getSettings(w.db).onboarding, openStep: 'sources' } });
+  for (const g of ['junior', 'middle', 'senior'] as const) setup.toggleGrade(w.deps, 'r1', g, false);
+  const view = setup.viewOf(w.deps);
+  assert.deepEqual([view.far, view.openStep, view.steps[1].closed, view.steps[5].available], ['role', 'role', false, false]);
+  assert.equal(repo.getSettings(w.db).onboarding.steps.did.closed, true, 'шаги после дальнего сохраняют отметки и данные');
+  // Агент видит событие со следующей репликой, после ответа оно отмечено прочитанным.
+  setup.say(w.deps, 'role', 'верни middle');
+  await w.settle();
+  assert.match(w.calls.at(-1)!.prompt, /\[событие\] Вы выключили Middle у роли «Line cook»/);
+});
+
+test('25 UC-12, FL-05: страну убрали щелчком — событие, у фильтра «!» и снята отметка; поставить её снова можно', async () => {
+  const w = world();
+  setRole(w.db);
+  repo.updateSettings(w.db, { conditions: { ...repo.getSettings(w.db).conditions, anyFormat: ['RS'], languages: ['en'] }, filters: [filter('f1', { approved: true })], linkedinLoggedIn: true });
+  closeAll(w.db, 'sources');
+  setup.countryAct(w.deps, { op: 'remove', country: 'RS' });
+  let view = setup.viewOf(w.deps);
+  assert.deepEqual([view.filters[0].mismatch, view.filters[0].state, view.filters[0].filter.approved], ['Сербия — нет в ваших странах', 'new', false]);
+  assert.deepEqual(w.lines('conditions').map((m) => m.text), ['Вы убрали Сербия из «В любом формате»', 'Сербия — нет в ваших странах: с фильтра «line cook · Middle, Senior · Serbia» снята отметка «Подходит»']);
+  assert.throws(() => setup.approveFilter(w.deps, 'f1', true), /ещё не проверен/, 'отметить можно только проверенный');
+  repo.updateSettings(w.db, { onboarding: { ...repo.getSettings(w.db).onboarding, openStep: 'sources' } });
+  setup.startFilterCheck(w.deps);
+  await w.settle();
+  setup.approveFilter(w.deps, 'f1', true);
+  setup.countryAct(w.deps, { op: 'restore', list: 'remoteOnly', country: 'ME' });
+  view = setup.viewOf(w.deps);
+  assert.deepEqual([view.filters[0].filter.approved, view.filters[0].state, view.filters[0].mismatch], [true, 'approved', 'Сербия — нет в ваших странах'], 'отметка, поставленная заново, остаётся; «!» висит');
+});
+
+test('25 UC-14…UC-19: источник подключён — агент предлагает фильтры; проверка — числа и разбор; «Подходит»; конец настройки включает отмеченные', async () => {
+  const w = world([
+    { reply: 'Это последний шаг. Войдите в LinkedIn.', actions: [] },
+    { reply: 'Предлагаю два фильтра.', actions: [action('do', 'filters_set', { filters: [
+      { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия', remote: false },
+      { source: 'linkedin', role: 'Line cook', keywords: 'cook', place: '', remote: true },
+    ] })] },
+    { reply: 'Создал.', actions: [action('apply', 'filters_set', {}, 1)] },
+    { reply: 'В первом взято 1 из 2.', actions: [] },
+    { reply: 'Добавил чужую профессию.', actions: [action('do', 'role_set', { foreignProfessions: ['pastry chef'] })] },
+  ]);
+  setRole(w.db);
+  repo.updateSettings(w.db, { conditions: { ...repo.getSettings(w.db).conditions, anyFormat: ['RS'], languages: ['en'] } });
+  closeAll(w.db, 'sources');
+  setup.kick(w.deps, 'sources');
+  await w.settle();
+  let view = setup.viewOf(w.deps);
+  assert.match(view.now, /Подключите источник/);
+  assert.deepEqual([view.check.pending, view.steps[5].canClose, view.sources.linkedin], [0, false, false]);
+  assert.match(w.calls[0].system, /никогда не проси у него ссылку или адрес поиска/);
+
+  // Вход в LinkedIn: событие, агент сам предлагает фильтры — без реплики соискателя.
+  repo.updateSettings(w.db, { linkedinLoggedIn: true });
+  setup.sourceConnected(w.deps, 'linkedin');
+  await w.settle();
+  view = setup.viewOf(w.deps);
+  assert.deepEqual(view.conversation!.messages.slice(-2).map((m) => [m.role, m.proposals.length]), [['event', 0], ['agent', 1]]);
+  assert.equal(view.filters.length, 0, 'до «да» фильтров нет');
+  setup.say(w.deps, 'sources', 'да');
+  await w.settle();
+  view = setup.viewOf(w.deps);
+  assert.deepEqual(view.filters.map((f) => [f.title, f.state, f.numbers]), [['line cook · Middle, Senior · Serbia', 'new', null], ['cook · Middle, Senior · Worldwide · удалённо', 'new', null]]);
+  assert.deepEqual([view.check.pending, view.steps[5].canClose], [2, false]);
+  assert.match(view.now, /Не проверено: 2/);
+
+  // Проверка: пока идёт — правки отклоняются; по концу — событие и разбор агента.
+  w.previews.f1 = ['Line Cook', 'Pastry Chef'];
+  setup.startFilterCheck(w.deps);
+  assert.throws(() => setup.approveFilter(w.deps, 'f1', true), /идёт проверка фильтров/);
+  assert.throws(() => setup.openStep(w.deps, 'role'), /идёт проверка фильтров/);
+  await w.settle();
+  view = setup.viewOf(w.deps);
+  assert.deepEqual(view.filters.map((f) => f.state), ['checked', 'checked']);
+  assert.deepEqual(view.filters[0].numbers, { found: 2, kept: 2, notRole: 0, notGrade: 0, truncated: false, stale: false });
+  assert.match(view.conversation!.messages.at(-2)!.text, /Проверены новые фильтры: 2\. Отмеченные «Подходит» не трогались/);
+  assert.match(w.calls.at(-1)!.prompt, /Проверка фильтров закончилась/);
+  assert.match(w.calls.at(-1)!.system, /"numbers":\{"found":2,"kept":2/);
+
+  // Чужая профессия: фильтры не сбрасываются, числа пересчитываются по тем же карточкам.
+  setup.say(w.deps, 'sources', 'pastry chef не моё');
+  await w.settle();
+  view = setup.viewOf(w.deps);
+  assert.deepEqual(view.filters.map((f) => f.state), ['checked', 'checked']);
+  assert.ok(view.conversation!.messages.some((m) => m.role === 'event' && /Чужие профессии изменились/.test(m.text)));
+
+  setup.approveFilter(w.deps, 'f1', true);
+  view = setup.viewOf(w.deps);
+  assert.deepEqual([view.filters[0].state, view.steps[5].canClose, view.steps[5].summary], ['approved', true, 'подходит 1 из 2']);
+  setup.approveFilter(w.deps, 'f1', false);
+  assert.equal(setup.viewOf(w.deps).filters[0].state, 'checked', 'возврат в работу');
+  setup.approveFilter(w.deps, 'f1', true);
+
+  assert.deepEqual(setup.closeStep(w.deps, 'sources'), { finished: true });
+  const s = repo.getSettings(w.db);
+  assert.deepEqual(s.filters.map((f) => f.enabled), [true, false], 'подходящие включены, остальные остаются выключенными');
+  assert.deepEqual([s.onboarding.done, s.enabledSources, w.checks()], [true, ['linkedin'], 1]);
+  assert.equal(setup.passed(w.db), true);
+  assert.deepEqual(w.check.state().rows, {}, 'карточки проверки в обычную проверку не передаются');
+  assert.throws(() => setup.openStep(w.deps, 'role'), /настройка уже пройдена/);
+  assert.equal((w.db.prepare('SELECT COUNT(*) AS n FROM vacancies').get() as { n: number }).n, 0, 'проверка фильтров в базу ничего не писала');
+});
+
+test('25 ER-MOD-01…ER-MOD-04: агент не ответил — реплика цела, объект шага прежний, «Повторить»; щелчки работают без модели', async () => {
+  const w = world([{ reply: 'Предлагаю.', actions: [] }]);
+  setRole(w.db);
+  closeAll(w.db, 'role');
+  w.failAgent('claude: timeout');
+  setup.kick(w.deps, 'role');
+  await w.settle();
+  let view = setup.viewOf(w.deps);
+  assert.deepEqual([view.agentFailed, view.thinking, failedTurn('role')], [true, false, 'open']);
+  assert.match(view.conversation!.messages.at(-1)!.text, /Агент не ответил: claude: timeout\. Ничего не изменилось — нажмите «Повторить»/);
+  assert.equal(repo.getSettings(w.db).onboarding.steps.role.greeted, false, 'обращение не считается сделанным');
+  setup.kick(w.deps, 'role');
+  await w.settle();
+  assert.equal(w.calls.length, 1, 'само обращение не повторяется');
+  setup.toggleGrade(w.deps, 'r1', 'lead', true);
+  assert.equal(repo.getSettings(w.db).role.roles[0].grades.lead.fits, true, 'галочка работает без агента');
+
+  w.failAgent(null);
+  setup.retry(w.deps, 'role');
+  await w.settle();
+  view = setup.viewOf(w.deps);
+  assert.deepEqual([view.agentFailed, view.conversation!.messages.at(-1)!.text], [false, 'Предлагаю.']);
+  assert.match(w.calls[1].prompt, /Шаг открыт впервые/, 'повтор — то же обращение');
+});
+
+test('25 UC-06, FL-02: замена резюме шаги не сбрасывает; агент шага сам предлагает сверить, когда шаг откроют', async () => {
+  const w = world([{ reply: 'Резюме заменено — сверим роли?', actions: [] }]);
+  setRole(w.db);
+  const first = await resumeUpload.receive(w.dir, new Uint8Array(Buffer.from(RESUME, 'utf8')), 'cv.txt', w.db);
+  resumeUpload.confirm(w.db, first.id, first.found, 'en');
+  closeAll(w.db, 'didnt');
+  const o = repo.getSettings(w.db).onboarding;
+  repo.updateSettings(w.db, { onboarding: { ...o, openStep: 'resume' } });
+  const second = await resumeUpload.receive(w.dir, new Uint8Array(Buffer.from(RESUME.replace('grill', 'sushi'), 'utf8')), 'cv-2.txt', w.db);
+  setup.confirmResume(w.deps, second.id, second.found, 'en');
+  await w.settle();
+  const s = repo.getSettings(w.db);
+  assert.deepEqual([s.resumeFile!.fileName, s.onboarding.steps.role.closed, s.onboarding.openStep, s.role.roles.length], ['cv-2.txt', true, 'role', 1]);
+  assert.equal(w.calls.length, 1);
+  assert.match(w.calls[0].prompt, /вернулся на этот шаг после правки более раннего шага/);
+  assert.match(w.calls[0].system, /sushi/);
+  assert.equal(repo.getSettings(w.db).onboarding.steps.role.stale, false);
+  assert.equal(repo.getSettings(w.db).onboarding.steps.did.stale, true, 'следующий шаг скажет о сверке, когда его откроют');
+});
+
+test('22, раздел 5; 25 FL-07: пока настройка не пройдена, остальное приложение недоступно; профиль с вакансиями экрана настройки не видит', async () => {
+  const db = openDb(':memory:');
+  migrate(db);
+  const dir = mkdtempSync(join(tmpdir(), 'jf-gate-'));
+  const app = buildApp({
+    db, worker: { wake: () => undefined, resume: () => undefined, onCheck: () => undefined } as unknown as Worker, sources: [], webDir: dir,
+    proximityMapPath: join(dir, 'map.md'), stylePath: join(dir, 'style.md'), resumePath: join(dir, 'resume.md'), storiesPath: join(dir, 'stories.md'),
+    profileDir: dir, sandboxDir: dir, dataDir: dir, whisper: { exe: '', model: '', dir }, selfUrl: 'http://127.0.0.1:0', onShutdown: () => undefined,
+  });
+  const get = (url: string) => app.inject({ method: 'GET', url, headers: { host: '127.0.0.1:47821' } });
+  try {
+    assert.equal((await get('/api/state')).json().setupPassed, false);
+    assert.equal((await get('/api/vacancies?list=inbox')).statusCode, 409);
+    assert.equal((await get('/api/agent/settings')).statusCode, 409);
+    const view = (await get('/api/onboarding')).json();
+    assert.deepEqual([view.passed, view.openStep], [false, 'resume']);
+    // Профиль, настроенный до экрана настройки: есть вакансии — настройка считается пройденной.
+    ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title: 'Cook', company: 'Acme', description: 'Текст вакансии про кухню.', publishedAt: null });
+    assert.equal((await get('/api/state')).json().setupPassed, true);
+    assert.equal((await get('/api/vacancies?list=inbox')).statusCode, 200);
+    assert.equal((await app.inject({ method: 'POST', url: '/api/onboarding/step', headers: { host: '127.0.0.1:47821' }, payload: { step: 'role' } })).statusCode, 400, 'пройденная настройка обратно не открывается');
+  } finally {
+    await app.close();
+  }
 });
 
 test('ON-08: в макет и тесты профиль владельца из прежней папки не переносится', () => {

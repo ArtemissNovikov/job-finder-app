@@ -19,8 +19,8 @@ export interface WorkerOptions {
   analyzer: Analyzer;
   /** Предварительный отсев (06 раздел 9) — для источников с флагом prefilter; только при настоящем анализе. */
   prefilter?: Prefilter;
-  /** Флаги источников (sources/types.ts): отсев и неотобранный грейд. */
-  sourceFlags?: Record<string, { prefilter?: boolean; gradeUnfiltered?: boolean }>;
+  /** Флаги источников (sources/types.ts): нужен ли предварительный отсев. */
+  sourceFlags?: Record<string, { prefilter?: boolean }>;
   tickMs?: number;
   retryDelayMs?: (attempt: number) => number;
 }
@@ -139,28 +139,27 @@ export class Worker {
     const input = { vacancyId: job.vacancyId, title: job.title, company: job.company, description: job.description, hints: job.hints };
     let outcome: AnalysisOutcome;
     try {
-      // 06 MR-13: язык вакансии — бесплатно, до отсева и анализа, для всех источников.
-      const lang = languageStop(job.description, settings.conditions.languages, settings.conditions.vacancyLanguageStop);
+      // 06 MR-13: язык вакансии — бесплатно, до отсева и анализа, для всех источников; языки не заданы — проверки нет.
+      const lang = languageStop(job.description, settings.conditions.languages);
       if (lang) {
         const reasons: Reason[] = [
-          { level: 'stop', requirement: `Язык вакансии: на ${LANGUAGE_PREP[lang.code] ?? lang.code} — рабочая среда, скорее всего, на этом языке`, quote: lang.quote, quoteFound: true, mandatory: true, kind: 'condition', assessment: 'stop' },
+          { level: 'refusal', requirement: `Язык текста: вакансия написана на ${LANGUAGE_PREP[lang.code] ?? lang.code} — рабочая среда, скорее всего, на этом языке`, quote: lang.quote, quoteFound: true, mandatory: true, kind: 'condition', assessment: 'condition' },
         ];
-        repo.saveAnalysis(this.db, job, { verdict: 'stop', reasons, analyzer: 'language', model: null, durationMs: Date.now() - started });
+        repo.saveAnalysis(this.db, job, { verdict: 'no', reasons, analyzer: 'language', model: null, durationMs: Date.now() - started });
         return;
       }
       const pre = flags.prefilter && this.options.prefilter ? await this.options.prefilter.check(input, settings) : null;
       if (pre && pre.kind !== 'ok') outcome = pre;
       else if (pre?.stop) {
-        // 06 PF-04: отсеянная дешёвой моделью — в «Отсеянные» со стоп-фактором, причиной и цитатой.
+        // 06 PF-04: отсеянная дешёвой моделью — в «Отсеянные» с отказом по условию, причиной и цитатой.
         const reasons: Reason[] = [
-          { level: 'stop', requirement: `${FACTOR_LABEL[pre.factor!] ?? pre.factor}: ${pre.reason}`, quote: pre.quote!, quoteFound: true, mandatory: true, kind: 'condition', assessment: 'stop' },
+          { level: 'refusal', requirement: `${FACTOR_LABEL[pre.factor!] ?? pre.factor}: ${pre.reason}`, quote: pre.quote!, quoteFound: true, mandatory: true, kind: 'condition', assessment: 'condition' },
         ];
-        repo.saveAnalysis(this.db, job, { verdict: 'stop', reasons, analyzer: 'prefilter', model: pre.model, durationMs: pre.durationMs, effort: settings.prefilterEffort });
+        repo.saveAnalysis(this.db, job, { verdict: 'no', reasons, analyzer: 'prefilter', model: pre.model, durationMs: pre.durationMs, effort: settings.prefilterEffort });
         return;
       } else {
-        // 06 GR-01: грейд источником не отобран — пометка для пункта 10 памятки.
-        const description = flags.gradeUnfiltered ? `Грейд источником не отобран.\n\n${job.description}` : job.description;
-        outcome = await analyzer.analyze({ ...input, description }, settings);
+        // 06 GR-01: роль и грейд анализ оценивает у вакансий всех источников — пометки источника нет.
+        outcome = await analyzer.analyze(input, settings);
       }
     } catch (error) {
       outcome = { kind: 'error' as const, message: error instanceof Error ? error.message : String(error) };

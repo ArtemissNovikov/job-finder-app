@@ -1,13 +1,7 @@
-import type { LinkedinSearch, Settings } from '../shared/types.ts';
+import type { Settings } from '../shared/types.ts';
 import { isTimeZone } from '../shared/time.ts';
 import { HEADER_FIELDS } from '../shared/resume.ts';
 import type { ResumeHeader } from '../shared/resume.ts';
-
-function isSearch(s: unknown): s is LinkedinSearch {
-  const v = s as LinkedinSearch;
-  return !!v && typeof v.id === 'string' && typeof v.label === 'string' && typeof v.keywords === 'string' && v.keywords.trim() !== ''
-    && /^\d+$/.test(v.geoId) && typeof v.enabled === 'boolean';
-}
 
 // Проверка правки настроек — общая для формы настроек и агента настройки (ADR 0012): неверные значения отбрасываются.
 
@@ -31,15 +25,10 @@ export function sanitizeSettings(body: Partial<Settings>): Partial<Settings> {
   if (Array.isArray(body.enabledSources) && body.enabledSources.every((id) => typeof id === 'string')) {
     patch.enabledSources = body.enabledSources;
   }
-  if (body.hirifyFeedIds === null || (Array.isArray(body.hirifyFeedIds) && body.hirifyFeedIds.every(Number.isInteger))) {
-    patch.hirifyFeedIds = body.hirifyFeedIds ?? null;
-  }
   if (Number.isInteger(body.hirifyMaxReads) && Number(body.hirifyMaxReads) >= 1 && Number(body.hirifyMaxReads) <= 1000) {
     patch.hirifyMaxReads = body.hirifyMaxReads;
   }
-  if (Array.isArray(body.linkedinSearches) && body.linkedinSearches.every(isSearch)) {
-    patch.linkedinSearches = body.linkedinSearches.map((s) => ({ id: s.id, label: s.label, keywords: s.keywords, geoId: s.geoId, remote: s.remote === true, enabled: s.enabled }));
-  }
+  // Фильтры источников здесь не меняются: только своими действиями и агентом (05 DS-09).
   if (Number.isInteger(body.linkedinMaxReads) && Number(body.linkedinMaxReads) >= 1 && Number(body.linkedinMaxReads) <= 200) {
     patch.linkedinMaxReads = body.linkedinMaxReads;
   }

@@ -1,10 +1,9 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import type { Db } from './db.ts';
 import type { ApplicationMessage, MessageFormat, ProximityEntry, Reason, Settings } from '../shared/types.ts';
-import { MESSAGE_FORMAT_LABEL } from '../shared/types.ts';
+import { MESSAGE_FORMAT_LABEL, isPositiveVerdict } from '../shared/types.ts';
 import { getCard, saveMessage } from './applications.ts';
-import { getStoriesDoc, hashText, listProximityMap, renderProximityMap } from './profile.ts';
+import { getStoriesDoc, listProximityMap, renderProximityMap } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import { storiesOfResume } from './resume.ts';
 
@@ -111,7 +110,7 @@ function tagged(tag: string, text: string): string {
   return text ? `<${tag}>\n${text}\n</${tag}>` : '';
 }
 
-/** Все требования из анализа — покрытые и гэпы; у покрытых — чем подтверждено по карте. */
+/** Все требования из анализа — покрытые и непокрытые; у покрытых — чем подтверждено по карте. */
 function requirements(reasons: Reason[], entries: ProximityEntry[]): string {
   const evidence = new Map(entries.map((e) => [e.subject, e.evidence]));
   return reasons
@@ -139,8 +138,8 @@ export async function generateMessage(
   const { db, sandboxDir, stylePath, resumePath, command = 'claude' } = options;
   const card = getCard(db, vacancyId);
   const verdict = card.row.verdict;
-  if (verdict !== 'match' && verdict !== 'weak_gap') {
-    return { kind: 'error', message: 'сообщение пишется только для мэтча или слабого гэпа (BR-08)' };
+  if (!isPositiveVerdict(verdict)) {
+    return { kind: 'error', message: 'сообщение пишется только для подходящих вакансий (BR-08)' };
   }
   const maxChars = maxCharsFor(request.format, settings, request.maxChars);
   if (request.format === 'site' && !maxChars) return { kind: 'error', message: 'для поля на сайте укажите максимум символов' };
@@ -160,8 +159,6 @@ export async function generateMessage(
   ]
     .filter(Boolean)
     .join('\n\n');
-  const systemPromptFile = join(sandboxDir, '..', `message-system-prompt-${hashText(system)}.txt`);
-  writeFileSync(systemPromptFile, system, 'utf8');
 
   const resumeStories = storiesOfResume(db, vacancyId);
   const language = card.details?.facts?.language ?? (typeof card.hints?.vacancy_language === 'string' ? card.hints.vacancy_language : null);
@@ -183,7 +180,7 @@ export async function generateMessage(
     command,
     sandboxDir,
     timeoutMs: 300_000,
-    systemPromptFile,
+    systemPrompt: system,
     schema: SCHEMA,
     // Письма — своя модель (BR-08, 2026-11-03): их мало, а качество текста важнее расхода.
     settings: { claudeModel: settings.messageModel, claudeEffort: settings.messageEffort },

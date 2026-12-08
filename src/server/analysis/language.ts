@@ -1,5 +1,6 @@
-// Язык вакансии (06 MR-13): основной язык текста — без модели, по буквам и служебным словам.
-// Не уверены — null: вакансия проходит (MR-04).
+// Язык текста вакансии (06 MR-13): основной язык — без модели, по буквам и служебным словам.
+// Не уверены — null: вакансия проходит (MR-04). Приложение отказывает, только когда весь текст на чужом языке;
+// смешанные тексты — описание на одном языке, «о компании» или приписка на другом — решает модель по блоку условий.
 
 const WORD = /[\p{L}'’]+/gu;
 
@@ -43,6 +44,8 @@ export interface DetectedLanguage {
   code: string;
   /** Слово-признак из текста — для цитаты в причине. */
   sample: string;
+  /** Вес каждого найденного языка — чтобы видеть, есть ли в тексте заметная доля другого языка. */
+  scores: Record<string, number>;
 }
 
 export function detectLanguage(text: string): DetectedLanguage | null {
@@ -97,14 +100,23 @@ export function detectLanguage(text: string): DetectedLanguage | null {
   // Слабый сигнал или близкий второй язык — не уверены.
   if (score < words.length * 0.25) return null;
   if (ranked[1] && ranked[1][1] > score * 0.8) return null;
-  return { code, sample: samples[code] ?? '' };
+  return { code, sample: samples[code] ?? '', scores };
 }
 
-/** Стоп-фактор «язык вакансии» (06 MR-13) — или null, если язык свой, не определился или проверка выключена. */
-export function languageStop(text: string, languages: string[], enabled: boolean): { code: string; quote: string } | null {
-  if (!enabled) return null;
+/** Доля веса основного языка, с которой язык соискателя считается заметной частью текста. */
+const OWN_SHARE = 0.2;
+
+/**
+ * Отказ «язык текста» без модели (06 MR-13) — или null, если язык свой, не определился или языки соискателя не заданы.
+ * Заметная доля языка соискателя в тексте — тоже null: это смешанный текст (дубль на двух языках, приписка, «о компании»),
+ * его решает модель. Проба 2026-11-29: английская вакансия с юридической припиской на сербском определялась как сербская.
+ */
+export function languageStop(text: string, languages: string[]): { code: string; quote: string } | null {
+  if (!languages.length) return null;
   const found = detectLanguage(text);
   if (!found || languages.includes(found.code)) return null;
+  const own = Math.max(0, ...languages.map((l) => found.scores[l] ?? 0));
+  if (own >= found.scores[found.code] * OWN_SHARE) return null;
   // Цитата — фрагмент текста вокруг слова-признака, дословно (MR-08).
   const at = Math.max(0, text.toLowerCase().indexOf(found.sample));
   const start = Math.max(0, text.lastIndexOf(' ', Math.max(0, at - 20)) + 1);

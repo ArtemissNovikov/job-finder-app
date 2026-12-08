@@ -1,11 +1,9 @@
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Db } from './db.ts';
 import { transaction } from './db.ts';
 import type { CompanyPeople, ContactCandidate, Settings } from '../shared/types.ts';
+import { contactCompany } from '../shared/types.ts';
 import { getCard } from './applications.ts';
 import { normalizeCompany, normalizeText } from './dedup.ts';
-import { hashText } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import type { RunResult } from './analysis/claude.ts';
 import type { Role } from '../shared/role.ts';
@@ -180,14 +178,12 @@ export async function runContactSearch(
   options: { sandboxDir: string; model: string; effort: string; role: HiringRole; command?: string; timeoutMs?: number; vacancyId?: number },
 ): Promise<SearchOutcome> {
   const instructions = contactInstructions(options.role);
-  const systemPromptFile = join(options.sandboxDir, '..', `contacts-system-prompt-${hashText(instructions)}.txt`);
-  writeFileSync(systemPromptFile, instructions, 'utf8');
   const started = Date.now();
   const run: RunResult = await runClaude({
     command: options.command ?? 'claude',
     sandboxDir: options.sandboxDir,
     timeoutMs: options.timeoutMs ?? 300_000,
-    systemPromptFile,
+    systemPrompt: instructions,
     schema: CONTACT_SCHEMA,
     settings: { claudeModel: options.model, claudeEffort: options.effort },
     prompt: buildContactPrompt(input),
@@ -326,7 +322,7 @@ export function saveCompanyPeople(
 /** Вход поиска из карточки вакансии; компания неизвестна — поиск не запускается (CR-11). */
 export function searchInputFor(db: Db, vacancyId: number): SearchInput {
   const card = getCard(db, vacancyId);
-  const company = card.row.company ?? card.details?.facts?.agencyClient ?? null;
+  const company = contactCompany(card);
   if (!company) throw new Error('компания неизвестна — искать некого (CR-11)');
   const facts = card.details?.facts;
   return {
