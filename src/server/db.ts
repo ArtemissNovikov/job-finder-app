@@ -7,7 +7,7 @@ import { join } from 'node:path';
 export type Db = DatabaseSync;
 
 /** Миграции применяются по порядку; уже выпущенные не правятся — только новые в конец. */
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: readonly string[] = [
   `
   CREATE TABLE vacancies (
     id INTEGER PRIMARY KEY,

@@ -13,6 +13,8 @@
     "dev:web": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
+    "lint": "node scripts/lint.ts",
+    "lint:update": "node scripts/lint.ts --update",
     "test:ui": "node e2e/build.ts && playwright test",
     "test": "node --test --disable-warning=ExperimentalWarning \"test/**/*.test.ts\"",
     "prototype": "vite build --outDir ../../dist/web-prototype --emptyOutDir && node prototype/server.ts",
@@ -33,7 +35,9 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
-    "typescript": "^7.0.2",
+    "oxlint": "^1.99.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "typescript": "^7.1.2",
     "vite": "^8.3.5"
   }
 }

@@ -1,0 +1,90 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "import", "unicorn"],
+  "categories": { "correctness": "error" },
+  "options": { "typeAware": true, "reportUnusedDisableDirectives": "error" },
+  "ignorePatterns": ["dist", "private", "node_modules", "test-results", "playwright-report"],
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/no-unsafe-type-assertion": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/no-floating-promises": [
+      "error",
+      { "allowForKnownSafeCalls": [{ "from": "package", "package": "node:test", "name": ["test", "it", "describe", "suite"] }] }
+    ],
+    "typescript/no-misused-promises": ["error", { "checksVoidReturn": { "attributes": false } }],
+    "typescript/switch-exhaustiveness-check": ["error", { "considerDefaultExhaustiveForUnions": false, "allowDefaultCaseForExhaustiveSwitch": true }],
+    "import/no-cycle": "error",
+    "unicorn/no-abusive-eslint-disable": "error"
+  },
+  "overrides": [
+    {
+      "files": ["test/**", "e2e/**"],
+      "rules": {
+        "typescript/no-non-null-assertion": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-return": "off"
+      }
+    },
+    {
+      "files": ["src/shared/**"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [{ "group": ["**/server/**", "**/web/**", "node:*"], "message": "shared не зависит от сервера, интерфейса и Node" }] }]
+      }
+    },
+    {
+      "files": ["src/web/**"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [{ "group": ["**/server/**", "node:*"], "message": "интерфейс ходит к серверу только по HTTP" }] }]
+      }
+    },
+    {
+      "files": ["src/server/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              { "name": "node:sqlite", "message": "базу открывает только db.ts" },
+              { "name": "node:child_process", "message": "процессы запускают claude.ts, resume-pdf.ts, secrets.ts и stt.ts" }
+            ],
+            "patterns": [{ "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" }]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/server/db.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [{ "name": "node:child_process", "message": "процессы запускают claude.ts, resume-pdf.ts, secrets.ts и stt.ts" }],
+            "patterns": [{ "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" }]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/server/analysis/claude.ts", "src/server/resume-pdf.ts", "src/server/secrets.ts", "src/server/stt.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [{ "name": "node:sqlite", "message": "базу открывает только db.ts" }],
+            "patterns": [{ "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" }]
+          }
+        ]
+      }
+    }
+  ]
+}
