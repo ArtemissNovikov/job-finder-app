@@ -227,3 +227,33 @@ test('08 ST-03: ручной перевод в «Отклик» ставит в�
   app.undoLastStatus(db, other);
   assert.deepEqual([app.getCard(db, other).row.status, app.getCard(db, other).row.lastContactAt], ['to_decide', null]);
 });
+
+test('08 ST-01: после несогласия новый разбор меняет вердикт, но не статус', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'ok');
+  app.disagree(db, id, 'no', 'не подходит');
+  assert.deepEqual(status(db, id), { status: 'rejected', status_owner: 'user' });
+  assert.deepEqual(app.recheck(db, [id]), [id]);
+  repo.saveAnalysis(db, repo.claimJobs(db, 1)[0], { verdict: 'caveats', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+  assert.deepEqual(status(db, id), { status: 'rejected', status_owner: 'user' });
+  assert.equal(db.prepare('SELECT verdict FROM vacancies WHERE id = ?').get(id)?.verdict, 'caveats');
+});
+
+test('08 ST-02: у вакансии с первого дня есть история, и последнее событие равно статусу', () => {
+  const db = freshDb();
+  const events = (id: number) => db.prepare('SELECT status, actor FROM status_events WHERE vacancy_id = ? ORDER BY id').all(id).map((e) => [e.status, e.actor].join('/'));
+  const id = analyzed(db, 1, 'ok');
+  assert.deepEqual(events(id), ['new/system', 'to_decide/system']);
+  const steps: (() => unknown)[] = [() => app.disagree(db, id, 'no', null), () => app.undoLastStatus(db, id), () => app.apply(db, id, []), () => app.setStatus(db, id, 'reply'), () => app.undoLastStatus(db, id)];
+  for (const step of steps) {
+    step();
+    assert.equal(events(id).at(-1)?.split('/')[0], status(db, id).status, String(step));
+  }
+});
+
+test('08 ST-04: перепроверка — только «К решению» и «Отсеянные»', () => {
+  const db = freshDb();
+  const [open, rejected, skipped] = [analyzed(db, 1, 'ok'), analyzed(db, 2, 'no'), analyzed(db, 3, 'ok')];
+  app.skip(db, skipped);
+  assert.deepEqual(app.recheck(db, [open, rejected, skipped, 999]), [open, rejected]);
+});

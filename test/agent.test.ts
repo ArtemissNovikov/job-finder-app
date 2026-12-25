@@ -487,3 +487,20 @@ test('08 IV-03: пояса — стенные часы ↔ момент, лет�
   assert.equal(parseLocal('2026-11-12T13:00', 'Asia/Yerevan')!.toISOString(), '2026-11-12T09:00:00.000Z');
   assert.equal(parseLocal('завтра', 'Asia/Yerevan'), null);
 });
+
+test('ADR 0012: предложение применяется один раз — повторное «да» ничего не меняет', async () => {
+  const ctx = setup();
+  const id = analyzed(ctx.db, 1, 'no', 'Salesforce');
+  const { deps } = fakeAgent(ctx, [
+    { reply: 'Предлагаю.', actions: [action('do', 'map_set', bitrix)] },
+    { reply: 'Готово.', actions: [action('apply', 'map_set', {}, 1), action('apply', 'map_set', {}, 1)] },
+    { reply: 'Ещё раз.', actions: [action('apply', 'map_set', {}, 1)] },
+  ]);
+  const edits = () => ctx.db.prepare('SELECT COUNT(*) AS n FROM edits').get()?.n;
+  await agent.sendMessage(deps, id, 'Есть опыт');
+  assert.equal(edits(), 0);
+  await agent.sendMessage(deps, id, 'Да');
+  assert.equal(edits(), 1, 'дважды в одном ответе');
+  await agent.sendMessage(deps, id, 'Да');
+  assert.equal(edits(), 1, 'в следующем ответе');
+});
