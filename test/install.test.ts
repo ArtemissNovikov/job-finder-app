@@ -22,15 +22,15 @@ test('20, срез 7: любая сборка whisper.cpp и любая моде
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), Buffer.alloc(size));
   };
-  assert.deepEqual(findWhisper(dir), { exe: join(dir, 'bin', 'Release', 'whisper-cli.exe'), model: join(dir, 'models', 'ggml-large-v3-turbo.bin') }, 'пусто — прежние пути');
+  assert.deepEqual(findWhisper(dir, '', 'win32'), { exe: join(dir, 'bin', 'Release', 'whisper-cli.exe'), model: join(dir, 'models', 'ggml-large-v3-turbo.bin') }, 'пусто — прежние пути');
   put('whisper-cublas-12.4.0-bin-x64/Release/whisper-cli.exe');
   put('models/ggml-small.bin', 10);
   put('models/ggml-medium.bin', 20);
   put('models/ggml-silero-v5.1.2.bin', 30);
-  let found = findWhisper(dir);
+  let found = findWhisper(dir, '', 'win32');
   assert.equal(found.exe, join(dir, 'whisper-cublas-12.4.0-bin-x64', 'Release', 'whisper-cli.exe'));
   assert.equal(found.model, join(dir, 'models', 'ggml-medium.bin'), 'самая большая модель распознавания, не VAD');
   put('ggml-large-v3-turbo.bin', 5);
-  found = findWhisper(dir);
+  found = findWhisper(dir, '', 'win32');
   assert.equal(found.model, join(dir, 'ggml-large-v3-turbo.bin'));
 });
