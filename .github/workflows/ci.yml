@@ -45,7 +45,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
+      - run: >-
+          node --test --disable-warning=ExperimentalWarning
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=./scripts/ci-annotations.ts --test-reporter-destination=stdout
+          "test/**/*.test.ts"
 
   ui:
     runs-on: windows-latest
