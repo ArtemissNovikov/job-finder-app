@@ -1,7 +1,5 @@
 {
-  "disable-without-reason": {
-    "src/web/Resume.tsx": 1
-  },
+  "disable-without-reason": {},
   "eslint(no-control-regex)": {
     "prototype/fake-claude.ts": 1,
     "src/server/resume-upload.ts": 1
@@ -237,7 +235,5 @@
     "src/shared/resume-style.ts": 1,
     "src/web/Resume.tsx": 2
   },
-  "unused-directive": {
-    "src/web/Resume.tsx": 1
-  }
+  "unused-directive": {}
 }

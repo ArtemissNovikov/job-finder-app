@@ -12,13 +12,8 @@ import { readStructured, runClaude } from './analysis/claude.ts';
 import type { AnalysisOutcome } from './analysis/types.ts';
 import { guessMe, parseTranscript, TranscriptError } from './transcript.ts';
 
-// Разбор интервью по транскрипту (08 TP-5c): транскрипт и разбор — по одному на интервью, в базе рядом с ним (IR-13).
-// Чтение файла — transcript.ts; разбор делает Claude по пронумерованным репликам, ссылки проверяет приложение (IR-07).
-// Имена говорящих в модель не уходят (IR-05, NFR-36).
-
 const now = () => new Date().toISOString();
 
-/** Интервью, у которых разбор идёт: «идёт» живёт в памяти, как у писем и резюме (08 UI-01). */
 const running = new Set<number>();
 
 interface Row {
@@ -90,7 +85,6 @@ export function brief(db: Db, interviewId: number): ReviewBrief {
   return toBrief(interviewId, rowOf(db, interviewId));
 }
 
-/** Состояния разбора всех интервью отклика — для блока «Интервью» карточки (IR-01). */
 export function briefsOf(db: Db, vacancyId: number): ReviewBrief[] {
   return interviewsOf(db, vacancyId).map((i) => brief(db, i.id));
 }
@@ -147,7 +141,6 @@ export function upload(db: Db, interviewId: number, fileName: string, text: stri
   return brief(db, interviewId);
 }
 
-/** «Кто из говорящих — вы?» (IR-04). */
 export function setMe(db: Db, interviewId: number, speaker: string): ReviewBrief {
   const row = rowOf(db, interviewId);
   if (!row?.turns_json) throw new ActionError('транскрипт не загружен');
@@ -158,13 +151,10 @@ export function setMe(db: Db, interviewId: number, speaker: string): ReviewBrief
   return brief(db, interviewId);
 }
 
-/** Можно ли запускать разбор сразу: транскрипт прочитан и понятно, кто соискатель (или говорящие не разделены). */
 export function canRun(db: Db, interviewId: number): boolean {
   const row = rowOf(db, interviewId);
   return !!row?.turns_json && !running.has(interviewId) && (row.diarized === 0 || !!row.me);
 }
-
-// --- Разбор моделью (IR-05, IR-06) ---
 
 const NOTE = {
   type: 'array',
@@ -317,7 +307,6 @@ export async function analyze(options: { db: Db; sandboxDir: string; command?: s
     if (read.kind !== 'ok') return fail(db, interviewId, read);
     const analysis = normalize(read.output, turns);
     if (!analysis || (!analysis.questions.length && !analysis.summary)) return fail(db, interviewId, { kind: 'error', message: 'пустой ответ разбора' });
-    // Транскрипт могли заменить, пока шёл разбор: хэш — от того, что разбирали.
     db.prepare('UPDATE interview_reviews SET analysis_json = ?, analysis_hash = ?, updated_at = ? WHERE interview_id = ?').run(JSON.stringify(analysis), hashOf(row), now(), interviewId);
     return { kind: 'ok' };
   } finally {
@@ -325,7 +314,6 @@ export async function analyze(options: { db: Db; sandboxDir: string; command?: s
   }
 }
 
-/** Готовый разбор — в базу, мимо модели: макет и тесты. */
 export function saveAnalysis(db: Db, interviewId: number, analysis: ReviewAnalysis): void {
   const row = rowOf(db, interviewId);
   if (!row?.turns_json) throw new ActionError('транскрипт не загружен');
@@ -334,7 +322,6 @@ export function saveAnalysis(db: Db, interviewId: number, analysis: ReviewAnalys
 
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
-/** Разборы интервью отклика для «Агента» (IR-09): замечания и разобранные места разговора, не весь транскрипт. */
 export function describeForAgent(db: Db, vacancyId: number): string {
   const parts: string[] = [];
   const tz = repo.getSettings(db).timeZone;

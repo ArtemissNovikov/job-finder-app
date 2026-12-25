@@ -56,7 +56,6 @@ export const api = {
   resume: () => request<{ ok: boolean }>('POST', '/api/worker/resume'),
   settings: (patch: Partial<Settings>) => request<Settings>('PUT', '/api/settings', patch),
   shutdown: () => request<{ ok: boolean }>('POST', '/api/shutdown'),
-  // Резюме под вакансию (08 TP-3b): одно на вакансию; пересборка с пожеланием — через «Агента».
   resumeView: (id: number) => request<ResumeView>('GET', `/api/vacancies/${id}/resume`),
   buildResume: (id: number) => request<ResumeView>('POST', `/api/vacancies/${id}/resume`),
   editResume: (id: number, doc: ResumeDoc) => request<ResumeView>('PUT', `/api/vacancies/${id}/resume`, { doc }),
@@ -93,15 +92,12 @@ export const api = {
   conversation: (vacancyId: number | null) => request<Conversation>('GET', `/api/agent/${vacancyId ?? 'settings'}`),
   say: (vacancyId: number | null, text: string) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}`, { text }, [429]),
   resumePreview: () => request<{ doc: ResumeDoc; header: ResumeHeader | null; lang: 'en' | 'ru'; style: ResumeStyle }>('GET', '/api/resume-preview'),
-  // Резюме файлом (08 ON-04): загрузка — контакты на проверку; подтверждение — шапка и реплика агенту.
   uploadResume: (file: File) =>
     request<ResumeUploadBrief>('POST', `/api/resume-upload?name=${encodeURIComponent(file.name)}`, new Blob([file], { type: 'application/octet-stream' })),
   confirmResume: (id: string, contacts: ResumeContacts, lang: 'en' | 'ru') =>
     request<Conversation>('POST', `/api/resume-upload/${id}/confirm`, { contacts, lang }, [429]),
-  // Фильтры источников (05 DS-09): включить, выключить, убрать; добавить и изменить — через агента.
   toggleFilter: (id: string, enabled: boolean) => request<{ ok: boolean }>('PUT', `/api/filters/${id}`, { enabled }),
   deleteFilter: (id: string) => request<{ ok: boolean }>('DELETE', `/api/filters/${id}`),
-  // Первичная настройка (22, разделы 4–5; 25): экран по шагам; каждый ответ — экран целиком.
   onboarding: () => request<OnboardingView>('GET', '/api/onboarding'),
   onbStep: (step: OnbStep) => request<OnboardingView>('POST', '/api/onboarding/step', { step }),
   onbClose: (step: OnbStep) => request<OnboardingView & { finished: boolean }>('POST', '/api/onboarding/close', { step }),
@@ -119,12 +115,10 @@ export const api = {
   undoEdit: (id: number) => request<{ ok: boolean }>('POST', `/api/edits/${id}/undo`),
   recheck: (vacancyIds: number[]) => request<{ queued: number }>('POST', '/api/recheck', { vacancyIds }),
   transcribe: (wav: Blob) => request<{ text: string }>('POST', '/api/stt', wav),
-  // Интервью и календарь (08 TP-5b): вносит агент; здесь — просмотр, «в календаре», «Как прошло?».
   interviews: () => request<{ interviews: Interview[]; next: Interview[]; pending: Interview[] }>('GET', '/api/interviews'),
   interviewCalendar: (id: number, inCalendar: boolean) => request<{ ok: boolean }>('POST', `/api/interviews/${id}/calendar`, { inCalendar }),
   interviewOutcome: (id: number, outcome: 'next' | 'declined') => request<{ ok: boolean }>('POST', `/api/interviews/${id}/outcome`, { outcome }),
   undoInterviewOutcome: (id: number) => request<{ ok: boolean }>('DELETE', `/api/interviews/${id}/outcome`),
-  // Разбор интервью по транскрипту (08 TP-5c).
   reviews: (vacancyId: number) => request<ReviewBrief[]>('GET', `/api/vacancies/${vacancyId}/reviews`),
   review: (interviewId: number) => request<ReviewView>('GET', `/api/interviews/${interviewId}/review`),
   uploadTranscript: (interviewId: number, fileName: string, text: string) => request<ReviewBrief>('POST', `/api/interviews/${interviewId}/transcript`, { fileName, text }),

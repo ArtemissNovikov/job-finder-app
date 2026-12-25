@@ -6,16 +6,12 @@ import { transaction } from './db.ts';
 import type { ProximityEntry, ProximityKind, ProximityLevel, StoriesView, StoryView } from '../shared/types.ts';
 import { parseBullets } from './resume-bank.ts';
 
-// Карта близости (06 MR-09, ADR 0008): хранится в таблице, агенту передаётся целиком компактным текстом.
-// Мастер — база (ADR 0008, пересмотр 2026-11-04): правит агент настройки, docs/profile/proximity-map.md — выгрузка.
-
 const KINDS: Record<string, ProximityKind> = { навык: 'skill', инструмент: 'tool', домен: 'domain', роль: 'role' };
 const LEVELS: Record<string, ProximityLevel> = { есть: 'have', близко: 'near', далеко: 'far' };
 
 export const KIND_LABEL: Record<ProximityKind, string> = { skill: 'навык', tool: 'инструмент', domain: 'домен', role: 'роль' };
 export const LEVEL_LABEL: Record<ProximityLevel, string> = { have: 'есть', near: 'близко', far: 'далеко' };
 
-/** Строки таблиц «Что | Тип | Уровень | Чем подтверждается» под заголовками «## Раздел». */
 export function parseProximityMarkdown(markdown: string): Omit<ProximityEntry, 'id' | 'updatedAt'>[] {
   const entries: Omit<ProximityEntry, 'id' | 'updatedAt'>[] = [];
   let section: string | null = null;
@@ -30,14 +26,13 @@ export function parseProximityMarkdown(markdown: string): Omit<ProximityEntry, '
     if (cells.length < 4) continue;
     const kind = KINDS[cells[1].toLowerCase()];
     const level = LEVELS[cells[2].toLowerCase()];
-    if (!kind || !level) continue; // заголовок таблицы, разделитель и посторонние таблицы
+    if (!kind || !level) continue;
     const evidence = cells[3] === '—' ? null : cells[3];
     entries.push({ subject: cells[0], kind, level, evidence, aliases: null, source: 'seeker', section });
   }
   return entries;
 }
 
-/** Импорт заменяет записи соискателя целиком; подтверждённые предложения агента (source = agent) не трогаются. */
 export function importProximityMap(db: Db, markdown: string): number {
   const entries = parseProximityMarkdown(markdown);
   if (entries.length === 0) throw new Error('в файле не найдено ни одной записи карты');
@@ -72,7 +67,6 @@ export function listProximityMap(db: Db): ProximityEntry[] {
   return rows.map((r) => ({ ...r, updatedAt: r.updated_at }));
 }
 
-/** Компактный текст для промпта: одна строка на запись, сгруппировано по разделам. */
 /** `numbered` — с номерами записей: агент анализа ссылается на запись номером, а не текстом (ADR 0004, 2026-10-28). */
 export function renderProximityMap(entries: ProximityEntry[], numbered = false): string {
   const lines: string[] = [];
@@ -93,9 +87,6 @@ export function hashText(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 12);
 }
 
-// --- База — мастер карты и списка историй (ADR 0008, пересмотр 2026-11-04; ADR 0012) ---
-// Правит их агент настройки; файлы docs/profile/ — выгрузка для просмотра и git после каждой правки.
-
 /** Хеш карты в том виде, в каком она уходит агенту анализа: по нему видно, что карта изменилась после разбора. */
 export function mapHashOf(db: Db): string {
   return hashText(renderProximityMap(listProximityMap(db), true));
@@ -107,7 +98,6 @@ export function findMapEntry(db: Db, subject: string): ProximityEntry | null {
   return listProximityMap(db).find((e) => e.subject.toLowerCase() === subject.trim().toLowerCase()) ?? null;
 }
 
-/** Записать запись карты; `replaces` — прежнее название, если запись переименована. */
 export function upsertMapEntry(db: Db, entry: MapEntryInput, replaces?: string | null): void {
   const at = new Date().toISOString();
   const old = findMapEntry(db, replaces ?? entry.subject);
@@ -134,10 +124,6 @@ function mapRow(e: MapEntryInput): string {
 
 const TABLE_HEAD = ['| Что | Тип | Уровень | Чем подтверждается |', '|---|---|---|---|'];
 
-/**
- * Выгрузка карты в markdown: текст файла вокруг таблиц сохраняется, строки таблиц каждого раздела
- * заменяются записями из базы; разделы, которых в файле нет, дописываются в конец.
- */
 export function renderMapMarkdown(current: string, entries: MapEntryInput[]): string {
   const bySection = new Map<string, MapEntryInput[]>();
   for (const e of entries) {
@@ -148,7 +134,6 @@ export function renderMapMarkdown(current: string, entries: MapEntryInput[]): st
   const written = new Set<string>();
   let section: string | null = null;
   const flush = () => {
-    // Раздел без таблицы в файле, но с записями в базе — таблица в конце раздела.
     if (section && bySection.has(section) && !written.has(section)) {
       while (out.length && out[out.length - 1].trim() === '') out.pop();
       out.push('', ...TABLE_HEAD, ...bySection.get(section)!.map(mapRow), '');
@@ -191,12 +176,9 @@ export function exportProximityMap(db: Db, path: string): void {
   try {
     current = readFileSync(path, 'utf8');
   } catch {
-    // файла нет — выгрузка с нуля
   }
   writeFileSync(path, renderMapMarkdown(current, listProximityMap(db)), 'utf8');
 }
-
-// --- Список историй: документ целиком в базе, записи «### PR-NN. Название» ---
 
 export function getStoriesDoc(db: Db): string {
   const row = db.prepare("SELECT text FROM profile_docs WHERE name = 'stories'").get() as { text: string } | undefined;
@@ -210,7 +192,6 @@ export function setStoriesDoc(db: Db, text: string): void {
   ).run(text, new Date().toISOString());
 }
 
-/** Границы записи истории: от «### PR-NN.» до следующего заголовка или «---». */
 function blockRange(doc: string, code: string): { start: number; end: number } | null {
   const head = new RegExp(`^### ${code}\\.[^\\n]*$`, 'm').exec(doc);
   if (!head) return null;
@@ -228,7 +209,6 @@ export function storyCodes(doc: string): string[] {
   return [...doc.matchAll(/^### (PR-\d+)\./gm)].map((m) => m[1]);
 }
 
-/** Документ историй → места работы, истории и разделы «Общее» / «Открытые вопросы» (08 UI-04). */
 export function parseStoriesDoc(doc: string): Omit<StoriesView, 'updatedAt'> {
   const plain = (s: string) => s.replace(/\*\*/g, '').trim();
   const sections = doc.split(/^## /m).slice(1);
@@ -274,7 +254,6 @@ export function getStoriesView(db: Db): StoriesView {
   return { updatedAt: row?.updated_at ?? null, ...parseStoriesDoc(row?.text ?? '') };
 }
 
-/** Заменить запись истории (`block = null` — убрать) или вставить новую в конец раздела компании; нет раздела — новый перед «## Общее». */
 export function replaceStoryBlock(doc: string, code: string, block: string | null, section?: string): string {
   const range = blockRange(doc, code);
   if (range) {
@@ -297,17 +276,13 @@ export function replaceStoryBlock(doc: string, code: string, block: string | nul
   return `${doc.trimEnd()}\n\n${insert}`;
 }
 
-/**
- * Профиль раньше лежал в репозитории (docs/profile/); теперь — в папке данных (20, ADR 0008, пересмотр 2026-11-16).
- * Файлы, которых в новой папке ещё нет, копируются из прежней; прежняя не трогается.
- */
 export function moveLegacyProfile(paths: { profileDir: string; legacyProfileDir: string }): string[] {
   const moved: string[] = [];
   let names: string[] = [];
   try {
     names = readdirSync(paths.legacyProfileDir).filter((n) => n.endsWith('.md') || n.endsWith('.json'));
   } catch {
-    return moved; // прежней папки нет — переносить нечего
+    return moved;
   }
   for (const name of names) {
     const to = join(paths.profileDir, name);
@@ -318,14 +293,12 @@ export function moveLegacyProfile(paths: { profileDir: string; legacyProfileDir:
   return moved;
 }
 
-/** Первый запуск: карта и истории — из файлов в папке профиля, если они там есть; дальше мастер — база. */
 export function seedProfile(db: Db, paths: { proximityMapPath: string; storiesPath: string }): string[] {
   const done: string[] = [];
   if (listProximityMap(db).length === 0) {
     try {
       done.push(`карта близости: ${importProximityMap(db, readFileSync(paths.proximityMapPath, 'utf8'))} записей`);
     } catch {
-      // файла нет — карта пустая, анализ скажет об этом
     }
   }
   if (!getStoriesDoc(db)) {
@@ -333,7 +306,6 @@ export function seedProfile(db: Db, paths: { proximityMapPath: string; storiesPa
       setStoriesDoc(db, readFileSync(paths.storiesPath, 'utf8'));
       done.push('список историй');
     } catch {
-      // файла нет
     }
   }
   return done;

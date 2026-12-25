@@ -78,7 +78,6 @@ const INSTRUCTIONS = `Ты — агент анализа вакансий. Пр�
 Цитаты — короткие дословные фрагменты текста вакансии. Обоснования и summary — коротко, по-русски.
 map_entry — номер записи карты в квадратных скобках. map_proposals — только самые полезные, не больше двух.`;
 
-/** Памятка агенту — раздел 8 документа 06 между маркерами; только она уходит в промпт (ADR 0004). */
 export function extractMemo(rules: string): string | null {
   const match = rules.match(/<!-- начало памятки -->\s*([\s\S]*?)\s*<!-- конец памятки -->/);
   return match ? match[1].trim() : null;
@@ -107,7 +106,6 @@ export function buildArgs(
   schema: object = SCHEMA,
   /** Инструменты агента. По умолчанию — никаких (NFR-30); веб-поиск — только у поиска контактов (ADR 0011). */
   tools: string[] = [],
-  /** Запрос с картинками — сообщением stream-json (08 ON-08). */
   streamInput = false,
 ): string[] {
   // Разрешённые инструменты подтверждаются заранее: в режиме dontAsk остальные запросы отклоняются.
@@ -129,7 +127,6 @@ export function buildArgs(
   ];
 }
 
-/** Системный промпт: неизменная часть — инструкции, памятка из 06, карта, резюме (кешируется между вызовами, 07 вывод 4). */
 export function buildSystemPrompt(memo: string, map: string, resume: string): string {
   const parts = [INSTRUCTIONS, `<memo>\n${memo}\n</memo>`, `<proximity_map>\n${map}\n</proximity_map>`];
   if (resume.trim()) parts.push(`<resume>\n${resume.trim()}\n</resume>`);
@@ -170,7 +167,6 @@ interface RawRequirement {
   needs_caveat: boolean;
 }
 
-/** Уровень причины: как требование влияет на вердикт (06 раздел 2). Непокрытое желательное — всегда оговорка. */
 function levelOf(r: RawRequirement): ReasonLevel {
   if (r.assessment === 'covered') return 'covered';
   if (r.assessment === 'condition') return 'refusal';
@@ -183,8 +179,6 @@ export type RunResult =
   | { kind: 'limit'; resetAt: Date | null; message: string }
   | { kind: 'error'; message: string };
 
-/** Один вызов `claude -p` по требованиям 07: чистое окружение, пустая папка, промпт через stdin, ответ по схеме. */
-/** Куда писать расход вызовов (П-5): задаётся при запуске приложения; в пробах — свой. */
 let callRecorder: ((call: CallRecord) => void) | null = null;
 export function setCallRecorder(recorder: ((call: CallRecord) => void) | null): void {
   callRecorder = recorder;
@@ -193,7 +187,6 @@ export function setCallRecorder(recorder: ((call: CallRecord) => void) | null): 
 /** Файлы системной инструкции рядом с песочницей: свой на каждый вызов, живут только на время вызова (20, 2026-11-22). */
 const SYSTEM_PROMPT_FILE = /^[a-z-]*system-prompt-[\w-]+\.txt$/;
 
-/** Остатки инструкций в папке данных — от прежних версий (имя по хешу, не удалялись) и от сбоя посреди вызова. */
 export function cleanSystemPrompts(dataDir: string): number {
   let removed = 0;
   let names: string[];
@@ -214,17 +207,13 @@ export function runClaude(options: {
   command: string;
   sandboxDir: string;
   timeoutMs: number;
-  /** Системная инструкция текстом: на время вызова — во временный файл рядом с песочницей, после вызова файл удаляется. */
   systemPrompt?: string;
-  /** Готовый файл инструкции — у проб из scripts/; приложение передаёт `systemPrompt`. */
   systemPromptFile?: string;
   schema: object;
   settings: { claudeModel: string; claudeEffort: string };
   prompt: string;
   tools?: string[];
-  /** Картинки к запросу (PNG, base64) — например, страница резюме с закрашенными контактами (08 ON-08). */
   images?: { mediaType: string; base64: string }[];
-  /** Что за вызов — для учёта расхода. */
   label?: { kind: CallKind; vacancyId?: number | null };
 }): Promise<RunResult> {
   const stream = !!options.images?.length;
@@ -294,7 +283,6 @@ export function runClaude(options: {
   });
 }
 
-/** Ответ stream-json → тот же вид, что у --output-format json: событие result (в нём structured_output, usage, ошибка). */
 export function streamResult(stdout: string): string {
   const events = stdout
     .split(/\r?\n/)
@@ -316,7 +304,6 @@ export type StructuredResult =
   | { kind: 'limit'; resetAt: Date | null; message: string }
   | { kind: 'error'; message: string };
 
-/** Ответ CLI: структурированный вывод по схеме, ошибка или лимит (NFR-30 — разбираем как данные). */
 export function readStructured(stdout: string): StructuredResult {
   let payload: { is_error?: boolean; result?: string; structured_output?: unknown };
   try {
@@ -335,7 +322,6 @@ export function readStructured(stdout: string): StructuredResult {
   return { kind: 'ok', output: payload.structured_output };
 }
 
-/** Разбор ответа CLI как данных, а не инструкций (NFR-30). `mapSubjects` — записи карты в порядке их номеров в промпте. */
 export function parseCliOutput(stdout: string, input: AnalysisInput, model: string, mapSubjects: string[] = []): AnalysisOutcome {
   const read = readStructured(stdout);
   if (read.kind !== 'ok') return read;
@@ -354,7 +340,6 @@ export function parseCliOutput(stdout: string, input: AnalysisInput, model: stri
   // MR-08: цитата должна быть в тексте вакансии; нет — у требования нет подсветки.
   const reasons: Reason[] = output.requirements.map((r) => {
     const mapEntry = typeof r.map_entry === 'number' ? (mapSubjects[r.map_entry - 1] ?? null) : null;
-    // У покрытых требований обоснования нет — его заменяет запись карты (MR-08, 2026-10-28).
     const rationale = String(r.rationale ?? '').trim() || (mapEntry ? 'есть в карте' : 'есть');
     const quoteFound = quoteInVacancy(input, String(r.quote));
     // 06 MR-14: отказ по условию — факт из текста. Цитаты в тексте нет — отказ не засчитан: причина остаётся оговоркой с пометкой.
@@ -373,7 +358,6 @@ export function parseCliOutput(stdout: string, input: AnalysisInput, model: stri
     };
   });
 
-  // Формат, страна, зарплата, грейд, язык — из подсказок hirify, агент их больше не извлекает (ADR 0004, пересмотр).
   const v = output.vacancy ?? {};
   const hintLanguage = input.hints?.vacancy_language;
   const facts: VacancyFacts = {
@@ -417,7 +401,6 @@ function normalizeQuote(text: string): string {
 export interface ClaudeAnalyzerOptions {
   db: Db;
   sandboxDir: string;
-  /** Документ 06 — памятка из него читается при каждом анализе: правка действует со следующей вакансии (ST-04). */
   rulesPath: string;
   command?: string;
   timeoutMs?: number;
@@ -448,7 +431,6 @@ export function createClaudeAnalyzer(options: ClaudeAnalyzerOptions): Analyzer {
       // 06 CN-03, RL-03: блок условий — тот же, что у отсева; условия и роль соискателя — из настроек профиля.
       const filled = withRole(withConditions(memo, settings.conditions, conditionsBlock), settings.role);
       const systemPrompt = buildSystemPrompt(filled, map, settings.profileText);
-      // Файл по хешу содержимого: параллельные вызовы не перезаписывают промпт друг другу.
       const versions: AnalysisVersions = {
         promptHash: hashText(INSTRUCTIONS + JSON.stringify(SCHEMA)),
         rulesHash: hashText(filled),

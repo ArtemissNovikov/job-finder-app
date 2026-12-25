@@ -4,10 +4,6 @@ import type { CountryLists } from './country-lists.ts';
 import { GRADES, GRADE_LABEL } from './role.ts';
 import type { Grade, Role, RoleRow } from './role.ts';
 
-// Фильтр — один поиск источника (05 DS-09; 22, шаг 6; 25 FL-05, FL-08, раздел 3.3). Одна модель для LinkedIn и hirify:
-// фильтр LinkedIn приложение строит само из роли, грейдов и стран соискателя и передаёт парсеру; фильтр hirify — пара
-// сохранённому поиску в аккаунте hirify. Чистые функции — общие для сервера, агента и экрана.
-
 export type FilterSource = 'linkedin' | 'hirify';
 export const FILTER_SOURCES: FilterSource[] = ['linkedin', 'hirify'];
 export const SOURCE_LABEL: Record<FilterSource, string> = { linkedin: 'LinkedIn', hirify: 'hirify' };
@@ -24,10 +20,8 @@ export type FilterPlace = { kind: 'country'; code: string } | { kind: 'region'; 
  */
 export type FilterLevel = 'entry';
 export const LEVEL_LABEL: Record<FilterLevel, string> = { entry: 'Entry-level' };
-/** Грейды, которые закрывает уровень. */
 export const LEVEL_GRADES: Record<FilterLevel, Grade[]> = { entry: ['intern', 'junior'] };
 
-/** Уровень из слов агента: «entry», «Entry-level»; пусто или null — без уровня; непонятное — undefined. */
 export function parseLevel(value: unknown): FilterLevel | null | undefined {
   if (value === null || value === undefined || value === false) return null;
   const text = String(value).trim().toLowerCase();
@@ -35,24 +29,17 @@ export function parseLevel(value: unknown): FilterLevel | null | undefined {
   return /^entry([- ]?level)?$/.test(text) ? 'entry' : undefined;
 }
 
-/** Почему у строки «!» и нет чисел (25 FL-05). */
 export type FilterResetReason = 'role' | 'grade' | 'role_deleted' | 'hirify_missing';
 
 export interface Filter {
   id: string;
   source: FilterSource;
-  /**
-   * Роли таблицы, к которым фильтр относится: один поиск может закрывать несколько ролей (05 DS-09). Пусто — роли удалены
-   * или поиск не удалось отнести ни к одной.
-   */
   roleIds: string[];
   keywords: string;
   place: FilterPlace;
-  /** Только удалённо; иначе — любой формат. */
   remote: boolean;
   /** LinkedIn: уровень в запросе; null — общий фильтр. У hirify всегда null. */
   level: FilterLevel | null;
-  /** «✓ Подходит». */
   approved: boolean;
   /** По фильтру идёт обычный сбор. До конца настройки — нет; «Закончить настройку» включает отмеченные. */
   enabled: boolean;
@@ -61,7 +48,6 @@ export interface Filter {
   countryFlagged: boolean;
   /** LinkedIn: номер места; null — ещё не собран, фильтр не проверяется и не собирает. */
   geoId: string | null;
-  /** hirify: сохранённый поиск аккаунта — название, номер и условия. */
   feed: { id: number | null; name: string; criteria: Record<string, unknown> } | null;
 }
 
@@ -76,7 +62,6 @@ export const placeLabel = (place: FilterPlace, lang: 'ru' | 'en' = 'ru'): string
         ? 'Worldwide'
         : place.label;
 
-/** Место из слов агента: страна, регион, пусто или «worldwide» — без привязки к стране; иначе — null. */
 export function parsePlace(name: unknown): FilterPlace | null {
   const text = typeof name === 'string' ? name.trim() : '';
   if (!text || /^(worldwide|anywhere|global|весь мир|без привязки( к стране)?|откуда угодно)$/i.test(text)) return { kind: 'anywhere' };
@@ -86,7 +71,6 @@ export function parsePlace(name: unknown): FilterPlace | null {
   return code ? { kind: 'country', code } : null;
 }
 
-/** Роли фильтра — в порядке таблицы ролей. */
 export const rolesOf = (role: Role, filter: Pick<Filter, 'roleIds'>): RoleRow[] => role.roles.filter((r) => filter.roleIds.includes(r.id));
 
 /**
@@ -121,7 +105,6 @@ export function levelHint(role: Role, filter: Filter, all: Filter[]): string | n
   return all.some((f) => f.level === 'entry' && sameFilter(f, { ...filter, level: 'entry' })) ? null : `${namesOf(rows)} подходит младший грейд — нужен ещё такой же фильтр с level "entry"`;
 }
 
-/** Название строки: слова · грейды · место · формат · уровень LinkedIn (FL-08, DS-09). */
 export function filterTitle(role: Role, filter: Filter): string {
   const grades = filterGrades(role, filter);
   return [filter.keywords, grades.join(', '), placeLabel(filter.place, filter.source === 'linkedin' ? 'en' : 'ru'), filter.remote ? 'удалённо' : '', filter.level ? LEVEL_LABEL[filter.level] : '']
@@ -175,7 +158,6 @@ export function syncCountryFlags(filters: Filter[], lists: CountryLists): { filt
 
 const rowKey = (r: RoleRow) => JSON.stringify([r.name.trim().toLowerCase(), [...r.aliases].map((a) => a.toLowerCase()).sort()]);
 
-/** Чем правка таблицы ролей задела роль: название или «как ещё называют», грейд, удаление (FL-05). Не задела — null. */
 export function roleChange(before: Role, after: Role, roleId: string): { reason: FilterResetReason; note: string } | null {
   const was = before.roles.find((r) => r.id === roleId);
   if (!was) return null;
@@ -186,12 +168,6 @@ export function roleChange(before: Role, after: Role, roleId: string): { reason:
   return grade ? { reason: 'grade', note: `изменён грейд ${GRADE_LABEL[grade]} у роли «${now.name}»` } : null;
 }
 
-/**
- * Правка роли или грейда сбрасывает фильтры, к которым роль относится: «!» с причиной, без отметки «Подходит» (FL-05).
- * У фильтра на несколько ролей причина — первая задетая роль в порядке таблицы. Чужие профессии фильтры не задевают.
- * `hasNumbers` — есть ли у фильтра результат проверки: непроверенный и неотмеченный сбрасывать нечем. Удалённая роль из
- * фильтра убирается; не осталось ни одной — фильтр без роли. Возвращает фильтры и номера сброшенных.
- */
 export function resetByRoleChange(filters: Filter[], before: Role, after: Role, hasNumbers: (id: string) => boolean): { filters: Filter[]; reset: Filter[] } {
   const reset: Filter[] = [];
   const next = filters.map((f) => {
@@ -199,7 +175,6 @@ export function resetByRoleChange(filters: Filter[], before: Role, after: Role, 
     if (!changes.length) return f;
     const roleIds = f.roleIds.filter((id) => after.roles.some((r) => r.id === id));
     const deleted = roleIds.length < f.roleIds.length;
-    // Причина: остались роли — первая их правка, иначе удаление.
     const change = changes.find((c) => c.reason !== 'role_deleted') ?? changes[0];
     if (!deleted && !f.approved && !hasNumbers(f.id) && !f.reset) return f;
     const changed = { ...f, roleIds, approved: false, reset: change };
@@ -209,7 +184,6 @@ export function resetByRoleChange(filters: Filter[], before: Role, after: Role, 
   return { filters: next, reset };
 }
 
-/** Что показано в строке (FL-05). */
 export type FilterState = 'new' | 'checking' | 'checked' | 'approved';
 
 export function filterState(filter: Filter, opts: { checking: boolean; hasNumbers: boolean }): FilterState {
@@ -218,7 +192,6 @@ export function filterState(filter: Filter, opts: { checking: boolean; hasNumber
   return opts.hasNumbers && !filter.reset ? 'checked' : 'new';
 }
 
-/** Почему фильтр нельзя проверить и собрать сейчас; можно — null (FL-05, ER-LI-03, ER-HIR-03). */
 export function filterBlocked(filter: Filter, connected: Record<FilterSource, boolean>): string | null {
   if (filter.source === 'linkedin') {
     if (!filter.geoId) return 'номер места ещё не собран';
@@ -228,10 +201,8 @@ export function filterBlocked(filter: Filter, connected: Record<FilterSource, bo
   return connected.hirify ? null : 'не задан ключ hirify';
 }
 
-/** Пометка строки, не связанная с правкой: поиск не отнесён ни к одной роли (UC-15 AF-1). */
 export const noRoleNote = (filter: Filter): string | null => (filter.roleIds.length === 0 && !filter.reset ? 'не по вашим ролям' : null);
 
-/** Фильтры из базы: неверные записи отбрасываются. */
 export function sanitizeFilters(body: unknown): Filter[] {
   if (!Array.isArray(body)) return [];
   const out: Filter[] = [];
@@ -251,7 +222,6 @@ export function sanitizeFilters(body: unknown): Filter[] {
     out.push({
       id: raw.id,
       source: raw.source,
-      // До 2026-12-08 фильтр относился к одной роли — поле roleId.
       roleIds: Array.isArray(raw.roleIds) ? [...new Set(raw.roleIds.filter((id): id is string => typeof id === 'string'))] : typeof legacy.roleId === 'string' ? [legacy.roleId] : [],
       keywords: raw.keywords,
       place,

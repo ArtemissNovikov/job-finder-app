@@ -84,7 +84,6 @@ export interface SearchInput {
   publisher: string | null;
   agencyClient: string | null;
   sourceUrl: string;
-  /** Фрагмент текста вакансии: там бывают имя рекрутера и контакт. */
   excerpt: string;
 }
 
@@ -172,7 +171,6 @@ export type SearchOutcome =
   | { kind: 'limit'; message: string; resetAt: Date | null }
   | { kind: 'error'; message: string };
 
-/** Один поиск — без сохранения: его использует и приложение, и проба П-8. */
 export async function runContactSearch(
   input: SearchInput,
   options: { sandboxDir: string; model: string; effort: string; role: HiringRole; command?: string; timeoutMs?: number; vacancyId?: number },
@@ -199,7 +197,6 @@ export async function runContactSearch(
   try {
     costUsd = Number(JSON.parse(run.stdout).total_cost_usd) || null;
   } catch {
-    // расход — для замера, не обязателен
   }
   const companyUrl = output.company_linkedin_url?.trim() ?? '';
   return {
@@ -212,8 +209,6 @@ export async function runContactSearch(
     costUsd,
   };
 }
-
-// --- Кеш по компании (CR-10) ---
 
 export function companyKey(company: string): string {
   return normalizeCompany(company);
@@ -257,7 +252,6 @@ export function getCompanyPeople(db: Db, company: string | null): CompanyPeople 
   };
 }
 
-/** Один и тот же человек в разных поисках: по ссылке LinkedIn, почте или имени (CR-10). */
 export function personKeys(p: { name: string; linkedinUrl: string | null; email: string | null }): string[] {
   const keys: string[] = [];
   if (p.linkedinUrl) {
@@ -328,7 +322,6 @@ export function searchInputFor(db: Db, vacancyId: number): SearchInput {
   return {
     company,
     title: card.row.title,
-    // Страна — из подсказок hirify (регионы), агент её больше не извлекает (ADR 0004, пересмотр).
     country: facts?.country ?? (Array.isArray(card.hints?.regions) ? (card.hints.regions as string[]).join(', ') : null),
     publisher: facts?.publisher ?? null,
     agencyClient: facts?.agencyClient ?? null,
@@ -337,7 +330,6 @@ export function searchInputFor(db: Db, vacancyId: number): SearchInput {
   };
 }
 
-/** CR-12: текст зовёт писать в Telegram, а ника анализ не нашёл. */
 export function needsTelegramReveal(description: string, contact: string | null): boolean {
   if (contact) return false;
   // Границы слова — через \p{L}: в JS \b не видит границ кириллических слов.

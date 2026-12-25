@@ -27,23 +27,18 @@ interface Result {
   version: string;
   cards: CheckCard[];
   truncated: boolean;
-  /** Числа посчитаны до правки чужих профессий, повторный отбор не удался (ER-MOD-08). */
   stale: boolean;
 }
 
-/** Что проверка показывает о строке фильтра. */
 export interface FilterCheckRow extends FilterNumbers {
-  /** Выдача больше предела страниц — найдено больше, чем просмотрено (ER-CHK-06). */
   truncated: boolean;
   stale: boolean;
 }
 
 export interface FilterCheckState {
   running: boolean;
-  /** Какие фильтры сейчас «проверяется…». */
   checking: string[];
   rows: Record<string, FilterCheckRow>;
-  /** Почему фильтр не проверился в последний раз (ER-CHK-03). */
   errors: Record<string, string>;
 }
 
@@ -55,15 +50,10 @@ export interface CheckSummary {
 export interface FilterCheck {
   state(): FilterCheckState;
   numbers(id: string): FilterNumbers | null;
-  /** Фильтры «не проверен», которые можно проверить сейчас (число N у кнопки). */
   pending(): Filter[];
-  /** Запустить проверку непроверенных; идёт в фоне. false — уже идёт или проверять нечего. */
   start(onDone: (summary: CheckSummary) => void): boolean;
-  /** Повторный отбор уже собранных карточек после правки чужих профессий; источники не опрашиваются. */
   rescreen(onDone: (ok: boolean) => void): boolean;
-  /** Свести результаты с фильтрами: у изменённых, сброшенных и удалённых результат отбрасывается. */
   sync(): void;
-  /** Забыть всё — конец настройки. */
   clear(): void;
 }
 
@@ -82,7 +72,6 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
   let checking = new Set<string>();
   let running = false;
 
-  /** Отбор по названию без записи в базу. Таблица ролей пуста или модели отбора нет — берутся все (06 TR-06). */
   async function screen(titles: string[], role: Role): Promise<TitleDecision[]> {
     const settings = repo.getSettings(db);
     if (!titleScreen || role.roles.length === 0 || titles.length === 0) return titles.map(() => 'keep');
@@ -216,7 +205,6 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
         return true;
       })()
         .catch((error) => {
-          // ER-MOD-08: повторный отбор не удался — числа прежние, с пометкой «посчитаны до правки».
           log('warn', 'повторный отбор по названию не прошёл', String(error));
           for (const [id, r] of results) results.set(id, { ...r, stale: true });
           return false;

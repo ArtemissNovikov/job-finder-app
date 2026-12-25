@@ -33,7 +33,6 @@ export function isTimeZone(tz: unknown): tz is string {
   }
 }
 
-/** Стенные часы момента `date` в поясе `tz`. */
 export function zonedParts(date: Date, tz: string): ZonedParts {
   const parts = Object.fromEntries(formatter(tz).formatToParts(date).map((p) => [p.type, p.value]));
   return {
@@ -46,7 +45,6 @@ export function zonedParts(date: Date, tz: string): ZonedParts {
   };
 }
 
-/** Момент, когда в поясе `tz` на часах `y-m-d h:min`. */
 export function zonedToUtc(year: number, month: number, day: number, hour: number, minute: number, tz: string): Date {
   const wall = Date.UTC(year, month - 1, day, hour, minute);
   let guess = wall;
@@ -61,7 +59,6 @@ export function zonedToUtc(year: number, month: number, day: number, hour: numbe
   return new Date(guess);
 }
 
-/** «2026-11-12T10:00» в поясе `tz` → момент; null — не дата. */
 export function parseLocal(local: string, tz: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})$/.exec(local.trim());
   if (!m) return null;
@@ -70,7 +67,6 @@ export function parseLocal(local: string, tz: string): Date | null {
   return zonedToUtc(y, mo, d, h, mi, tz);
 }
 
-/** «13:00» */
 export function hhmm(date: Date, tz: string): string {
   const p = zonedParts(date, tz);
   return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
@@ -79,13 +75,11 @@ export function hhmm(date: Date, tz: string): string {
 const WEEKDAY_RU = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 const MONTH_RU = ['янв', 'февр', 'марта', 'апр', 'мая', 'июня', 'июля', 'авг', 'сент', 'окт', 'нояб', 'дек'];
 
-/** «ср 12 нояб, 13:00» */
 export function dayTimeRu(date: Date, tz: string): string {
   const p = zonedParts(date, tz);
   return `${WEEKDAY_RU[p.weekday]} ${p.day} ${MONTH_RU[p.month - 1]}, ${hhmm(date, tz)}`;
 }
 
-/** «12 нояб» */
 export function dayMonthRu(date: Date, tz: string): string {
   const p = zonedParts(date, tz);
   return `${p.day} ${MONTH_RU[p.month - 1]}`;
@@ -97,18 +91,15 @@ export function isoDate(date: Date, tz: string): string {
   return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
 }
 
-/** «12.11» */
 export function ddmm(date: Date, tz: string): string {
   const p = zonedParts(date, tz);
   return `${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}`;
 }
 
-/** Сколько полных суток прошло с момента `iso` — «без ответа N дн.» (CR-07). */
 export function daysSince(iso: string, now = Date.now()): number {
   return Math.floor((now - Date.parse(iso)) / 86_400_000);
 }
 
-/** Пояса для «Слотов для HR» и подписи времени HR: имя IANA → как показывать. */
 export const TIME_ZONES: { id: string; label: string; short: string }[] = [
   { id: 'Asia/Tbilisi', label: 'Тбилиси', short: 'Tbilisi time' },
   { id: 'Europe/Belgrade', label: 'Белград, CET', short: 'CET' },

@@ -1,4 +1,3 @@
-// Разбор страниц LinkedIn Jobs (ADR 0014, 07 П-6c). Вёрстка LinkedIn меняется часто (R-06) — весь разбор здесь.
 // Функции для page.evaluate выполняются в браузере: без замыканий на код сервера.
 
 import type { FilterLevel } from '../../shared/filters.ts';
@@ -27,7 +26,6 @@ export const levelKept = (url: string, level: FilterLevel | null | undefined): b
 
 export const jobUrl = (id: string) => `https://www.linkedin.com/jobs/view/${id}/`;
 
-/** Карточки выдачи: componentkey="job-card-component-ref-<номер>"; строки — название (иногда дважды), компания, место, время. */
 export function readCardsInPage(): JobCard[] {
   const out: JobCard[] = [];
   const seen = new Set<string>();
@@ -55,7 +53,6 @@ export function scrollListInPage(dy: number): void {
   cards[cards.length - 1]?.scrollIntoView({ block: 'end' });
 }
 
-/** Страница вакансии: описание — от «About the job» до блока после него; верх — компания, название, место, формат. */
 export function readJobInPage(): { description: string; header: string[] } {
   const main = document.querySelector<HTMLElement>('main') ?? document.body;
   const lines = main.innerText.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -71,7 +68,6 @@ export function readJobInPage(): { description: string; header: string[] } {
   return { description, header };
 }
 
-/** «2 days ago», «5 hours ago», «1 week ago» → примерная дата публикации (DS-07). */
 export function parseAgo(text: string | null, now = Date.now()): string | null {
   const m = text && /(\d+)\s*(minute|hour|day|week|month)s?\s+ago/i.exec(text);
   if (!m) return null;
@@ -79,7 +75,6 @@ export function parseAgo(text: string | null, now = Date.now()): string | null {
   return new Date(now - Number(m[1]) * unit).toISOString();
 }
 
-/** Верх страницы → подсказки анализу (ADR 0004): место, формат, занятость — как пишет LinkedIn. */
 export function hintsFromHeader(header: string[], card: JobCard): Record<string, unknown> {
   const placeLine = header.find((l) => / · /.test(l) && /ago|applicant|clicked/i.test(l));
   const workplace = header.find((l) => /^(on-site|hybrid|remote)$/i.test(l)) ?? null;

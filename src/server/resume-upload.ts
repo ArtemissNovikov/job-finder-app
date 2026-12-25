@@ -21,13 +21,10 @@ export interface Upload {
   text: string;
   lang: ResumeLang;
   found: ResumeContacts;
-  /** Строки первой страницы PDF с координатами — чтобы закрасить контакты на картинке оформления. */
   lines: PdfLine[];
   pages: number | null;
   bytes: Uint8Array;
-  /** Куда файл ляжет после подтверждения. */
   path: string;
-  /** Подтверждённые контакты — после «Отправить агенту». */
   confirmed: ResumeContacts | null;
   at: number;
 }
@@ -35,13 +32,11 @@ export interface Upload {
 const uploads = new Map<string, Upload>();
 const TTL_MS = 2 * 60 * 60 * 1000;
 
-/** Почему файл не принят (25 ER-RES-01): причина — одна из трёх, с тем, что делать. */
 const REFUSAL = {
   format: 'это не PDF, не DOCX и не текстовый файл — сохраните резюме в одном из этих форматов',
   broken: 'файл не читается: он повреждён или защищён паролем — сохраните резюме заново без пароля',
   scan: 'в файле нет текста — похоже, это скан. Сохраните резюме из редактора в PDF или DOCX либо загрузите текстовый файл',
 };
-/** Меньше знаков на страницу — часть резюме, скорее всего, картинкой. */
 const THIN_PAGE_CHARS = 400;
 
 export async function receive(profileDir: string, bytes: Uint8Array, fileName: string, db?: Db): Promise<ResumeUploadBrief> {
@@ -63,7 +58,6 @@ export async function receive(profileDir: string, bytes: Uint8Array, fileName: s
   const settings = db ? repo.getSettings(db) : null;
   const lang = resumeLang(text);
   const header = settings?.resumeHeaders?.[lang] ?? null;
-  // 25 UC-06: вписанное руками остаётся в поле; найденное в новом файле показывается рядом, если отличается.
   const manual: Partial<ResumeContacts> = {};
   for (const key of settings?.resumeFile ? settings.contactsManual : []) if (header?.[key]?.trim()) manual[key] = header[key];
   const upload: Upload = {
@@ -85,7 +79,6 @@ export async function receive(profileDir: string, bytes: Uint8Array, fileName: s
   return { id: upload.id, fileName, kind: upload.kind, lang, found, chars: text.length, pages, warning, manual };
 }
 
-/** Забыть неподтверждённую загрузку: соискатель ушёл с шага, не нажав кнопку (25 UC-06 AF-1). */
 export function discard(id: string): void {
   uploads.delete(id);
 }
@@ -94,7 +87,6 @@ export function get(id: string): Upload | null {
   return uploads.get(id) ?? null;
 }
 
-/** Ссылки — видимым текстом без протокола, как в шапке резюме (19 RS-05). */
 const shortLink = (value: string) => value.trim().replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '');
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -120,7 +112,6 @@ export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: Resu
   const filled = Object.fromEntries(Object.entries(clean).filter(([, v]) => v)) as Partial<ResumeHeader>;
   const text = stripContacts(upload.text, [clean, { ...contacts }, upload.found]);
   writeFileSync(upload.path, upload.bytes);
-  // Вписано руками — то, что не совпадает с найденным в файле.
   const contactsManual = (Object.keys(clean) as (keyof ResumeContacts)[]).filter((k) => clean[k] && !same(clean[k], k === 'linkedin' ? shortLink(upload.found[k]) : upload.found[k]));
   repo.updateSettings(db, {
     resumeHeaders: { ...settings.resumeHeaders, [lang]: { ...empty, ...current, ...filled } },

@@ -38,7 +38,6 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     if (view?.passed) onDone();
   }, [view?.passed, onDone]);
 
-  /** Действие соискателя: ответ сервера — экран целиком. Сбой — строкой над объектом шага, ничего не теряется (25 ER-GEN-01). */
   const act = useCallback(async (action: () => Promise<OnboardingView | unknown>) => {
     setBusy(true);
     setError(null);
@@ -164,8 +163,6 @@ function footNote(view: OnboardingView): string {
 }
 
 type Act = (action: () => Promise<OnboardingView | unknown>) => Promise<boolean>;
-
-// --- Шаг 1. Резюме: форма без агента ---
 
 function ResumeStep({ view, busy, act, setError }: { view: OnboardingView; busy: boolean; act: Act; setError: (e: string | null) => void }) {
   const [upload, setUpload] = useState<ResumeUploadBrief | null>(null);
@@ -304,8 +301,6 @@ function ResumeStep({ view, busy, act, setError }: { view: OnboardingView; busy:
   );
 }
 
-// --- Объекты шагов ---
-
 function RoleObject({ view, busy, act }: { view: OnboardingView; busy: boolean; act: Act }) {
   const { role } = view;
   if (!role.roles.length) return <p className="muted onb-empty">Таблицы ролей пока нет — агент предложит её по резюме.</p>;
@@ -429,7 +424,6 @@ function ConditionsObject({ view, busy, act }: { view: OnboardingView; busy: boo
 
 function SourcesObject({ view, busy, act }: { view: OnboardingView; busy: boolean; act: Act }) {
   const [open, setOpen] = useState<Record<FilterSource, boolean>>({ linkedin: true, hirify: true });
-  // 08 ON-09: поиски не по ролям свёрнуты в одну строку группы.
   const [openOld, setOpenOld] = useState<Record<FilterSource, boolean>>({ linkedin: false, hirify: false });
   const [key, setKey] = useState('');
   const [keyOpen, setKeyOpen] = useState(false);
@@ -559,8 +553,6 @@ function SourcesObject({ view, busy, act }: { view: OnboardingView; busy: boolea
 function FilterLine({ row, busy, act, folded }: { row: FilterRow; busy: boolean; act: Act; folded?: boolean }) {
   const n = row.state === 'checking' ? null : row.numbers;
   const cell = (value: number | undefined) => (value === undefined ? '—' : value);
-  // «!» — причина сброса, расхождение со странами, поиск без роли; у каждой — подпись словами, не голый значок.
-  // В свёрнутой строке «не по вашим ролям» причина названа в её заголовке — у каждого поиска её не повторяем.
   const bang = row.state === 'checking' ? null : (row.reset ?? row.mismatch ?? (folded ? null : row.noRole));
   const why =
     row.reset !== null
@@ -614,8 +606,6 @@ function FilterLine({ row, busy, act, folded }: { row: FilterRow; busy: boolean;
     </tr>
   );
 }
-
-// --- Разговор шага ---
 
 function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: boolean; act: Act; setError: (e: string | null) => void }) {
   const step = view.openStep;

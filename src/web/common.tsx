@@ -4,9 +4,6 @@ import type { Reason, TaskKind, VacancyRow, VacancyStatus, Verdict } from '../sh
 import { STATUS_LABEL, VERDICT_LABEL } from '../shared/types.ts';
 import { daysSince } from '../shared/time.ts';
 
-// Общие мелочи интерфейса: бейджи, даты, загрузка списков.
-
-/** Клавиша-модификатор в подсказках: на Mac — ⌘, иначе Ctrl+ (20, срез 8). */
 export const MOD = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 export function VerdictBadge({ verdict, error }: { verdict: Verdict | null; error: string | null }) {
@@ -27,16 +24,10 @@ export function StatusBadge({ status }: { status: VacancyStatus }) {
 const WORKING_LABEL: Record<TaskKind, string> = { message: 'пишется письмо…', contacts: 'ищу контакты…', resume: 'собирается резюме…', review: 'разбирается интервью…' };
 const READY_LABEL: Record<TaskKind, string> = { message: 'письмо готово', contacts: 'контакты найдены', resume: 'резюме готово', review: 'разбор интервью готов' };
 
-/**
- * Огонёк строки списка (08 UI-01): идёт задача — жёлтое кольцо, готово — зелёная точка до открытия вакансии,
- * иначе синяя точка непросмотренной «К решению».
- */
-/** Не просмотрено и ждёт соискателя: «Входящие» и отсеянные системой (08 BR-06); «Отсеяно вами» — нет. */
 export function isUnseen(row: VacancyRow): boolean {
   return !row.seen && (row.status === 'to_decide' || (row.status === 'rejected' && row.statusOwner === 'system'));
 }
 
-/** Полоса слева у строки — огонёк (08 UI-01, UX-21): задача идёт, готово до открытия, не просмотрено. Вердикт — бейдж. */
 export function rowStripe(row: VacancyRow): { className: string; title?: string } {
   if (row.working.length) return { className: 'stripe working', title: WORKING_LABEL[row.working[0]] };
   if (row.ready) return { className: 'stripe ready', title: READY_LABEL[row.ready] };
@@ -44,22 +35,18 @@ export function rowStripe(row: VacancyRow): { className: string; title?: string 
   return { className: 'stripe' };
 }
 
-/** Первая строка чата при «Не согласен» — в карточке и в строке «Отсеянных» (08 BR-06, BR-09). */
 export function disagreeText(verdict: Verdict | null): string {
   return verdict ? `Не согласен с вердиктом «${VERDICT_LABEL[verdict]}». ` : 'Не согласен с разбором. ';
 }
 
-/** Человеческое имя источника в строке (08 UX-21). */
 const SOURCE_LABEL: Record<string, string> = { hirify: 'hirify', linkedin: 'LinkedIn', 'linkedin-posts': 'LinkedIn · пост', demo: 'демо' };
 export function sourceLabel(id: string): string {
   return SOURCE_LABEL[id] ?? id;
 }
-/** Группа источника для фильтра (08 UX-22): посты LinkedIn — в группе LinkedIn. */
 export function sourceGroup(id: string): string {
   return sourceLabel(id).split(' · ')[0];
 }
 
-/** Подпись под строкой: что идёт или что готово. */
 export function RowTask({ row }: { row: VacancyRow }) {
   if (row.working.length) return <div className="row-task working">{row.working.map((k) => WORKING_LABEL[k]).join(' · ')}</div>;
   if (row.ready) return <div className="row-task ready">{READY_LABEL[row.ready]}</div>;
@@ -86,7 +73,6 @@ export function applyTheme(theme: Theme): void {
   }
 }
 
-/** Ответ заглушки — без оценки близости: выводим её из уровня. */
 export function levelToAssessment(r: Reason): NonNullable<Reason['assessment']> {
   return r.level === 'covered' ? 'covered' : r.level === 'refusal' ? 'condition' : 'near';
 }
@@ -98,7 +84,6 @@ export function mainReason(row: VacancyRow): string {
   return reason ? (reason.rationale ?? reason.requirement) : '—';
 }
 
-/** «Внимание» во «Входящих»: только то, что требует действия (08, раздел 3). */
 export function notes(row: VacancyRow): string {
   const parts: string[] = [];
   if (row.analysisError) parts.push(row.analysisError);
@@ -121,7 +106,6 @@ export function daysAgo(iso: string | null): string {
   return `${days} дн. назад`;
 }
 
-/** Список, который перезагружается при смене `version`. */
 export function useList<T>(load: () => Promise<T[]>, version: string): T[] | null {
   const [rows, setRows] = useState<T[] | null>(null);
   useEffect(() => {
@@ -134,7 +118,6 @@ export function useList<T>(load: () => Promise<T[]>, version: string): T[] | nul
   return rows;
 }
 
-/** Всплывающее сообщение после действия; «Отменить» — если действие можно откатить (08, раздел 3). */
 export interface ToastData {
   text: string;
   undo?: () => Promise<void>;
@@ -168,21 +151,17 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
   );
 }
 
-// ---------- Сортировка по колонкам (08 UX-20) ----------
-
 export type SortDir = 'asc' | 'desc';
 export interface SortState<K extends string> {
   key: K;
   dir: SortDir;
 }
 
-/** Колонка: значение для сравнения (null — всегда внизу) и направление первого щелчка. */
 export interface SortColumn<R> {
   value: (row: R) => number | string | null;
   first: SortDir;
 }
 
-/** Выбранная сортировка вкладки; запоминается в браузере (как тема). */
 export function useSort<K extends string>(storageKey: string, columns: Record<K, unknown>) {
   const [sort, setSort] = useState<SortState<K> | null>(() => {
     try {
@@ -192,7 +171,6 @@ export function useSort<K extends string>(storageKey: string, columns: Record<K,
       return null;
     }
   });
-  /** Щелчок по заголовку: сортировка → обратный порядок → порядок по умолчанию. */
   const toggle = (key: K, first: SortDir) => {
     const next: SortState<K> | null =
       sort?.key !== key ? { key, dir: first } : sort.dir === first ? { key, dir: first === 'asc' ? 'desc' : 'asc' } : null;
@@ -240,8 +218,6 @@ export function SortHeader<K extends string>(props: {
   );
 }
 
-// Ошибка отрисовки вкладки не гасит всё приложение: вкладка показывает ошибку, остальное работает.
-// Частая причина — интерфейс новее сервера (сборка общая с макетом): сервер надо перезапустить.
 export class TabGuard extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) {

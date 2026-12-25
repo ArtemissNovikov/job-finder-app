@@ -2,9 +2,6 @@ import { countryName } from '../shared/countries.ts';
 import { COUNTRY_LISTS, LIST_LABEL, colorRegion, otherList, regionCount, regionMissing, regionName } from '../shared/country-lists.ts';
 import type { CountryList, CountryLists } from '../shared/country-lists.ts';
 
-// Два списка стран с метками регионов (06 LR-03; 22, «Страны» и «Регионы»). В «Настройках» — только просмотр (06 CN-06);
-// на экране настройки страны убираются и переносятся щелчком (25 UC-12) — тогда передаётся onAct.
-
 export type CountryAct =
   | { op: 'remove'; country: string }
   | { op: 'move'; country: string }
@@ -16,7 +13,6 @@ const LIST_HINT: Record<CountryList, string> = {
   anyFormat: 'готов жить там и работать в офисе, гибридно или удалённо',
 };
 
-/** Цвет региона — по порядку, в котором регионы названы; цветов шесть, дальше по кругу. */
 const colorClass = (lists: CountryLists, region: string) => `rc${(lists.regions.findIndex((m) => m.region === region) % 6) + 1}`;
 
 export function CountryListsView({ lists, onAct, busy }: { lists: CountryLists; onAct?: (act: CountryAct) => void; busy?: boolean }) {
@@ -24,7 +20,6 @@ export function CountryListsView({ lists, onAct, busy }: { lists: CountryLists; 
     <div className="country-lists">
       {[...COUNTRY_LISTS].map((list) => {
         const marks = lists.regions.filter((m) => m.list === list);
-        // Сначала страны, названные по одной, затем — по регионам, в порядке меток.
         const sorted = [...lists[list]].sort((a, b) => {
           const order = (c: string) => {
             const r = colorRegion(lists, list, c);
@@ -120,6 +115,5 @@ export function CountryListsView({ lists, onAct, busy }: { lists: CountryLists; 
   );
 }
 
-/** Подсказка о правиле стран — одна и та же в «Настройках» и на экране настройки. */
 export const COUNTRIES_RULE =
   'Удалёнка без привязки к стране («anywhere», «worldwide») подходит всегда. Страны вне списков не подходят: ни офис, ни удалёнка «только оттуда», ни релокация туда.';

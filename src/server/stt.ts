@@ -4,9 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { log } from './log.ts';
 
-// Распознавание речи для чата агента настройки (ADR 0012, NFR-33): whisper.cpp на видеокарте соискателя,
-// модель large-v3-turbo. Голос в сеть не уходит; запись удаляется сразу после распознавания.
-// Интерфейс присылает WAV 16 кГц моно — whisper-cli читает его без ffmpeg; длинную запись он режет сам.
+// WAV 16 кГц моно: whisper-cli читает его без ffmpeg.
 
 export interface SttOptions {
   exe: string;
@@ -17,7 +15,6 @@ export interface SttOptions {
 
 export type SttResult = { kind: 'ok'; text: string } | { kind: 'error'; message: string };
 
-/** Чего не хватает для распознавания — с путём, который проверялся; null — всё на месте. */
 export function sttMissing(options: Pick<SttOptions, 'exe' | 'model'>): string | null {
   if (!existsSync(options.exe)) return `нет программы ${options.exe}`;
   if (!existsSync(options.model)) return `нет модели ${options.model}`;

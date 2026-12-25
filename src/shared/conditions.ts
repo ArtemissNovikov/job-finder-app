@@ -2,10 +2,6 @@ import { countryName } from './countries.ts';
 import { EMPTY_LISTS, describeList, sanitizeLists } from './country-lists.ts';
 import type { CountryLists } from './country-lists.ts';
 
-// «Мои условия» (06 раздел 6a, CN-01…CN-06): личные условия соискателя — значения, а не правила.
-// Правила оценки — в 06; сюда — два списка стран «где могу» (06 LR-03) и языки. Где искать, задают фильтры источника (06 раздел 6).
-
-/** Языки, которые различает проверка языка вакансии (06 MR-13). */
 export const LANGUAGE_LABEL: Record<string, string> = {
   ru: 'русский',
   en: 'английский',
@@ -32,7 +28,6 @@ export const LANGUAGE_LABEL: Record<string, string> = {
   ko: 'корейский',
 };
 
-/** Названия языка в родительном/предложном падеже — для причины «Вакансия на украинском». */
 export const LANGUAGE_PREP: Record<string, string> = {
   ru: 'русском', en: 'английском', uk: 'украинском', be: 'белорусском', kk: 'казахском', sr: 'сербском', pl: 'польском',
   de: 'немецком', fr: 'французском', es: 'испанском', pt: 'португальском', it: 'итальянском', nl: 'нидерландском',
@@ -60,7 +55,6 @@ export function sanitizeLanguages(v: unknown): string[] | null {
   return langs && langs.length && langs.every((l) => l in LANGUAGE_LABEL) ? langs : null;
 }
 
-/** Условия из базы: списки стран проверены, прежние поля отброшены: до 2026-12-03 вместо двух списков был один, со странами, куда нельзя. */
 export function sanitizeConditions(body: unknown): Conditions {
   const b = (body ?? {}) as Record<string, unknown>;
   return { ...sanitizeLists(b), languages: sanitizeLanguages(b.languages) ?? [] };
@@ -75,7 +69,6 @@ export const CONDITION_LABEL: Record<ConditionKey, string> = {
   languages: 'Языки',
 };
 
-/** Значение условия строкой — для интерфейса и строки «что изменится». */
 export function conditionValue(c: Conditions, key: ConditionKey): string {
   if (key === 'languages') return c.languages.map((l) => LANGUAGE_LABEL[l] ?? l).join(', ') || '—';
   return describeList(c, key);
@@ -106,7 +99,6 @@ export function renderConditions(c: Conditions, block: string): string {
     .join(langs || 'не заданы — по языку не отказывай');
 }
 
-/** Текст для модели с блоком условий на месте метки `{{условия}}`. */
 export function withConditions(text: string, c: Conditions, block: string): string {
   return text.split(CONDITIONS_MARK).join(renderConditions(c, block));
 }

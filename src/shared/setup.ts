@@ -27,7 +27,6 @@ export const STEP_HINT: Record<OnbStep, string> = {
   sources: 'настроить фильтры и посмотреть, что по ним приходит',
 };
 
-/** Кнопка, которой соискатель закрывает шаг (25 FL-01). */
 export const STEP_BUTTON: Record<OnbStep, string> = {
   resume: 'Контакты верны, дальше',
   role: 'Роль готова, дальше',
@@ -37,7 +36,6 @@ export const STEP_BUTTON: Record<OnbStep, string> = {
   sources: 'Закончить настройку',
 };
 
-/** Шаги, у которых есть разговор с агентом; у шага «Резюме» его нет. */
 export const hasAgent = (step: OnbStep): boolean => step !== 'resume';
 
 export interface StepState {
@@ -45,11 +43,9 @@ export interface StepState {
   closed: boolean;
   /** Ранний шаг правили после того, как этот был закрыт: агент скажет о сверке, когда шаг откроют (25 FL-02). */
   stale: boolean;
-  /** Агент уже начал разговор шага. */
   greeted: boolean;
 }
 
-/** Частое требование шага «Опыт: чего не делали» (25, раздел 3.3). */
 export interface Requirement {
   n: number;
   text: string;
@@ -64,7 +60,6 @@ export interface Onboarding {
   doneAt: string | null;
   /** Шаг «Резюме» закрывался хотя бы раз: до этого ничего не сохраняется. */
   started: boolean;
-  /** Шаг, на котором соискатель остановился. */
   openStep: OnbStep;
   steps: Record<OnbStep, StepState>;
   requirements: Requirement[];
@@ -99,7 +94,6 @@ export function sanitizeOnboarding(raw: unknown): Onboarding {
     steps,
     requirements,
   };
-  // Открытый шаг — не дальше дальнего.
   if (ONB_STEPS.indexOf(next.openStep) > ONB_STEPS.indexOf(farStep(next))) next.openStep = farStep(next);
   return next;
 }
@@ -107,21 +101,17 @@ export function sanitizeOnboarding(raw: unknown): Onboarding {
 /** Настройка считается пройденной: нажата «Закончить настройку» или в базе уже есть вакансии — профиль настроен по-старому (25 FL-07). */
 export const setupPassed = (onboarding: Onboarding, hasVacancies: boolean): boolean => onboarding.done || hasVacancies;
 
-/** Дальний шаг — первый незакрытый по порядку: до него соискатель дошёл (25 FL-01). */
 export function farStep(onboarding: Onboarding): OnbStep {
   return ONB_STEPS.find((s) => !onboarding.steps[s].closed) ?? 'sources';
 }
 
-/** Шаг можно открыть: он не дальше дальнего. Шаги после дальнего не открываются, даже если закрыты. */
 export const stepAvailable = (onboarding: Onboarding, step: OnbStep): boolean => ONB_STEPS.indexOf(step) <= ONB_STEPS.indexOf(farStep(onboarding));
 
-/** То, по чему решается, можно ли закрыть шаг, и из чего складывается его итог. */
 export interface StepFacts {
   hasResume: boolean;
   roles: number;
   rolesWithGrade: number;
   foreign: number;
-  /** Записи карты уровня «есть». */
   have: number;
   requirements: number;
   marked: number;
@@ -133,10 +123,6 @@ export interface StepFacts {
   approved: number;
 }
 
-/**
- * Обязательное для закрытия шага (25 FL-01): шаг 1 — загружен файл; шаг 2 — хотя бы одна роль с хотя бы одним грейдом;
- * шаг 3 — хотя бы одна запись карты уровня «есть»; шаги 4 и 5 — всегда; шаг 6 — хотя бы один фильтр «Подходит».
- */
 export function canClose(step: OnbStep, f: StepFacts): boolean {
   if (step === 'resume') return f.hasResume;
   if (step === 'role') return f.rolesWithGrade > 0;
@@ -145,7 +131,6 @@ export function canClose(step: OnbStep, f: StepFacts): boolean {
   return true;
 }
 
-/** Чего не хватает, чтобы закрыть шаг, — подпись у недоступной кнопки. */
 export function closeBlocker(step: OnbStep, f: StepFacts): string | null {
   if (canClose(step, f)) return null;
   if (step === 'resume') return 'Сначала загрузите резюме';
@@ -163,7 +148,6 @@ const plural = (n: number, one: string, few: string, many: string) => {
 };
 const count = (n: number, one: string, few: string, many: string) => `${n} ${plural(n, one, few, many)}`;
 
-/** Итог шага одной строкой — под названием шага слева. */
 export function stepSummary(step: OnbStep, f: StepFacts): string {
   switch (step) {
     case 'resume':
@@ -187,7 +171,6 @@ export function stepSummary(step: OnbStep, f: StepFacts): string {
 export const WELCOME =
   'Приложение ищет вакансии, оценивает их по вашему опыту и готовит отклики. Настройка — шесть шагов: резюме, роль, опыт (два шага), условия, источники. Начните с резюме: текст из файла достаёт само приложение, контакты модели не уходят.';
 
-/** Контакты из резюме, найденные приложением без модели (08 ON-04). */
 export interface ResumeContacts {
   name: string;
   email: string;
@@ -196,7 +179,6 @@ export interface ResumeContacts {
   telegram: string;
 }
 
-/** Загруженное резюме — до подтверждения контактов. */
 export interface ResumeUploadBrief {
   id: string;
   fileName: string;
@@ -204,9 +186,7 @@ export interface ResumeUploadBrief {
   lang: 'en' | 'ru';
   found: ResumeContacts;
   chars: number;
-  /** Число страниц — у PDF; у DOCX и текста его нет. */
   pages: number | null;
-  /** Текста меньше, чем должно быть на таком числе страниц: часть резюме могла оказаться картинкой (25 ER-RES-06). */
   warning: string | null;
   /**
    * Замена резюме (25 UC-06): контакты, которые соискатель раньше вписал руками, — они остаются в поле, а найденное
@@ -215,7 +195,6 @@ export interface ResumeUploadBrief {
   manual: Partial<ResumeContacts>;
 }
 
-/** Числа проверки фильтра (22, шаг 6): найдено, взято по названию, отсеяно «не роль» и «не грейд». Живут в памяти проверки. */
 export interface FilterNumbers {
   found: number;
   kept: number;
@@ -231,25 +210,18 @@ export interface ResumeFileInfo {
   uploadedAt: string;
 }
 
-/** Строка фильтра на шаге «Источники» — как её показывает экран (25 FL-05). */
 export interface FilterRow {
   filter: Filter;
   title: string;
   state: 'new' | 'checking' | 'checked' | 'approved';
   numbers: (FilterNumbers & { truncated: boolean; stale: boolean }) | null;
-  /** «!» с причиной сброса: изменена роль или грейд, роль удалена, поиска нет в аккаунте hirify. */
   reset: string | null;
-  /** «!» по стране — по состоянию. */
   mismatch: string | null;
-  /** Поиск не отнесён ни к одной роли. */
   noRole: string | null;
-  /** Почему фильтр нельзя проверить сейчас. */
   blocked: string | null;
-  /** Почему он не проверился в последний раз. */
   error: string | null;
 }
 
-/** Всё, что экран настройки показывает, — одним ответом сервера. */
 export interface OnboardingView {
   passed: boolean;
   openStep: OnbStep;
@@ -257,29 +229,22 @@ export interface OnboardingView {
   steps: { id: OnbStep; title: string; closed: boolean; available: boolean; summary: string; canClose: boolean; blocker: string | null }[];
   /** Разговор открытого шага; у шага «Резюме» — null. */
   conversation: Conversation | null;
-  /** Агент сейчас отвечает на этом шаге. */
   thinking: boolean;
-  /** Последнее обращение к агенту не удалось — показывается «Повторить» (25 ER-MOD-01, ER-MOD-03). */
   agentFailed: boolean;
   resume: ResumeFileInfo | null;
   contacts: ResumeContacts;
-  /** Таблица ролей и чужие профессии — объект шага «Роль». */
   role: Role;
-  /** Записи уровня «есть» — объект шага «Опыт: что делали». */
   records: { n: number; section: string; subject: string; evidence: string | null }[];
   requirements: Requirement[];
-  /** Языки и два списка стран — объект шага «Условия»; особые правила — отдельно. */
   conditions: Conditions;
   rules: string[];
   check: { running: boolean; pending: number };
   sources: Record<FilterSource, boolean>;
   linkedinWindow: boolean;
   filters: FilterRow[];
-  /** Строка «Что сейчас» на шаге «Источники» — одно следующее действие (25 FL-08). */
   now: string;
 }
 
-/** Разделы карты на шаге «Опыт: что делали» (22: «Общее», навыки, инструменты, домены). */
 export const MAP_SECTIONS = ['Общее', 'Навыки', 'Инструменты', 'Домены'];
 /** Раздел карты для записей из отмеченных частых требований — на шаге «что делали» их нет. */
 export const REQUIREMENTS_SECTION = 'Частые требования';

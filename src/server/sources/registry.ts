@@ -9,7 +9,6 @@ export function createSources(db: Db): SourceModule[] {
   return [createHirifySource(db), createLinkedinSource(db)];
 }
 
-/** Источники, включённые в настройках; опрашиваются по «Проверить». */
 export function enabledSources(db: Db, all: SourceModule[]): SourceModule[] {
   const enabled = getSettings(db).enabledSources;
   return all.filter((source) => enabled.includes(source.id));

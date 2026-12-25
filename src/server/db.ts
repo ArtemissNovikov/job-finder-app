@@ -2,8 +2,6 @@ import { DatabaseSync, backup } from 'node:sqlite';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Хранилище — ADR 0002: один файл SQLite, миграции по PRAGMA user_version, бэкап при запуске.
-
 export type Db = DatabaseSync;
 
 /** Миграции применяются по порядку; уже выпущенные не правятся — только новые в конец. */
@@ -90,8 +88,6 @@ export const MIGRATIONS: readonly string[] = [
     value TEXT NOT NULL
   );
   `,
-  // 2 — карта близости (ADR 0008), полный ответ анализа и версии входных данных (ADR 0004),
-  // структурные поля источника как подсказки агенту.
   `
   CREATE TABLE proximity_map (
     id INTEGER PRIMARY KEY,
@@ -113,8 +109,6 @@ export const MIGRATIONS: readonly string[] = [
 
   ALTER TABLE publications ADD COLUMN hints_json TEXT;
   `,
-  // 3 — решения и отклик (08 TP-3, TP-5a): кто поставил статус (ST-01), просмотрено, канал и последний контакт,
-  // контакты (CR-01), сообщения (BR-08), журнал несогласий (BR-09).
   `
   ALTER TABLE vacancies ADD COLUMN status_owner TEXT NOT NULL DEFAULT 'system';
   ALTER TABLE vacancies ADD COLUMN seen_at TEXT;
@@ -154,7 +148,6 @@ export const MIGRATIONS: readonly string[] = [
     created_at TEXT NOT NULL
   );
   `,
-  // 4 — поиск контактов (TP-3a, CR-08…CR-10): кандидаты и последний поиск — по компании.
   `
   CREATE TABLE company_searches (
     company_key TEXT PRIMARY KEY,
@@ -184,11 +177,9 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX company_people_key ON company_people(company_key);
   `,
-  // 5 — страница компании в LinkedIn (CR-13).
   `
   ALTER TABLE company_searches ADD COLUMN company_linkedin_url TEXT;
   `,
-  // 6 — ID публикаций, которые источник уже видел в выдаче (DS-06).
   `
   CREATE TABLE source_seen (
     source_id TEXT NOT NULL,
@@ -197,7 +188,6 @@ export const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (source_id, external_id)
   );
   `,
-  // 7 — учёт расхода Claude по каждому вызову (П-5).
   `
   CREATE TABLE llm_calls (
     id INTEGER PRIMARY KEY,
@@ -217,16 +207,12 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX llm_calls_at ON llm_calls(at);
   `,
-  // 8 — проекты, на которых построено сообщение (16, 2026-11-03).
   `
   ALTER TABLE messages ADD COLUMN projects_json TEXT;
   `,
-  // 9 — пункты фокуса вакансии без истории (16, 2026-11-03).
   `
   ALTER TABLE messages ADD COLUMN gaps_json TEXT;
   `,
-  // 10 — агент настройки (ADR 0012): разговоры по вакансиям (у чата настроек vacancy_id = NULL),
-  // журнал правок с отменой, список историй (тогда — «проектов») в базе — мастер вместо файла (ADR 0008, пересмотр 2026-11-04).
   `
   CREATE TABLE conversations (
     id INTEGER PRIMARY KEY,
@@ -263,12 +249,9 @@ export const MIGRATIONS: readonly string[] = [
     updated_at TEXT NOT NULL
   );
   `,
-  // 11 — огонёк «готово» у вакансии (08 UI-01): письмо или контакты готовы, вакансию ещё не открывали.
   `
   ALTER TABLE vacancies ADD COLUMN ready_result TEXT;
   `,
-  // 12 — «проекты» → «истории» (00, 2026-11-05): имя документа, колонка сообщений, тип правок и предложений агента,
-  // заголовок и вводный абзац выгрузки. Номера PR-NN не меняются.
   `
   ALTER TABLE messages RENAME COLUMN projects_json TO stories_json;
   UPDATE profile_docs SET name = 'stories' WHERE name = 'projects';
@@ -284,11 +267,9 @@ export const MIGRATIONS: readonly string[] = [
   UPDATE edits SET summary = 'Истории · ' || substr(summary, 11) WHERE summary LIKE 'Проекты · %';
   UPDATE conversation_messages SET data_json = REPLACE(REPLACE(data_json, '"project_set"', '"story_set"'), 'Проекты · ', 'Истории · ') WHERE data_json LIKE '%"project_set"%';
   `,
-  // 13 — проверка отсеянных просмотром (08 BR-06, 2026-11-06): при переходе все отсеянные системой — непросмотренные.
   `
   UPDATE vacancies SET seen_at = NULL WHERE status = 'rejected' AND status_owner = 'system';
   `,
-  // 14 — интервью (08 TP-5b, IV-02): этап, момент начала (UTC), длительность, пояс HR, ссылка, «в календаре», «как прошло».
   `
   CREATE TABLE IF NOT EXISTS interviews (
     id INTEGER PRIMARY KEY,
@@ -357,8 +338,6 @@ export const MIGRATIONS: readonly string[] = [
       '"assessment":"stop"', '"assessment":"condition"')
     WHERE reasons_json LIKE '%"level":"%';
   `,
-  // 18 — отбор по названию дешёвой моделью (06 раздел 1): решение по карточке источника помнится (TR-08) —
-  // взятые сверх лимита чтений в модель повторно не идут, отсеянные видны списком «по названию» (TR-09).
   `
   CREATE TABLE IF NOT EXISTS title_decisions (
     source_id TEXT NOT NULL,
@@ -375,8 +354,6 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX IF NOT EXISTS title_decisions_dropped ON title_decisions(decision, decided_at);
   `,
-  // 19 — разговоры шагов первичной настройки (22, раздел 5; 25, раздел 4.2): у каждого шага своя лента. Общий разговор и
-  // разговоры вакансий — без области.
   `
   ALTER TABLE conversations ADD COLUMN scope TEXT;
   CREATE UNIQUE INDEX conversations_scope ON conversations(scope) WHERE scope IS NOT NULL;
@@ -389,7 +366,6 @@ export function openDb(path: string): Db {
   return db;
 }
 
-/** `upTo` — остановиться на этой версии (для тестов миграций). */
 export function migrate(db: Db, upTo = MIGRATIONS.length): number {
   const current = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
   for (let version = current; version < upTo; version++) {

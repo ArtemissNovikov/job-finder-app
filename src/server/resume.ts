@@ -19,7 +19,6 @@ import type { AnalysisOutcome } from './analysis/types.ts';
 
 const now = () => new Date().toISOString();
 
-/** Вакансии, у которых сейчас собирается резюме: «идёт» живёт в памяти, как у писем (08 UI-01). */
 const building = new Set<number>();
 
 export function isBuilding(vacancyId: number): boolean {
@@ -36,14 +35,12 @@ export function getHeader(settings: Settings, lang: ResumeLang): ResumeHeader | 
   return settings.resumeHeaders?.[lang] ?? null;
 }
 
-/** RV-03: язык вакансии — из анализа или подсказки источника; нет — по названию. */
 export function vacancyLang(card: VacancyCard): ResumeLang {
   const language = String(card.details?.facts?.language ?? card.hints?.vacancy_language ?? '');
   if (language) return /^ru|рус/i.test(language) ? 'ru' : 'en';
   return /[а-яё]/i.test(card.row.title) ? 'ru' : 'en';
 }
 
-/** RV-01: без чего сборка не стартует — шапка на языке резюме, описания мест работы и пункты у историй (19 RS-08, RS-16). */
 export function missingFor(db: Db, settings: Settings, lang: ResumeLang): string[] {
   const header = getHeader(settings, lang);
   const required: (keyof ResumeHeader)[] = ['name', 'city', 'email', 'languages'];
@@ -51,12 +48,10 @@ export function missingFor(db: Db, settings: Settings, lang: ResumeLang): string
   return [...(noHeader ? [`шапка резюме на ${lang === 'en' ? 'английском' : 'русском'}: имя, город, почта, языки`] : []), ...bankMissing(parseBank(getStoriesDoc(db)))];
 }
 
-/** RV-12: отпечаток данных, из которых собрано резюме, — истории, шапка и правила резюме (19 RS-18). */
 function dataHash(db: Db, settings: Settings, lang: ResumeLang): string {
   return hashText(`${getStoriesDoc(db)}\n${JSON.stringify(getHeader(settings, lang))}\n${JSON.stringify(settings.resumeRules)}`);
 }
 
-/** Сколько версий хранится (08 RV-09): последние 10 — каждая сборка и каждое «Обновить PDF». */
 export const MAX_VERSIONS = 10;
 
 interface Row {
@@ -136,7 +131,6 @@ function addVersion(db: Db, vacancyId: number, lang: ResumeLang, doc: ResumeDoc,
   for (const old of kept.slice(0, Math.max(0, kept.length - MAX_VERSIONS))) db.prepare('DELETE FROM resumes WHERE id = ?').run(old.id);
 }
 
-/** Сборка моделью — новая версия. */
 export function saveDraft(db: Db, vacancyId: number, lang: ResumeLang, doc: ResumeDoc): void {
   addVersion(db, vacancyId, lang, doc, false);
 }
@@ -161,7 +155,6 @@ export function replaceCurrentDoc(db: Db, vacancyId: number, doc: ResumeDoc): vo
   db.prepare("UPDATE resumes SET doc_json = ?, updated_at = ? WHERE vacancy_id = ? AND kind = 'version' AND current = 1").run(JSON.stringify(doc), now(), vacancyId);
 }
 
-/** RV-09: стрелки ↶ ↷ и Ctrl+Z / Ctrl+Y — шаг по истории версий. */
 export function step(db: Db, vacancyId: number, direction: -1 | 1): void {
   const list = versions(db, vacancyId);
   const index = list.findIndex((v) => v.current);
@@ -171,7 +164,6 @@ export function step(db: Db, vacancyId: number, direction: -1 | 1): void {
   db.prepare('UPDATE resumes SET current = 1, updated_at = ? WHERE id = ?').run(now(), next.id);
 }
 
-/** RV-13: истории, чьи пункты стоят в текущем резюме, — письмо берёт их первыми. Пункт, правленный вручную, истории не даёт. */
 export function storiesOfResume(db: Db, vacancyId: number): string[] {
   const current = versions(db, vacancyId).find((v) => v.current);
   if (!current?.doc_json) return [];
@@ -197,8 +189,6 @@ export function describeForAgent(db: Db, vacancyId: number): string {
     `Навыки: ${d.skills.map((g) => `${g.group}: ${g.items.join(', ')}`).join(' | ')}`,
   ].join('\n');
 }
-
-// --- Сборка моделью (08 RV-04) ---
 
 const SCHEMA = {
   type: 'object',
@@ -245,7 +235,6 @@ function requirementsOf(reasons: Reason[]): string {
 
 export type BuildOutcome = { kind: 'ok' } | Exclude<AnalysisOutcome, { kind: 'ok' }>;
 
-/** Сборка (RV-04): по «Откликаться», «Собрать заново» и «Агенту». lang — только если попросили другой язык (RV-03). */
 export async function buildResume(
   options: { db: Db; sandboxDir: string; command?: string; run?: typeof runClaude; fit?: (vacancyId: number) => Promise<void> },
   vacancyId: number,
@@ -269,7 +258,6 @@ export async function buildResume(
       `Язык резюме: ${lang === 'en' ? 'английский' : 'русский'}.`,
       `<vacancy>\nНазвание: ${card.row.title}\nКомпания: ${card.row.company ?? 'Неизвестно'}\n\n${card.description}\n</vacancy>`,
       `<requirements>\n${requirementsOf(card.row.reasons) || '(анализ не выделил требований)'}\n</requirements>`,
-      // 19 RS-06: стаж по местам считает приложение — для сводки «1+ year as … and 5+ years as …».
       `<experience>\n${experienceBlock(parseBank(getStoriesDoc(db)))}\n</experience>`,
       request.wish?.trim() ? `<wish>\n${request.wish.trim()}\n</wish>` : '',
     ]
@@ -292,7 +280,6 @@ export async function buildResume(
     const out = raw?.summary?.trim() && Array.isArray(raw.places) ? applyBank(raw, parseBank(getStoriesDoc(db)), lang) : null;
     if (!out?.places.length) return fail(db, vacancyId, lang, { kind: 'error', message: 'пустой ответ сборки резюме' });
     saveDraft(db, vacancyId, lang, withFixed(out, lang, settings));
-    // RV-05: вёрстка и подгонка под первую страницу — пока сборка «идёт».
     await options.fit?.(vacancyId);
     return { kind: 'ok' };
   } finally {
@@ -306,7 +293,6 @@ function fail(db: Db, vacancyId: number, lang: ResumeLang, outcome: Exclude<Buil
   return outcome;
 }
 
-/** Резюме соискателя по его банку пунктов — для образца оформления (08 ON-08, 19 RS-19): без модели и без вакансии. */
 export function bankPreview(db: Db): { doc: ResumeDoc; header: ResumeHeader | null; lang: ResumeLang; style: ResumeStyle } {
   const settings = repo.getSettings(db);
   const lang: ResumeLang = settings.resumeHeaders?.en ? 'en' : settings.resumeHeaders?.ru ? 'ru' : 'en';

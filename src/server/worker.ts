@@ -8,18 +8,13 @@ import type { Reason, Settings } from '../shared/types.ts';
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 
-// Воркер анализа (ADR 0005): фоновый цикл в процессе сервера.
-// Лимит и потолок за окно — LM-01…LM-04; ошибки — S-10.
-
 const WINDOW_MS = 5 * 60 * 60 * 1000;
 /** Сколько общая часть промпта живёт в кеше после вызова: TTL кеша — 5 минут, берём с запасом. */
 const CACHE_WARM_MS = 4 * 60 * 1000;
 
 export interface WorkerOptions {
   analyzer: Analyzer;
-  /** Предварительный отсев (06 раздел 9) — для источников с флагом prefilter; только при настоящем анализе. */
   prefilter?: Prefilter;
-  /** Флаги источников (sources/types.ts): нужен ли предварительный отсев. */
   sourceFlags?: Record<string, { prefilter?: boolean }>;
   tickMs?: number;
   retryDelayMs?: (attempt: number) => number;
@@ -50,19 +45,16 @@ export class Worker {
     if (this.timer) clearTimeout(this.timer);
   }
 
-  /** Сколько заданий сейчас в работе. */
   get inFlight(): number {
     return this.running;
   }
 
-  /** «Проверить»: снимает ожидание после сброса лимита при выключенной дообработке (LM-03). */
   onCheck(): void {
     const state = repo.getWorkerState(this.db);
     if (state.waitingForCheck) repo.setWorkerState(this.db, { ...state, waitingForCheck: false });
     this.wake();
   }
 
-  /** Кнопка «Продолжить»: соискатель снимает паузу сам (LM-02, время сброса неизвестно). */
   resume(): void {
     const state = repo.getWorkerState(this.db);
     repo.setWorkerState(this.db, { ...state, pause: null, waitingForCheck: false });
@@ -88,7 +80,6 @@ export class Worker {
     this.schedule(this.options.tickMs ?? 1000);
   }
 
-  /** Один шаг цикла; вынесен отдельно, чтобы тесты могли вызывать его напрямую. */
   step(): void {
     const settings = repo.getSettings(this.db);
     let state = repo.getWorkerState(this.db);
@@ -97,7 +88,6 @@ export class Worker {
     if (state.pause) {
       const resetAt = state.pause.resetAt ? Date.parse(state.pause.resetAt) : null;
       if (resetAt === null || now < resetAt) return;
-      // Лимит сброшен: с дообработкой — продолжаем сами, без неё — ждём «Проверить».
       state = { ...state, pause: null, waitingForCheck: !settings.autoContinue, windowStart: null, windowCount: 0 };
       repo.setWorkerState(this.db, state);
       log('info', settings.autoContinue ? 'воркер: лимит сброшен, продолжаем' : 'воркер: лимит сброшен, ждём «Проверить»');
@@ -151,7 +141,6 @@ export class Worker {
       const pre = flags.prefilter && this.options.prefilter ? await this.options.prefilter.check(input, settings) : null;
       if (pre && pre.kind !== 'ok') outcome = pre;
       else if (pre?.stop) {
-        // 06 PF-04: отсеянная дешёвой моделью — в «Отсеянные» с отказом по условию, причиной и цитатой.
         const reasons: Reason[] = [
           { level: 'refusal', requirement: `${FACTOR_LABEL[pre.factor!] ?? pre.factor}: ${pre.reason}`, quote: pre.quote!, quoteFound: true, mandatory: true, kind: 'condition', assessment: 'condition' },
         ];

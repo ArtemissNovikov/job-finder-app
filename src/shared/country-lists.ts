@@ -2,9 +2,6 @@ import { countryCode, countryName, isCountry, sortCountries } from './countries.
 import { REGIONS } from './regions.ts';
 import type { Region } from './regions.ts';
 
-// Два списка стран и регионы в них (06 LR-03; 22, «Страны» и «Регионы»; 25 FL-03, FL-04).
-// Чистые функции: одни и те же для агента, правок щелчком и экрана. Страна — код из перечня стран.
-
 export type CountryList = 'remoteOnly' | 'anyFormat';
 export const COUNTRY_LISTS: CountryList[] = ['remoteOnly', 'anyFormat'];
 export const LIST_LABEL: Record<CountryList, string> = { remoteOnly: 'Только удалённо', anyFormat: 'В любом формате' };
@@ -16,7 +13,6 @@ export interface RegionMark {
   list: CountryList;
 }
 
-/** Чем состав региона у соискателя отличается от справочника (25, UC-13). */
 export interface RegionEdit {
   region: string;
   country: string;
@@ -36,7 +32,6 @@ const norm = (text: string) => text.trim().toLowerCase().replace(/ё/g, 'е').re
 const REGION_BY_KEY = new Map(REGIONS.map((r) => [r.key, r]));
 const REGION_BY_NAME = new Map<string, string>();
 for (const r of REGIONS) for (const name of [r.key, r.name, ...r.names]) REGION_BY_NAME.set(norm(name), r.key);
-// Как регионы называют словами, помимо написаний справочника.
 for (const [name, key] of [
   ['евросоюз', 'eu'], ['страны ес', 'eu'], ['шенген', 'schengen'], ['страны залива', 'gcc'], ['персидский залив', 'gcc'], ['залив', 'gcc'],
   ['страны снг', 'cis'], ['скандинавия', 'nordics'], ['страны балтии', 'baltics'], ['балтия', 'baltics'], ['латинская америка', 'latam'],
@@ -47,7 +42,6 @@ export const findRegion = (name: string): Region | null => REGION_BY_KEY.get(REG
 export const regionName = (key: string): string => REGION_BY_KEY.get(key)?.name ?? key;
 export const isRegion = (key: string): boolean => REGION_BY_KEY.has(key);
 
-/** Действующий состав региона: справочник с правками соискателя. */
 export function regionCountries(key: string, edits: RegionEdit[]): string[] {
   const base = REGION_BY_KEY.get(key)?.countries ?? [];
   const own = edits.filter((e) => e.region === key);
@@ -56,23 +50,19 @@ export function regionCountries(key: string, edits: RegionEdit[]): string[] {
   return [...new Set([...base, ...added])].filter((c) => !removed.has(c));
 }
 
-/** В каком списке стоит страна; ни в каком — null. */
 export function listOf(lists: CountryLists, country: string): CountryList | null {
   return COUNTRY_LISTS.find((l) => lists[l].includes(country)) ?? null;
 }
 
-/** Регион, в цвет которого окрашена страна списка: первая по порядку метка этого списка, в чей состав страна входит. */
 export function colorRegion(lists: CountryLists, list: CountryList, country: string): string | null {
   return lists.regions.find((m) => m.list === list && regionCountries(m.region, lists.regionEdits).includes(country))?.region ?? null;
 }
 
 export interface MissingCountry {
   country: string;
-  /** null — страны нет ни в одном списке («убрана»); иначе — список, где она стоит. */
   where: CountryList | null;
 }
 
-/** Каких стран региона нет в списке, где стоит его метка, и где каждая (подсказка «!», FL-04). */
 export function regionMissing(lists: CountryLists, mark: RegionMark): MissingCountry[] {
   return sortCountries(regionCountries(mark.region, lists.regionEdits).filter((c) => !lists[mark.list].includes(c))).map((country) => ({
     country,
@@ -80,7 +70,6 @@ export function regionMissing(lists: CountryLists, mark: RegionMark): MissingCou
   }));
 }
 
-/** Сколько стран региона стоит в списке метки и сколько их в регионе всего. */
 export function regionCount(lists: CountryLists, mark: RegionMark): { inList: number; total: number } {
   const all = regionCountries(mark.region, lists.regionEdits);
   return { inList: all.filter((c) => lists[mark.list].includes(c)).length, total: all.length };
@@ -96,12 +85,10 @@ const put = (lists: CountryLists, list: CountryList, codes: string[]): CountryLi
 /** Страна, названная для списка, встаёт в него и уходит из другого (FL-03). */
 export const addCountry = (lists: CountryLists, list: CountryList, country: string): CountryLists => (isCountry(country) ? put(lists, list, [country]) : lists);
 
-/** Убрать страну из списка, где она стоит. */
 export function removeCountry(lists: CountryLists, country: string): CountryLists {
   return { ...lists, remoteOnly: without(lists.remoteOnly, [country]), anyFormat: without(lists.anyFormat, [country]) };
 }
 
-/** Перенести страну в другой список. */
 export function moveCountry(lists: CountryLists, country: string): CountryLists {
   const from = listOf(lists, country);
   return from ? put(lists, otherList(from), [country]) : lists;
@@ -145,7 +132,6 @@ export function editRegion(lists: CountryLists, region: string, country: string,
   return next;
 }
 
-/** Что назвал соискатель: страна, регион или неизвестное слово. */
 export type NamedPlace = { kind: 'country'; code: string } | { kind: 'region'; key: string } | { kind: 'unknown'; name: string };
 
 export function namedPlace(name: string): NamedPlace {
@@ -155,16 +141,11 @@ export function namedPlace(name: string): NamedPlace {
   return code ? { kind: 'country', code } : { kind: 'unknown', name: name.trim() };
 }
 
-/** Правка одного списка словами: что добавить и что убрать — страны и регионы. */
 export interface ListChange {
   add?: string[];
   remove?: string[];
 }
 
-/**
- * Применить названное соискателем. Сначала регионы всех списков, потом страны по одной — так «ЕС, а Португалия только
- * удалённо» не зависит от порядка слов; в конце — убранное. Неизвестные слова возвращаются отдельно.
- */
 export function changeLists(lists: CountryLists, changes: Partial<Record<CountryList, ListChange>>): { lists: CountryLists; unknown: string[] } {
   const unknown: string[] = [];
   let next = lists;
@@ -212,7 +193,6 @@ export function sanitizeLists(body: unknown): CountryLists {
   return { remoteOnly, anyFormat, regions, regionEdits };
 }
 
-/** Список строкой — для «что изменится» и для экрана настроек: метки регионов со счётом, затем страны. */
 export function describeList(lists: CountryLists, list: CountryList): string {
   if (!lists[list].length) return '—';
   const marks = lists.regions

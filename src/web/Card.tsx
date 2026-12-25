@@ -33,22 +33,15 @@ import { CardInterviews, InterviewReview } from './Interviews.tsx';
 import { ResumeBlock } from './Resume.tsx';
 import type { Settings } from '../shared/types.ts';
 
-// Карточка вакансии (08, раздел 3): закреплённая шапка с навигацией и действиями, пошаговый отклик (TP-3),
-// блок «Ваш отклик» (CR-05, TP-5a), полный текст с подсветкой требований (MR-08), история и ручная правка (ST-02, ST-03).
-
 interface CardProps {
   id: number;
-  /** Текущий список — для «← k из n →» и перехода к следующей после решения. */
   rows: VacancyRow[];
   onOpen: (id: number | null) => void;
   onChanged: () => void;
   onToast: (toast: ToastData) => void;
-  /** Меняется после действий и анализа — карточка перечитывается (агент мог поправить вакансию). */
   version: string;
-  /** Открыт чат агента настройки на месте списка (ADR 0012). */
   chatOpen: boolean;
   settings: Settings;
-  /** Открыть чат вакансии с вписанной первой строкой. */
   onChat: (prefill: string) => void;
 }
 
@@ -56,12 +49,9 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
   const [card, setCard] = useState<VacancyCard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<'view' | 'apply'>('view');
-  /** Кандидаты из поиска контактов, добавленные в шаг «Кому написали» до отклика (CR-08). */
   const [picked, setPicked] = useState<ContactInput[]>([]);
-  /** Открытый разбор интервью — на месте карточки (08 IR-08). */
   const [reviewOf, setReviewOf] = useState<number | null>(null);
   const cardRef = useRef<HTMLElement>(null);
-  /** «Откликаться»: шаг отклика открывается над разбором — карточку наверх, к нему (08). */
   const scrollToApply = useRef(false);
   const toggleApply = () => {
     if (mode === 'apply') return setMode('view');
@@ -75,7 +65,6 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
     cardRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, [mode]);
 
-  /** `first` — карточку только что открыли: отметить просмотренной и открыть шаг отклика, если письмо пишется или готово. */
   const load = useCallback(
     async (first = false) => {
       try {
@@ -196,7 +185,6 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
               <button onClick={() => act(() => api.setStatus(id, 'to_decide'), 'Возвращено во «Входящие»')}>Вернуть во «Входящие»</button>
             </>
           )}
-          {/* 08, 2026-11-07: «Агент» вместо «Не согласен» — чат по вакансии с подсказками по статусу; несогласие — одна из них (BR-09). */}
           {row.status !== 'new' && (
             <button className={chatOpen ? 'active' : undefined} onClick={() => onChat('')}>
               Агент
@@ -255,7 +243,6 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
             managerQueries={settings.role.hiringManagerQueries}
             onPick={async (contact) => {
               if (applied) {
-                // TP-5a, CR-07: написали ещё одному — контакт сразу в отклик, счётчики заново.
                 await api.addContact(id, contact);
                 await load();
                 onChanged();
@@ -282,7 +269,6 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
   );
 }
 
-/** Контакт из текста вакансии (CR-02): тип угадываем по виду. */
 function guessContactType(value: string): ContactType {
   const v = value.toLowerCase();
   if (v.includes('linkedin')) return 'linkedin';
@@ -306,7 +292,6 @@ function ApplyFlow(props: {
     factsContact ? [{ type: guessContactType(factsContact), value: factsContact, name: '' }] : [{ type: 'telegram', value: '', name: '' }],
   );
 
-  // Кандидаты из поиска контактов дописываются в шаг «Кому написали» (CR-08); пустая строка-заготовка уходит.
   useEffect(() => {
     if (props.picked.length === 0) return;
     setContacts((list) => {
@@ -319,7 +304,6 @@ function ApplyFlow(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Предупреждения D-9 и CR-04 — заново при каждой правке контактов.
   useEffect(() => {
     const timer = setTimeout(() => {
       api.applyCheck(card.row.id, contacts).then(setWarnings, () => undefined);
@@ -345,7 +329,6 @@ function ApplyFlow(props: {
         </li>
         <li>
           <Fold id="resume" title="Резюме" summary={resumeSummary}>
-            {/* 08 RV-02: «Откликаться» — резюме собирается само, пока пишется письмо. */}
             <ResumeBlock card={card} autoStart onChat={props.onChat} onSummary={setResumeSummary} />
           </Fold>
         </li>
@@ -383,7 +366,6 @@ function ApplyFlow(props: {
   );
 }
 
-/** Сворачиваемый раздел шага отклика (08, 2026-11-09): по умолчанию раскрыт, выбор запоминается в браузере; содержимое не выгружается. */
 function Fold({ id, title, summary, closed = false, children }: { id: string; title: string; summary?: string; closed?: boolean; children: ReactNode }) {
   const key = `jf.fold.${id}`;
   const [open, setOpen] = useState(() => {
@@ -419,7 +401,6 @@ function messageSummary(card: VacancyCard): string {
   return card.messages.length ? `сохранено: ${card.messages.map((m) => MESSAGE_FORMAT_LABEL[m.format]).join(', ')}` : 'ещё не написано';
 }
 
-/** «Кому написать» (TP-3a): поиск контактов по кнопке, кеш по компании (CR-10), кандидаты — не контакты (CR-08). */
 function People(props: { card: VacancyCard; applied: boolean; managerQueries: string[]; onPick: (contact: ContactInput) => void }) {
   const { card } = props;
   const [people, setPeople] = useState<CompanyPeople | null | undefined>(undefined);
@@ -590,7 +571,6 @@ function ContactsEditor({ contacts, onChange }: { contacts: ContactInput[]; onCh
   );
 }
 
-/** Сообщение одного из четырёх форматов (BR-08, 16): генерируется по кнопке, правится, сохраняется. */
 function Messages({
   card,
   initial,
@@ -739,7 +719,6 @@ function Messages({
   );
 }
 
-/** «Ваш отклик» (CR-05): без ответа, канал, контакты, «написать ещё одному рекрутеру» (TP-5a), сохранённые сообщения. */
 function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyCard; onReload: () => Promise<void>; onChanged: () => void; onChat: (prefill: string) => void }) {
   const { row } = card;
   const [adding, setAdding] = useState(false);
@@ -818,7 +797,6 @@ function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyC
       )}
       {error && <p className="warn-text">{error}</p>}
       {canMessage ? (
-        // После отклика — те же вкладки, что до него: сохранённое на месте, можно перегенерировать (CR-05).
         <Fold id="sent-messages" title="Сообщения" summary={messageSummary(card)} closed>
           <Messages key={`messages-${row.id}`} card={card} initial={lastFormat} onReload={onReload} onChat={onChat} />
         </Fold>
@@ -915,7 +893,6 @@ function Analysis({ card, expanded }: { card: VacancyCard; expanded: boolean }) 
   );
 }
 
-/** Подсказки hirify — как есть, по-русски где знаем значение (ADR 0004, пересмотр: агент их не извлекает). */
 function HintFacts({ hints }: { hints: Record<string, unknown> | null }) {
   if (!hints) return null;
   const list = (value: unknown) => (Array.isArray(value) ? value.join(', ') : typeof value === 'string' ? value : null);
@@ -941,7 +918,6 @@ function HintFacts({ hints }: { hints: Record<string, unknown> | null }) {
   );
 }
 
-/** Значения полей разбора — по-русски. */
 const FACT_LABEL: Record<string, string> = {
   remote: 'удалёнка',
   hybrid: 'гибрид',
@@ -987,7 +963,6 @@ function Legend() {
   );
 }
 
-/** Полный текст вакансии с подсветкой требований из анализа (08 раздел 3, MR-08, UX-15). */
 function HighlightedText({ text, reasons }: { text: string; reasons: Reason[] }) {
   const segments = useMemo(() => highlight(text, reasons), [text, reasons]);
   return (
@@ -1009,7 +984,6 @@ function HighlightedText({ text, reasons }: { text: string; reasons: Reason[] })
   );
 }
 
-/** История статусов и контактов (ST-02); ручная правка — в «Ваш отклик» или здесь для решений до отклика (ST-03). */
 function History({ card, onChanged }: { card: VacancyCard; onChanged: () => void }) {
   return (
     <details className="history">

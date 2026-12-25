@@ -8,13 +8,8 @@ import type { ResumeStyle } from '../shared/resume-style.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import { log } from './log.ts';
 
-// Оформление резюме соискателя — описанием параметрами (08 ON-08, 19 RS-19): модель смотрит на первую страницу его PDF
-// с закрашенными контактами и предлагает параметры; агент видит их в <resume_design> и предлагает resume_style_set.
-
 export interface ResumeDesign {
-  /** Параметры, ближайшие к оформлению резюме соискателя. */
   style: Partial<ResumeStyle>;
-  /** Что параметрами не передать: две колонки, плашки, иконки и т. п. — словами. */
   notes: string;
   fileName: string;
   at: string;
@@ -83,7 +78,6 @@ export async function maskedFirstPage(pdfBytes: Uint8Array, mask: string[]): Pro
       const right = Math.max(...parts.map((p) => p.x + p.w));
       const bottom = Math.min(...parts.map((p) => p.y));
       const top = Math.max(...parts.map((p) => p.y + p.h));
-      // Точки PDF → пиксели картинки: матрица viewport.transform [a, b, c, d, e, f].
       const [ta, tb, tc, td, te, tf] = viewport.transform;
       const at = (x: number, y: number) => [ta * x + tc * y + te, tb * x + td * y + tf];
       const [x1, y1] = at(left, bottom - 2);

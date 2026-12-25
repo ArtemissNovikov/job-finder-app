@@ -1,6 +1,3 @@
-// «Роль» (06 раздел 6b, RL-01…RL-09): кого ищет соискатель — значения, а не правила и не код.
-// Правила оценки — в 06; сюда — таблица ролей и грейдов, чужие профессии, особые правила, кто нанимает, группы навыков.
-
 /** Колонки грейда (06 GR-02). Слова вакансии с колонками соотносит модель — списка слов грейда в коде нет. */
 export const GRADES = ['intern', 'junior', 'middle', 'senior', 'lead'] as const;
 export type Grade = (typeof GRADES)[number];
@@ -13,37 +10,26 @@ export const GRADE_LABEL: Record<Grade, string> = {
   lead: 'Lead и выше',
 };
 
-/** Ячейка таблицы: «подходит» или «не подходит» и необязательное условие текстом («если обязательно управление людьми»). */
 export interface GradeCell {
   fits: boolean;
   condition: string;
 }
 
-/** Строка таблицы «роль → грейды» (06 GR-02). */
 export interface RoleRow {
   /** Постоянный номер роли: не меняется при правке названия — по нему к роли привязаны фильтры (25, раздел 3.3). */
   id: string;
-  /** Роль своими словами: «Бизнес- и системный аналитик». */
   name: string;
-  /** «Как ещё называют»: другие названия той же роли на рынке. Расширяет понимание роли, а не ограничивает его. */
   aliases: string[];
   grades: Record<Grade, GradeCell>;
 }
 
 export interface Role {
-  /** Как назвать роль одной фразой: «бизнес- и системный аналитик». */
   name: string;
-  /** Таблица «роль → грейды» (06 раздел 3): какие роли и на каких грейдах подходят. */
   roles: RoleRow[];
-  /** Чужие профессии (06 MR-10): похожи по названию, но не подходят. Только профессии — без доменов и систем. */
   foreignProfessions: string[];
-  /** Особые правила — правила оценки и прочие условия отказа своими словами — для памятки анализа. */
   memoRules: string[];
-  /** BR-10: кто нанимающий менеджер у этой роли — словами. */
   hiringManagers: string;
-  /** CR-13: запросы поиска нанимающего менеджера в LinkedIn. */
   hiringManagerQueries: string[];
-  /** 19: группы навыков в резюме. */
   skillGroups: string[];
 }
 
@@ -58,7 +44,6 @@ export const DEFAULT_ROLE: Role = {
   skillGroups: [],
 };
 
-/** Поля роли, которые видит и правит соискатель, — по порядку показа (06 RL-06). */
 export const ROLE_FIELDS = ['name', 'roles', 'foreignProfessions', 'memoRules', 'hiringManagers', 'hiringManagerQueries', 'skillGroups'] as const;
 
 const LISTS = ['foreignProfessions', 'memoRules', 'hiringManagerQueries', 'skillGroups'] as const;
@@ -71,7 +56,6 @@ const strList = (v: unknown): string[] | null =>
 
 const VERDICT_WORDS = /^(не\s+подходит|подходит|не\s+беру|беру|нет|да|no|yes)\s*[,;:—–-]?\s*/i;
 
-/** Ячейка из правки: объект `{ fits, condition }`, строка «не подходит, если…» или true / false. Пусто — «подходит». */
 function gradeCell(v: unknown): GradeCell {
   if (typeof v === 'boolean') return { fits: v, condition: '' };
   if (typeof v === 'string') {
@@ -139,24 +123,14 @@ export function sanitizeRole(body: unknown): Partial<Role> {
   return patch;
 }
 
-/** Строка правила грейда вместо прежней отметки про Junior. */
 export const JUNIOR_GRADE_RULE = 'Junior или стажировка — не подходит.';
 
-/** Прежняя фраза грейда живёт особым правилом с этим началом, пока соискатель не заполнит таблицу (06 RL-09). */
 export const GRADE_RULE_PREFIX = 'Грейд: ';
 
-/** Прежние поля роли — только для переноса старых данных; в роли их нет (06 версия 1.18). */
-const LEGACY = { others: 'otherProfessions', junior: 'juniorStop' } as const; // 06 версия 1.18
-/** Фраза «правило грейда» и списки названий для отбора подстрокой — до 06 версии 1.20; их заменила таблица ролей и грейдов. */
+const LEGACY = { others: 'otherProfessions', junior: 'juniorStop' } as const;
 const LEGACY_GRADE = 'gradeRule';
 const LEGACY_TITLES = { target: 'targetTitles', stop: 'stopTitles' } as const;
 
-/**
- * Роль в прежнем виде — в нынешний, без потери смысла (06 RL-09). Нынешняя роль проходит без изменений.
- * До 06 версии 1.18: чужие профессии → «Не мои»; отметка про Junior → фраза грейда; прочие условия из «Моих условий»
- * (`extraStops`) → особые правила. До версии 1.20: «Не мои» → чужие профессии; фраза грейда → особое правило
- * «Грейд: …» — в таблицу она сама не превращается; целевые названия не переносятся — отбор по названию идёт по таблице.
- */
 export function upgradeRole(raw: unknown, extraStops: unknown = []): Record<string, unknown> {
   const b = { ...((raw ?? {}) as Record<string, unknown>) };
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -187,18 +161,15 @@ export const ROLE_LABEL: Record<keyof Role, string> = {
   skillGroups: 'Группы навыков в резюме',
 };
 
-/** Ячейка словами: «подходит», «не подходит, если обязательно управление людьми». */
 export function gradeCellText(c: GradeCell): string {
   return `${c.fits ? 'подходит' : 'не подходит'}${c.condition ? `, ${c.condition}` : ''}`;
 }
 
-/** Строка таблицы словами — для памятки, отбора по названию и строки «что изменится». */
 export function roleRowText(row: RoleRow): string {
   const aliases = row.aliases.length ? ` (также: ${row.aliases.join(', ')})` : '';
   return `${row.name}${aliases}: ${GRADES.map((g) => `${GRADE_LABEL[g]} — ${gradeCellText(row.grades[g])}`).join('; ')}`;
 }
 
-/** Что меняется в таблице — по строкам: изменённые, новые, убранные (06 RL-02). Ничего — null. */
 export function rolesDiff(was: RoleRow[], will: RoleRow[]): string | null {
   const key = (r: RoleRow) => r.name.toLowerCase();
   const before = new Map(was.map((r) => [key(r), r]));
@@ -213,7 +184,6 @@ export function rolesDiff(was: RoleRow[], will: RoleRow[]): string | null {
   return parts.length ? parts.join(' | ') : null;
 }
 
-/** Значение поля роли строкой — для интерфейса и строки «что изменится». */
 export function roleValue(r: Role, key: keyof Role): string {
   if (key === 'roles') return r.roles.length ? r.roles.map(roleRowText).join(' | ') : '—';
   const v = r[key];
@@ -223,7 +193,6 @@ export function roleValue(r: Role, key: keyof Role): string {
 
 export const roleIsEmpty = (r: Role): boolean => JSON.stringify(r) === JSON.stringify(DEFAULT_ROLE);
 
-/** Роль в том виде, в каком её видит и правит агент: ячейки словами, без прежних списков названий. */
 export function roleForAgent(r: Role): Record<string, unknown> {
   return {
     name: r.name,
@@ -241,18 +210,15 @@ export function roleForAgent(r: Role): Record<string, unknown> {
   };
 }
 
-// Метки текстов для модели (06 RL-03).
 export const GRADES_MARK = '{{грейды}}';
 export const FOREIGN_MARK = '{{чужие профессии}}';
 export const ROLE_RULES_MARK = '{{правила роли}}';
 
-/** Таблица ролей и грейдов строками — на месте метки `{{грейды}}`. */
 export function renderRoles(r: Role): string {
   if (!r.roles.length) return 'Таблица ролей соискателя не задана: роль и грейд не оценивай.';
   return r.roles.map((row) => `- ${roleRowText(row)}.`).join('\n');
 }
 
-/** Роль — в тексты для модели на месте меток (06 RL-03). */
 export function withRole(text: string, r: Role): string {
   return text
     .split(FOREIGN_MARK)

@@ -1,8 +1,3 @@
-// Номера мест LinkedIn (geoId) — LinkedIn ищет вакансии по своему номеру места, а не по названию (ADR 0014, 05 DS-09).
-// Сейчас — только известные по прежним пробам (scripts/linkedin-jobs-probe.ts). Находить номер самому приложение пока
-// не умеет: фильтр с местом вне таблицы создаётся, но не проверяется и не собирает — «номер места ещё не собран»
-// (25, раздел 4.9, риск 1; решение соискателя 2026-12-03). Остальные номера собираются позже, под входом соискателя.
-
 const COUNTRY_GEO: Record<string, string> = {
   AD: '106296266', AE: '104305776', AF: '101240012', AL: '102845717', AM: '103030111', AO: '105371935',
   AR: '100446943', AT: '103883259', AU: '101452733', AZ: '103226548', BA: '102869081', BB: '102118611',
@@ -28,18 +23,15 @@ const COUNTRY_GEO: Record<string, string> = {
   VU: '102185308', YE: '105962095', ZM: '102120260', ZW: '101367137',
 };
 
-/** Регионы справочника (24), у которых в LinkedIn есть своё место. */
 const REGION_GEO: Record<string, string> = {
   eu: '91000000',
   emea: '91000007',
 };
 
-/** «Без привязки к стране» — место LinkedIn «Worldwide». */
 const WORLDWIDE_GEO = '92000000';
 
 export type GeoPlace = { kind: 'country'; code: string } | { kind: 'region'; key: string } | { kind: 'anywhere' };
 
-/** Номер места LinkedIn; null — номер ещё не собран. */
 export function linkedinGeoId(place: GeoPlace): string | null {
   if (place.kind === 'anywhere') return WORLDWIDE_GEO;
   return (place.kind === 'country' ? COUNTRY_GEO[place.code] : REGION_GEO[place.key]) ?? null;

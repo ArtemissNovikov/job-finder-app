@@ -5,16 +5,12 @@ import { api } from './api.ts';
 import { RowTask, SortHeader, formatTime, rowStripe, sortRows, useList, useSort } from './common.tsx';
 import type { SortColumn } from './common.tsx';
 
-// «Мои отклики» (08, раздел 3): активные, завершённые, пропущенные; поиск по контактам (CR-03);
-// статус меняется прямо в строке (ST-03); «Без ответа» — дней с последнего контакта (CR-06).
-
 type Filter = 'active' | 'finished' | 'skipped';
 const FILTER_LABEL: Record<Filter, string> = { active: 'Активные', finished: 'Завершённые', skipped: 'Пропущенные' };
 
 /** Воронка (08 UX-20): дальше продвинулись — выше; Игнор и Отказ — внизу. */
 const FUNNEL: VacancyStatus[] = ['offer', 'fit', 'tech', 'screen', 'reply', 'applied', 'ignored', 'declined', 'skipped', 'to_decide'];
 
-/** Сортируемые колонки «Моих откликов» (08 UX-20). */
 const SORT = {
   status: { value: (r) => FUNNEL.indexOf(r.status), first: 'asc' },
   silence: { value: (r) => r.daysWithoutReply, first: 'desc' },
@@ -26,7 +22,6 @@ export function Applications(props: {
   selectedId: number | null;
   narrow: boolean;
   onOpen: (id: number) => void;
-  /** Порядок на экране — для навигации в карточке. */
   onRows: (rows: ApplicationRow[]) => void;
   onChanged: () => void;
 }) {

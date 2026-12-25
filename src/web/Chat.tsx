@@ -6,10 +6,6 @@ import { ACTIVE_STATUSES, isPositiveVerdict } from '../shared/types.ts';
 import { api } from './api.ts';
 import { MAX_RECORD_MS, Recorder, micError } from './voice.ts';
 
-// Чат агента (ADR 0012, дополнение 2026-11-07): на месте списка вакансий (разговор вакансии) или в «Настройки → Профиль»
-// (чат настроек, живёт до закрытия). Одна кнопка микрофона на одном месте: запись → «Стоп» → «Распознаю…» →
-// текст дописывается в поле; Enter — отправить. Ответ агента появляется целиком.
-
 export interface ChatPrefill {
   text: string;
   /** Новое значение — вписать текст заново, даже если он тот же. */
@@ -17,11 +13,9 @@ export interface ChatPrefill {
 }
 
 interface ChatProps {
-  /** null — чат настроек, без вакансии. */
   vacancyId: number | null;
   prefill: ChatPrefill | null;
   onClose: () => void;
-  /** Агент что-то применил — обновить списки и карточку. */
   onChanged: () => void;
 }
 
@@ -34,18 +28,15 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
   const [error, setError] = useState<string | null>(null);
   const [mic, setMic] = useState<MicState>('idle');
   const [elapsed, setElapsed] = useState(0);
-  /** Волна громкости (08 UI-02): последние ~2,5 с, по столбику на 80 мс. */
   const [levels, setLevels] = useState<number[]>([]);
   const recorder = useRef<Recorder | null>(null);
   const timer = useRef<number | null>(null);
   const bottom = useRef<HTMLDivElement | null>(null);
   const field = useRef<HTMLTextAreaElement | null>(null);
 
-  /** Загруженное резюме — контакты на проверке (08 ON-04). */
   const [upload, setUpload] = useState<ResumeUploadBrief | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
-  /** Статус вакансии и есть ли интервью — для подсказок над полем (08, «Чат агента»). */
   const [context, setContext] = useState<HintContext | null>(null);
 
   useEffect(() => {
@@ -85,7 +76,6 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
     if (!text || waiting) return;
     setWaiting(true);
     setError(null);
-    // Реплика видна сразу, до ответа агента.
     setConversation((c) => (c ? { ...c, messages: [...c.messages, localMessage(text)] } : c));
     setInput('');
     try {
@@ -141,7 +131,6 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       const ms = Date.now() - started;
       setElapsed(ms);
       setLevels((list) => [...list.slice(-(WAVE_BARS - 1)), r.level()]);
-      // Запись — до 5 минут (ADR 0012): дальше останавливается сама и распознаётся.
       if (ms >= MAX_RECORD_MS) stopRecording();
     }, 80);
   };
@@ -200,7 +189,6 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       ? 'Видит: отклики и интервью, карту, истории и пункты резюме, места работы, мои условия, роль, правила и оформление резюме, правила сообщений, настройки, поиски hirify · Меняет: то же'
       : 'Видит: вакансию, разбор, резюме вакансии, отклики, карту, истории, мои условия, правила резюме, настройки, поиски hirify · Меняет: интервью, резюме, карту, истории, мои условия, правила резюме, несогласия, настройки, поиски hirify';
 
-  // Подсказки по статусу (08, «Чат агента»): щелчок кладёт начало фразы в поле.
   const hints = chatHints(vacancyId, context);
   const hint = (text: string) => {
     setInput(text);
@@ -234,7 +222,6 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
         )}
         {conversation?.messages.map((m, i) => (
           <Fragment key={m.id}>
-            {/* Черта окна истории: выше неё агент сообщения уже не видит (ADR 0012, дополнение 2026-11-18). */}
             {i > 0 && i === conversation.messages.length - conversation.historyLimit && <div className="history-cut small">выше — сообщения, которые агент уже не видит</div>}
             <Message message={m} onUndo={(id) => refresh(() => api.undoEdit(id))} onRecheck={(ids) => refresh(() => api.recheck(ids))} />
           </Fragment>
@@ -261,7 +248,6 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
           </div>
         )}
         {upload && <ResumeContactsForm upload={upload} busy={waiting} onSend={sendResume} onCancel={() => setUpload(null)} />}
-        {/* Пока идёт запись — на месте поля волна громкости (08 UI-02); текст поля сохраняется. */}
         {mic === 'rec' ? (
           <Wave levels={levels} />
         ) : (
@@ -399,7 +385,6 @@ function ResumeContactsForm({ upload, busy, onSend, onCancel }: { upload: Resume
   );
 }
 
-/** Индикатор окна истории (ADR 0012, дополнение 2026-11-18): сколько сообщений видит агент, предупреждение от 80 %, очистка. */
 function HistoryMeter({ conversation, onClear }: { conversation: Conversation; onClear: () => void }) {
   const total = conversation.messages.length;
   const limit = conversation.historyLimit;
@@ -421,7 +406,6 @@ function HistoryMeter({ conversation, onClear }: { conversation: Conversation; o
 
 const WAVE_BARS = 60;
 
-/** Тишина — точки, голос — столбики тем выше, чем громче (08 UI-02); новые справа. */
 function Wave({ levels }: { levels: number[] }) {
   const bars = [...Array(Math.max(0, WAVE_BARS - levels.length)).fill(0), ...levels];
   return (
@@ -433,7 +417,6 @@ function Wave({ levels }: { levels: number[] }) {
   );
 }
 
-/** Подсказки над полем по статусу вакансии (08, «Чат агента»). */
 interface HintContext {
   status: VacancyStatus;
   verdict: Verdict | null;
@@ -443,11 +426,9 @@ interface HintContext {
 function chatHints(vacancyId: number | null, context: HintContext | null): { label: string; text: string }[] {
   const interview = { label: 'Назначить интервью', text: 'Назначить интервью: ' };
   const conditions = { label: 'Мои условия', text: 'Поправить мои условия: ' };
-  // ADR 0012, дополнение 2026-11-09: банк пунктов резюме пополняется разговором (19 RS-17).
   if (vacancyId === null) return [interview, conditions, { label: 'Роль', text: 'Поправить роль: ' }, { label: 'Пункты резюме', text: 'Пункты резюме: ' }, { label: 'Правила резюме', text: 'Правила резюме: ' }, { label: 'Правила сообщений', text: 'Правила сообщений: ' }];
   if (!context) return [];
   const disagree = { label: 'Не согласен с вердиктом', text: disagreeText(context.verdict) };
-  // 08 RV-09: резюме правится разговором — агент вызывает сборщик (resume_build, ADR 0012).
   const resume = isPositiveVerdict(context.verdict) ? [{ label: 'Поправить резюме', text: 'Поправить резюме: ' }] : [];
   if (ACTIVE_STATUSES.includes(context.status)) {
     return [interview, ...(context.interviews ? [{ label: 'Перенести интервью', text: 'Перенести интервью на ' }] : []), ...resume, disagree];

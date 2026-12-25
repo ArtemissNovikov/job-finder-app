@@ -5,11 +5,7 @@ import { TIME_ZONES, dayMonthRu, dayTimeRu, hhmm, zoneLabel, zonedParts, zonedTo
 import { api } from './api.ts';
 import type { ToastData } from './common.tsx';
 
-// Вкладка «Календарь» (08 TP-5b, IV-02…IV-09); блок интервью карточки — Interviews.tsx. Интервью вносит агент;
-// здесь — неделя, свободные окна, слоты для HR, «В Google» и .ics, «Как прошло?».
-
 const DAY_MS = 86_400_000;
-/** Сетка недели: с 9 до 20 по поясу соискателя, полчаса — 22 px. */
 const GRID_FROM = 9;
 const GRID_TO = 20;
 const HOUR_PX = 44;
@@ -23,11 +19,9 @@ interface Day {
   day: number;
   /** 1 — пн … 7 — вс */
   weekday: number;
-  /** Начало дня в поясе соискателя — момент. */
   start: Date;
 }
 
-/** Понедельник недели, в которой момент `at`, — в поясе соискателя; `shift` — недель вперёд. */
 function weekOf(at: Date, tz: string, shift: number): Day[] {
   const p = zonedParts(at, tz);
   const iso = p.weekday === 0 ? 7 : p.weekday;
@@ -39,7 +33,6 @@ function weekOf(at: Date, tz: string, shift: number): Day[] {
   });
 }
 
-/** Часы дня `day` в поясе соискателя → момент. */
 function at(day: Day, hour: number, minute: number, tz: string): Date {
   return zonedToUtc(day.year, day.month, day.day, hour, minute, tz);
 }
@@ -50,7 +43,6 @@ interface Slot {
   end: Date;
 }
 
-/** Свободные окна дня (IV-08): рабочие часы минус интервью, только будущее, окна от 30 минут. */
 function freeSlots(day: Day, list: Interview[], settings: Settings, now: Date): Slot[] {
   const tz = settings.timeZone;
   const { days, from, to } = settings.workHours;
@@ -63,7 +55,6 @@ function freeSlots(day: Day, list: Interview[], settings: Settings, now: Date): 
     .filter(([s, e]) => e > dayStart && s < dayEnd)
     .sort((a, b) => a[0] - b[0]);
   const slots: Slot[] = [];
-  // Окно начинается с ближайших получаса после «сейчас».
   let cursor = Math.max(dayStart, Math.ceil(now.getTime() / 1_800_000) * 1_800_000);
   for (const [s, e] of [...busy, [dayEnd, dayEnd] as const]) {
     if (s - cursor >= 30 * 60_000) slots.push({ key: `${cursor}`, start: new Date(cursor), end: new Date(Math.min(s, dayEnd)) });
@@ -72,7 +63,6 @@ function freeSlots(day: Day, list: Interview[], settings: Settings, now: Date): 
   return slots;
 }
 
-/** Текст слотов для HR (IV-09) в поясе получателя. */
 function slotsText(slots: Slot[], tz: string, lang: 'en' | 'ru'): string {
   if (!slots.length) return '';
   const zone = TIME_ZONES.find((z) => z.id === tz);
@@ -88,7 +78,6 @@ function slotsText(slots: Slot[], tz: string, lang: 'en' | 'ru'): string {
   return `Здравствуйте! Мне удобно в эти окна (${zone?.label ?? tz}):\n${lines.join('\n')}\nЕсли не подходит — подстроюсь.`;
 }
 
-/** Готовое событие в Google Календаре (IV-04): открывает соискатель, сохраняет сам. */
 export function googleLink(i: Interview): string {
   const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   const start = new Date(i.startsAt);
@@ -102,7 +91,6 @@ export function googleLink(i: Interview): string {
   return `https://calendar.google.com/calendar/render?${params}`;
 }
 
-/** «ср 12 нояб, 13:00 · 60 мин» и время HR, если пояс другой. */
 export function when(i: Interview, tz: string): { mine: string; theirs: string | null } {
   const start = new Date(i.startsAt);
   return {
@@ -111,7 +99,6 @@ export function when(i: Interview, tz: string): { mine: string; theirs: string |
   };
 }
 
-/** «В календаре» и кнопки «В Google» / «.ics» (IV-04). */
 export function CalendarActions({ interview: i, onChanged }: { interview: Interview; onChanged: () => void }) {
   const toggle = async () => {
     await api.interviewCalendar(i.id, !i.inCalendar);
@@ -140,7 +127,6 @@ interface CalendarProps {
   settings: Settings;
   version: string;
   onOpen: (vacancyId: number) => void;
-  /** «Перенесли» — чат агента по отклику (IV-07). */
   onReschedule: (vacancyId: number) => void;
   onToast: (toast: ToastData) => void;
   onChanged: () => void;

@@ -15,7 +15,6 @@ export interface Usage {
   turns: number | null;
 }
 
-/** Расход из JSON-ответа CLI; нет полей — нули. */
 export function parseUsage(stdout: string): Usage {
   try {
     const payload = JSON.parse(stdout) as {
@@ -68,7 +67,6 @@ export function recordCall(db: Db, call: CallRecord): void {
   );
 }
 
-/** Сводка за последние `hours` часов по видам вызовов — «на что ушло». */
 export function usageSummary(db: Db, hours: number): UsageSummary {
   const since = new Date(Date.now() - hours * 3_600_000).toISOString();
   const rows = db

@@ -22,9 +22,7 @@ $bytes = [Security.Cryptography.ProtectedData]::Unprotect($protected, $null, 'Cu
 [Console]::Out.Write([Convert]::ToBase64String($bytes))
 `;
 
-/** Имя записи в Связке ключей; учётная запись — имя секрета («hirify»). */
 export const KEYCHAIN_SERVICE = 'Job Finder';
-/** Отметка в базе: сам ключ — в Связке ключей. */
 const KEYCHAIN_MARK = 'keychain:v1';
 
 function run(command: string, args: string[], input: string, label: string): Promise<string> {
@@ -48,7 +46,6 @@ export function keychainAddScript(name: string, value: string): string {
   return `add-generic-password -U -s "${KEYCHAIN_SERVICE}" -a "${name}" -w "${Buffer.from(value, 'utf8').toString('base64')}"\n`;
 }
 
-/** Ответ `security find-generic-password -w`: последняя строка base64 — сохранённое значение. */
 export function keychainValue(stdout: string): string | null {
   const line = stdout
     .replace(/security>\s*/g, '')

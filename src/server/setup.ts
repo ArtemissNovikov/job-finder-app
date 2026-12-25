@@ -23,21 +23,14 @@ import {
 import type { FilterRow, OnbStep, Onboarding, OnboardingView, ResumeContacts, StepFacts } from '../shared/setup.ts';
 import type { ResumeLang } from '../shared/resume.ts';
 
-// Первичная настройка на сервере (22, разделы 4–5; 25 UC-01…UC-19, FL-01…FL-08): шаги и их закрытие, события, правки
-// щелчком, конец настройки. Правила — в src/shared/setup.ts; разговор шага — в agent-setup.ts.
-
 export interface SetupDeps {
   db: Db;
-  /** Зависимости агента — те же, что у «Агента»; числа проверки и события подставляются здесь. */
   agent: AgentDeps;
   check: FilterCheck;
-  /** Состояние окна входа LinkedIn — для заголовка группы. */
   linkedinState?: () => string;
-  /** Обычная проверка по включённым фильтрам — после «Закончить настройку». */
   startCheck: () => void;
 }
 
-/** Пройдена ли настройка (25 FL-07). */
 export const passed = (db: Db): boolean => setupPassed(repo.getSettings(db).onboarding, repo.hasVacancies(db));
 
 export function factsOf(db: Db): StepFacts {
@@ -87,16 +80,12 @@ export function recheckSteps(db: Db): void {
   if (changed) save(db, o);
 }
 
-/** Пометить более поздние закрытые шаги: агент скажет о сверке, когда их откроют (25 FL-02). */
 function markStale(db: Db, steps: OnbStep[]): void {
   let o = repo.getSettings(db).onboarding;
   for (const step of steps) if (o.steps[step].closed || o.steps[step].greeted) o = patchStep(o, step, { stale: true });
   save(db, o);
 }
 
-// --- Агент шага ---
-
-/** Зависимости агента для шагов: числа проверки и события о сбросах — в ленты шагов (25 FL-02, FL-05). */
 function agentDeps(deps: SetupDeps): AgentDeps {
   const { db, check } = deps;
   return {
@@ -114,7 +103,6 @@ function turn(deps: SetupDeps, step: OnbStep, reason: TurnReason): void {
   stepTurn(agentDeps(deps), step, reason, () => recheckSteps(deps.db)).catch((error) => log('error', 'агент шага: сбой', error));
 }
 
-/** Фильтры, сброшенные правкой роли или грейда, — событием в ленту шага, где сделана правка, и шага «Источники» (25 UC-08 AF-3). */
 function afterRoleChange(deps: SetupDeps, from: OnbStep, before: Role, after: Role, reset: Filter[]): void {
   const { db, check } = deps;
   check.sync();
@@ -149,8 +137,6 @@ const guardOpen = (db: Db) => {
   if (passed(db)) throw new ActionError('настройка уже пройдена');
 };
 
-// --- Шаги ---
-
 /** Открыть шаг (25 UC-02, UC-03): только не дальше дальнего. Агент начинает разговор шага сам — впервые или после правки раннего шага. */
 export function openStep(deps: SetupDeps, step: OnbStep): void {
   const { db } = deps;
@@ -162,7 +148,6 @@ export function openStep(deps: SetupDeps, step: OnbStep): void {
   kick(deps, step);
 }
 
-/** Агент шага говорит сам, если ещё не начинал разговор или шаг задет правкой раннего (25 FL-02). */
 export function kick(deps: SetupDeps, step: OnbStep): void {
   if (!hasAgent(step) || isThinking(step) || failedTurn(step)) return;
   const st = repo.getSettings(deps.db).onboarding.steps[step];
@@ -170,7 +155,6 @@ export function kick(deps: SetupDeps, step: OnbStep): void {
   else if (st.stale) turn(deps, step, 'stale');
 }
 
-/** Закрыть шаг кнопкой (25 FL-01). На уже закрытом шаге кнопка открывает следующий по порядку. */
 export function closeStep(deps: SetupDeps, step: OnbStep): { finished: boolean } {
   const { db } = deps;
   guardOpen(db);
@@ -213,8 +197,6 @@ function finish(deps: SetupDeps): void {
   }
 }
 
-// --- Разговор шага ---
-
 export function say(deps: SetupDeps, step: OnbStep, text: string): void {
   const { db } = deps;
   guardOpen(db);
@@ -228,15 +210,12 @@ export function say(deps: SetupDeps, step: OnbStep, text: string): void {
   turn(deps, step, 'reply');
 }
 
-/** «Повторить» — то же обращение к агенту, что не удалось (25 ER-MOD-01, ER-MOD-03). */
 export function retry(deps: SetupDeps, step: OnbStep): void {
   guardOpen(deps.db);
   guardCheck(deps);
   if (isThinking(step)) return;
   turn(deps, step, failedTurn(step) ?? 'reply');
 }
-
-// --- Шаг «Резюме» ---
 
 /**
  * Подтвердить контакты загруженного файла (25 UC-05, UC-06). Первая загрузка — шаг закрывается, открывается «Роль».
@@ -253,9 +232,6 @@ export function confirmResume(deps: SetupDeps, uploadId: string, contacts: Resum
   return closeStep(deps, 'resume');
 }
 
-// --- Правки щелчком ---
-
-/** Галочка грейда (25 UC-08): сразу, без агента; действие — в ленту шага; фильтры роли сбрасываются. */
 export function toggleGrade(deps: SetupDeps, roleId: string, grade: Grade, fits: boolean): void {
   const { db, check } = deps;
   guardOpen(db);
@@ -278,7 +254,6 @@ export type CountryAct =
   | { op: 'restore'; list: CountryList; country: string }
   | { op: 'removeRegion'; list: CountryList; region: string };
 
-/** Убрать, перенести, вернуть страну; убрать регион (25 UC-12): сразу, без агента; фильтр, который перестал сходиться, получает «!». */
 export function countryAct(deps: SetupDeps, act: CountryAct): void {
   const { db } = deps;
   guardOpen(db);
@@ -327,7 +302,6 @@ export function approveFilter(deps: SetupDeps, id: string, approved: boolean): v
   addEvent(db, 'sources', `${approved ? 'Вы отметили подходящим' : 'Вы вернули в работу'}: «${filterTitle(s.role, f)}»`);
 }
 
-/** Удалить фильтр «✕» — в любом состоянии; у фильтра hirify удаляется и поиск в hirify (25 UC-17 AF-2). */
 export async function removeFilter(deps: SetupDeps, id: string): Promise<void> {
   const { db, check } = deps;
   guardOpen(db);
@@ -344,7 +318,6 @@ export async function removeFilter(deps: SetupDeps, id: string): Promise<void> {
   addEvent(db, 'sources', `Вы удалили фильтр: «${filterTitle(role, removed)}»`);
 }
 
-/** «Проверить фильтры» (25 UC-16): в фоне; по концу — событие с итогом и агент сам разбирает числа. */
 export function startFilterCheck(deps: SetupDeps): number {
   const { db, check } = deps;
   guardOpen(db);
@@ -352,7 +325,6 @@ export function startFilterCheck(deps: SetupDeps): number {
   if (!todo.length) throw new ActionError('проверять нечего: непроверенных фильтров, которые можно проверить сейчас, нет');
   const started = check.start((summary) => {
     const role = repo.getSettings(db).role;
-    // 25 ER-CHK-03: сколько проверено и сколько нет, и почему.
     const failed = summary.failed.length ? `; не проверено: ${summary.failed.length} — ${summary.failed.map((x) => `«${filterTitle(role, x.filter)}»: ${x.reason}`).join('; ')}` : '';
     addEvent(db, 'sources', `Проверены новые фильтры: ${summary.checked.length}${failed}. Отмеченные «Подходит» не трогались`);
     if (summary.checked.length) turn(deps, 'sources', 'checked');
@@ -361,17 +333,13 @@ export function startFilterCheck(deps: SetupDeps): number {
   return todo.length;
 }
 
-/** Источник подключён — вход в LinkedIn или ключ hirify: событие в ленту, агент сам предлагает фильтры (25 FL-02, FL-08). */
 export function sourceConnected(deps: SetupDeps, source: 'linkedin' | 'hirify'): void {
   const { db } = deps;
   if (passed(db)) return;
   addEvent(db, 'sources', source === 'linkedin' ? 'Вы вошли в LinkedIn' : 'Вы ввели ключ hirify');
   const o = repo.getSettings(db).onboarding;
-  // Шаг ещё не открывали — агент предложит фильтры сразу при открытии шага.
   if (o.steps.sources.greeted && o.openStep === 'sources') turn(deps, 'sources', 'connected');
 }
-
-// --- Что видит экран ---
 
 function nowLine(view: { running: boolean; rows: FilterRow[]; connected: boolean; thinking: boolean }): string {
   const { rows } = view;

@@ -9,10 +9,6 @@ import { linkedinGeoId } from '../shared/linkedin-places.ts';
 import type { Role, RoleRow } from '../shared/role.ts';
 import type { Settings } from '../shared/types.ts';
 
-// Фильтры источников на сервере (05 DS-09; 25 UC-14, UC-15, UC-17, UC-18): создать, изменить, удалить — вместе с парой
-// в аккаунте hirify; сверка с аккаунтом hirify. Правила — в src/shared/filters.ts.
-
-/** Источник подключён: вход в LinkedIn выполнен, ключ hirify задан (25, раздел 3.3). */
 export function connectedSources(db: Db): Record<FilterSource, boolean> {
   return { linkedin: repo.getSettings(db).linkedinLoggedIn, hirify: hasSecret(db, HIRIFY_SECRET) };
 }
@@ -24,14 +20,8 @@ export function saveFilters(db: Db, filters: Filter[]): { filters: Filter[]; una
   return synced;
 }
 
-/** Номер места LinkedIn для фильтра; у места из прежних настроек он уже записан. */
 const geoOf = (place: FilterPlace, current: string | null): string | null => (place.kind === 'other' ? current : linkedinGeoId(place));
 
-/**
- * Сверка фильтров hirify с сохранёнными поисками аккаунта (25 UC-15 AF-1, AF-2; ER-INT-05). Поиск, которого в аккаунте
- * нет, — «!» «поиска нет в этом аккаунте hirify», без отметки; поиск, которого нет среди фильтров, появляется строкой
- * без роли. Прежний выбор поисков (до фильтров) переводится один раз: выбранные — включены и отмечены.
- */
 export async function syncHirify(db: Db, apiKey: string): Promise<Filter[]> {
   const feeds = await listFeedsFull(apiKey);
   const settings = repo.getSettings(db);
@@ -58,17 +48,14 @@ export async function syncHirify(db: Db, apiKey: string): Promise<Filter[]> {
   return filters;
 }
 
-/** Что агент называет в правке фильтров: без `id` — новый фильтр, с `id` — правка или удаление существующего. */
 export interface FilterInput {
   id?: unknown;
   source?: unknown;
-  /** Роли фильтра — названия из таблицы ролей; одна роль — можно `role`. */
   roles?: unknown;
   role?: unknown;
   keywords?: unknown;
   place?: unknown;
   remote?: unknown;
-  /** Уровень LinkedIn: "entry" или пусто (05 DS-09). */
   level?: unknown;
   criteria?: unknown;
   delete?: unknown;
@@ -182,7 +169,6 @@ export function planFilters(settings: Settings, inputs: FilterInput[], working: 
   return ops;
 }
 
-/** Правка строкой — для «что изменится». */
 export function describeOps(role: Role, ops: FilterOp[]): string[] {
   const src = (f: Filter) => (f.source === 'linkedin' ? 'LinkedIn' : 'hirify');
   return ops.map((op) => {
@@ -236,7 +222,6 @@ export async function applyOps(db: Db, ops: FilterOp[], hirifyKey: () => Promise
   return { before, after, failed };
 }
 
-/** Вернуть фильтры к прежнему виду — отмена правки из журнала; пары в hirify приводятся следом, насколько получится. */
 export async function restoreFilters(db: Db, before: Filter[], hirifyKey: () => Promise<string | null>): Promise<void> {
   const current = repo.getSettings(db).filters;
   const key = [...before, ...current].some((f) => f.source === 'hirify') ? await hirifyKey().catch(() => null) : null;
@@ -262,7 +247,6 @@ export async function deleteFilter(db: Db, id: string, hirifyKey: () => Promise<
   return filter;
 }
 
-/** Включить или выключить фильтр в работающем приложении («Настройки → Источники»). */
 export function toggleFilter(db: Db, id: string, enabled: boolean): void {
   const filters = repo.getSettings(db).filters;
   if (!filters.some((f) => f.id === id)) throw new Error('такого фильтра нет');

@@ -1,13 +1,9 @@
 import type { Turn } from '../shared/review.ts';
 
-// Чтение транскрипта интервью (08 IR-02): текст с репликами «Имя: текст», .vtt, .srt, выгрузка .json, сплошной текст.
-// Чистая функция: текст файла → пронумерованные реплики. Откуда транскрипт — неважно.
-
 export class TranscriptError extends Error {}
 
 export interface Parsed {
   turns: Turn[];
-  /** Говорящие разделены: хотя бы двое, у каждого не меньше двух реплик. */
   diarized: boolean;
   speakers: { name: string; turns: number }[];
 }
@@ -18,7 +14,6 @@ interface Raw {
   text: string;
 }
 
-/** Предел длины разговора — текста реплик, без разметки файла. */
 export const MAX_CHARS = 600_000;
 /** Предел размера самого файла, знаков: интерфейс не берёт файлы больше 3 МБ. */
 export const MAX_FILE_CHARS = 3_000_000;
@@ -32,7 +27,6 @@ function seconds(value: string): number {
     .reduce((sum, part) => sum * 60 + part, 0);
 }
 
-/** Похоже на имя говорящего: коротко, до четырёх слов, без знаков предложения. */
 function isName(value: string): boolean {
   const s = value.trim();
   if (!s || s.length > 40) return false;
@@ -43,8 +37,6 @@ function isName(value: string): boolean {
 function cleanName(value: string): string {
   return value.replace(/\s+/g, ' ').replace(/^[-–—*>\s]+|[\s*]+$/g, '').trim();
 }
-
-// --- .json (Fireflies и похожие): массив объектов с текстом, говорящим и временем ---
 
 const TEXT_KEYS = ['text', 'sentence', 'raw_text', 'content', 'transcript'];
 const SPEAKER_KEYS = ['speaker_name', 'speakerName', 'speaker', 'name', 'user'];
@@ -92,8 +84,6 @@ function fromJson(text: string): Raw[] | null {
   });
 }
 
-// --- .vtt и .srt: блоки с «00:00:01.000 --> 00:00:04.000» ---
-
 function fromCues(text: string): Raw[] {
   const out: Raw[] = [];
   for (const block of text.split(/\n\s*\n/)) {
@@ -118,8 +108,6 @@ function fromCues(text: string): Raw[] {
   return out;
 }
 
-// --- Текст: «Имя: текст», «[00:12] Имя: текст», «Имя (00:12): текст», «Имя  00:12» и текст ниже, сплошной текст ---
-
 const LINE_TIME_NAME = new RegExp(`^\\[?${TIME}\\]?\\s*[-–—|]?\\s*(.+?):\\s*(.*)$`);
 const LINE_NAME_TIME = new RegExp(`^(.+?)\\s*[\\[(]${TIME}[\\])]\\s*:?\\s*(.*)$`);
 const LINE_HEAD = new RegExp(`^(.+?)\\s*[-–—|,]?\\s+\\[?${TIME}\\]?$`);
@@ -132,7 +120,6 @@ function fromLines(text: string): Raw[] {
   let current = null as Raw | null;
   let pendingTime: number | null = null;
   let blank = true;
-  /** Имена, уже встреченные как говорящие: их заголовок «Имя 00:12» узнаётся и без пустой строки перед ним. */
   const known = new Set<string>();
   const open = (speaker: string | null, t: number | null, body: string) => {
     current = { speaker: speaker ? cleanName(speaker) : null, t: t ?? pendingTime, text: body.trim() };
@@ -234,7 +221,6 @@ export function parseTranscript(input: string): Parsed {
   return { turns, diarized, speakers: [...speakers].map(([name, n]) => ({ name, turns: n })).sort((a, b) => b.turns - a.turns) };
 }
 
-/** Кто из говорящих — соискатель (IR-04): по имени из шапки резюме; не один подходящий — null, спросим. */
 export function guessMe(speakers: string[], names: string[]): string | null {
   const tokens = new Set(names.flatMap((n) => n.toLowerCase().split(/[^\p{L}]+/u)).filter((t) => t.length >= 3));
   const mine = speakers.filter((s) => /^(я|me|you|соискатель)$/i.test(s.trim()) || s.toLowerCase().split(/[^\p{L}]+/u).some((t) => tokens.has(t)));

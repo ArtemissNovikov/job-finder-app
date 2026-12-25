@@ -69,7 +69,6 @@ async function hirifyRequest<T>(
   try {
     payload = (await response.json()) as Envelope<T>;
   } catch {
-    // не JSON — разберём по статусу ниже
   }
   if (!response.ok || !payload?.ok) {
     const error = payload?.error;
@@ -103,7 +102,6 @@ export async function listFeeds(apiKey: string): Promise<HirifyFeed[]> {
   return (Array.isArray(data) ? data : []).map(toFeed).filter((f) => Number.isFinite(f.id));
 }
 
-/** Сохранённый поиск с фильтрами (`criteria`) — для агента настройки (ADR 0012). */
 export interface HirifyFeedFull extends HirifyFeed {
   criteria: Record<string, unknown>;
 }
@@ -127,12 +125,10 @@ export async function patchFeed(apiKey: string, feedId: number, patch: { name?: 
   await hirifyRequest(apiKey, 'PATCH', `/api/agent/feeds/${feedId}`, {}, patch);
 }
 
-/** Удалить поиск по названию — только для отмены созданного агентом поиска. */
 export async function removeFeed(apiKey: string, name: string): Promise<void> {
   await hirifyRequest(apiKey, 'POST', '/api/agent/setup/saved-search', {}, { name, state: 'absent' });
 }
 
-/** Справочник фильтров hirify — текст для агента, который составляет фильтр. */
 export async function filterGuide(apiKey: string): Promise<string> {
   const { data } = await hirifyGet<unknown>(apiKey, '/api/agent/filters/guide');
   if (typeof data === 'string') return data;
@@ -149,7 +145,6 @@ export interface FeedCard {
 
 const cardUrl = (card: FeedCard) => `https://hirify.me/vacancy/${card.slug}`;
 
-/** Карточка ленты — для отбора по названию (06 TR-03): полного текста и компании у неё ещё нет. */
 export const toTitleCard = (card: FeedCard): TitleCard => ({ externalId: String(card.vacancy_id), title: card.title, company: null, url: cardUrl(card) });
 
 /**
@@ -198,7 +193,6 @@ export function toPublication(card: FeedCard, full: Record<string, unknown>): Ra
   };
 }
 
-/** Структурные поля hirify — агенту как подсказки, не как истина (ADR 0004). Регионы — по названию. */
 export function hintsOf(full: Record<string, unknown>): Record<string, unknown> {
   const names = (value: unknown) =>
     Array.isArray(value)
@@ -223,10 +217,6 @@ export function hintsOf(full: Record<string, unknown>): Record<string, unknown> 
   return hints;
 }
 
-/**
- * Ключ и поиски включённых фильтров hirify (05 DS-09): перед сбором фильтры сверяются с аккаунтом. Нет — ошибка с
- * подсказкой, где поправить.
- */
 async function selectedFeeds(db: Db): Promise<{ apiKey: string; feeds: HirifyFeed[] }> {
   const apiKey = await readSecret(db, HIRIFY_SECRET);
   if (!apiKey) throw new Error('не задан ключ API — Настройки → hirify');
@@ -279,7 +269,6 @@ export function createHirifySource(db: Db): SourceModule {
       const { apiKey, feeds } = await selectedFeeds(db);
       const settings = getSettings(db);
 
-      // Карточки из всех поисков; одна вакансия в нескольких поисках — один раз.
       const cards = new Map<number, FeedCard>();
       for (const feed of feeds) {
         for (let page = 1; page <= MAX_PAGES; page++) {
@@ -302,7 +291,6 @@ export function createHirifySource(db: Db): SourceModule {
       const kept = new Set((await context.screenTitles(fresh.map(toTitleCard), settings.hirifyMaxReads)).map((c) => c.externalId));
       const { toRead, rest } = planReads(fresh, kept, context.restoredCards(), settings.hirifyMaxReads);
       if (context.firstRun && rest.length) {
-        // Первая проверка: старый хвост выдачи — базовая линия, в анализ не пойдёт (DS-06).
         context.markSeen(rest.map((card) => String(card.vacancy_id)));
         log('info', `hirify: первая проверка — читаем ${toRead.length} самых свежих, остальные ${rest.length} запомнены как виденные`);
       } else if (rest.length) {

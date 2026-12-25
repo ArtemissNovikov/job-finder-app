@@ -1,16 +1,11 @@
-// Разбор интервью по транскрипту (08 TP-5c, IR-01…IR-14): общие типы сервера и интерфейса.
-
 /** Реплика транскрипта; номера ставит приложение — по ним ссылается разбор (IR-07). */
 export interface Turn {
   n: number;
-  /** Имя говорящего из файла; null — говорящие не разделены. */
   speaker: string | null;
-  /** Секунды от начала записи, если время есть в файле. */
   t: number | null;
   text: string;
 }
 
-/** Дата интервью из имени файла (IR-03): «… 2026-11-05 …», «05.11.2026», «2026_11_05». */
 export function dateFromName(fileName: string): string | null {
   const iso = /(20\d{2})[-_.](\d{2})[-_.](\d{2})/.exec(fileName);
   if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
@@ -36,7 +31,6 @@ export function decodeText(bytes: Uint8Array): string {
 export type Grade ='strong' | 'ok' | 'weak';
 export const GRADE_LABEL: Record<Grade, string> = { strong: 'сильно', ok: 'нормально', weak: 'слабо' };
 
-/** Вопрос собеседника с ответом соискателя и замечанием (IR-06). */
 export interface ReviewQuestion {
   question: string;
   qTurn: number | null;
@@ -45,13 +39,11 @@ export interface ReviewQuestion {
   grade: Grade;
   good: string;
   improve: string;
-  /** История из профиля, которой можно было ответить. */
   story: string | null;
 }
 
 export interface ReviewNote {
   text: string;
-  /** Реплика, где это прозвучало; null — модель не сослалась или сослалась мимо. */
   turn: number | null;
 }
 
@@ -64,10 +56,6 @@ export interface ReviewAnalysis {
   proposals: ReviewNote[];
 }
 
-/**
- * Состояние разбора у интервью (IR-10): none — транскрипта нет; unparsed — файл не разобран; who — «кто вы?»;
- * loaded — транскрипт есть, разбор не шёл (прервали); running; limit; error; ready; stale — транскрипт или «кто вы» сменились.
- */
 export type ReviewState = 'none' | 'unparsed' | 'who' | 'loaded' | 'running' | 'limit' | 'error' | 'ready' | 'stale';
 
 export interface ReviewBrief {
@@ -76,7 +64,6 @@ export interface ReviewBrief {
   fileName: string | null;
   /** Причина для unparsed, limit и error. */
   message: string | null;
-  /** Говорящие разделены; false — разбор с пометкой «точность ниже» (IR-04). */
   diarized: boolean;
   speakers: { name: string; turns: number }[];
   me: string | null;
@@ -93,8 +80,6 @@ export interface ReviewView extends ReviewBrief {
   turns: Turn[];
   /** Разбор этого транскрипта, если он есть (hasAnalysis). */
   analysis: ReviewAnalysis | null;
-  /** Длительность по меткам времени файла. */
   durationSec: number | null;
-  /** Доля речи соискателя, %, по знакам. */
   myShare: number | null;
 }

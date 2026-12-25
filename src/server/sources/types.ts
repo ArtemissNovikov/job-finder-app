@@ -4,18 +4,15 @@ import type { Filter } from '../../shared/filters.ts';
 // новый подключается добавлением в реестр, без правки сборщика.
 
 export interface RawPublication {
-  /** ID вакансии в источнике — для D-0. */
   externalId: string;
   url: string;
   title: string;
   company: string | null;
   description: string;
   publishedAt: string | null;
-  /** Структурные поля источника — подсказки агенту анализа (ADR 0004). */
   hints?: Record<string, unknown> | null;
 }
 
-/** Карточка выдачи источника: название известно, полный текст ещё не читался (06 TR-03). */
 export interface TitleCard {
   externalId: string;
   title: string;
@@ -24,13 +21,9 @@ export interface TitleCard {
 }
 
 export interface FetchContext {
-  /** Публикация уже в реестре (D-0) — модуль может не читать её полный текст и не тратить лимит источника. */
   isKnown(externalId: string): boolean;
-  /** Источник уже видел этот ID в выдаче (DS-06): в анализ идут только невиденные. */
   isSeen(externalId: string): boolean;
-  /** Запомнить ID как виденные — без анализа. */
   markSeen(externalIds: string[]): void;
-  /** Первая проверка источника: всё, что уже лежит в выдаче, — базовая линия (DS-06). */
   firstRun: boolean;
   /**
    * Отбор по названию (06 раздел 1): какие из новых карточек читать. `limit` — сколько текстов источник прочитает за
@@ -39,13 +32,12 @@ export interface FetchContext {
    * источник в эту проверку ничего не читает (TR-07).
    */
   screenTitles(cards: TitleCard[], limit: number): Promise<TitleCard[]>;
-  /** Карточки, которые соискатель вернул кнопкой «Всё-таки проверить» (TR-09): читать первыми, без отбора. */
   restoredCards(): TitleCard[];
 }
 
 /** Выдача одного фильтра карточками — для проверки фильтров (25 UC-16): без чтения страниц вакансий и без записи в базу. */
 export type FilterPreview =
-  | { cards: TitleCard[]; /** Выдача больше предела страниц: найдено больше, чем просмотрено (25 ER-CHK-06). */ truncated: boolean }
+  | { cards: TitleCard[]; truncated: boolean }
   | { error: string };
 
 export interface SourceModule {
@@ -53,14 +45,8 @@ export interface SourceModule {
   name: string;
   /** Новые публикации источника. Ошибка — исключение: сборщик изолирует её (NFR-08). */
   fetch(context: FetchContext): Promise<RawPublication[]>;
-  /** Условия не отобраны фильтрами источника: перед анализом — предварительный отсев (06 раздел 9). */
   prefilter?: boolean;
-  /** Последняя проверка источника остановилась на шаге соискателя (вход в LinkedIn, 08 UX-23). */
   needsLogin?(): boolean;
-  /**
-   * Проверка доступа без сбора (05 DS-05): при старте приложения и по щелчку на жёлтом источнике — взять хотя бы одну вакансию.
-   * Ответ — что нашлось, коротко; нет доступа — исключение.
-   */
   probe?(): Promise<string>;
   /**
    * Проверка фильтров (25 UC-16): выдача каждого фильтра карточками — без страниц вакансий, без «виденных». По каждому

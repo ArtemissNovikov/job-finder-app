@@ -7,9 +7,6 @@ import { getStoriesDoc, listProximityMap, renderProximityMap } from './profile.t
 import { readStructured, runClaude } from './analysis/claude.ts';
 import { storiesOfResume } from './resume.ts';
 
-// Генератор сообщений для отклика (08 BR-08, документ 16): `claude -p` без инструментов, как анализ (NFR-30).
-// Истории — из списка историй, по фокусу вакансии; глубина — по бюджету символов (16, 2026-11-03).
-
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -64,7 +61,6 @@ const FORMAT_RULES: Record<MessageFormat, string> = {
   site: 'Формат: поле на сайте (мотивация в форме отклика). Начни с «почему эта роль» одной фразой.',
 };
 
-/** Глубина сообщения по бюджету символов (16, «Глубина по бюджету символов»). */
 export function depthFor(maxChars: number | null): 'short' | 'medium' | 'long' {
   if (maxChars !== null && maxChars <= 400) return 'short';
   if (maxChars !== null && maxChars <= 1200) return 'medium';
@@ -96,7 +92,6 @@ export function maxCharsFor(format: MessageFormat, settings: Settings, requested
   return requested ?? settings.emailMaxChars;
 }
 
-/** Файл профиля целиком; нет файла — пусто. */
 function readOptional(path: string | undefined): string {
   if (!path) return '';
   try {
@@ -110,7 +105,6 @@ function tagged(tag: string, text: string): string {
   return text ? `<${tag}>\n${text}\n</${tag}>` : '';
 }
 
-/** Все требования из анализа — покрытые и непокрытые; у покрытых — чем подтверждено по карте. */
 function requirements(reasons: Reason[], entries: ProximityEntry[]): string {
   const evidence = new Map(entries.map((e) => [e.subject, e.evidence]));
   return reasons
@@ -124,7 +118,6 @@ function requirements(reasons: Reason[], entries: ProximityEntry[]): string {
     .join('\n');
 }
 
-/** «PR-13» → «PR-13. Проверка внутренних вакансий…» по заголовкам списка историй. */
 function storyTitles(ids: string[], storiesText: string): string[] {
   return ids.map((id) => storiesText.match(new RegExp(`^### (${id}\\.[^\\n]*)`, 'm'))?.[1] ?? id);
 }
@@ -145,15 +138,12 @@ export async function generateMessage(
   if (request.format === 'site' && !maxChars) return { kind: 'error', message: 'для поля на сайте укажите максимум символов' };
 
   const entries = listProximityMap(db);
-  // Список историй — из базы: его правит агент настройки (ADR 0012).
   const storiesText = getStoriesDoc(db);
   const system = [
     INSTRUCTIONS,
     `<style>\n${readFileSync(stylePath, 'utf8')}\n</style>`,
-    // 16 MS-01: личное — из «Правил сообщений» соискателя, а не из общих правил.
     tagged('seeker_rules', settings.messageRules.map((r) => `- ${r}`).join('\n')),
     `<proximity_map>\n${renderProximityMap(entries)}\n</proximity_map>`,
-    // Резюме — из настроек, если задано, иначе файл профиля (ADR 0008, 2026-10-29).
     tagged('resume', settings.profileText.trim() || readOptional(resumePath)),
     tagged('stories', storiesText),
   ]

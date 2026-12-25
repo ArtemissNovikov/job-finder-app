@@ -47,22 +47,17 @@ export interface AppDeps {
   db: Db;
   worker: Worker;
   sources: SourceModule[];
-  /** Отбор по названию дешёвой моделью (06 раздел 1); нет — берутся все карточки. */
   titleScreen?: TitleScreen;
-  /** Вызов Claude у агента — подменяется в тестах. */
   runClaude?: agent.AgentDeps['run'];
   webDir: string;
   proximityMapPath: string;
-  /** Документ 16 — стиль сообщений для генератора (BR-08). */
   stylePath: string;
   resumePath: string;
   storiesPath: string;
-  /** Папка профиля в папке данных: сюда сохраняется загруженное резюме (08 ON-04). */
   profileDir: string;
   sandboxDir: string;
   dataDir: string;
   whisper: { exe: string; model: string; dir: string };
-  /** Свой адрес — для печатной страницы резюме в Chrome (ADR 0015). */
   selfUrl: string;
   onShutdown: () => void;
 }
@@ -79,7 +74,6 @@ export function isLocalHost(host: string | undefined): boolean {
   }
 }
 
-/** Заголовок Origin — страница с этого компьютера; `null` (файл, песочница) — нет. */
 export function isLocalOrigin(origin: string): boolean {
   try {
     const url = new URL(origin);
@@ -94,7 +88,6 @@ export function buildApp(deps: AppDeps) {
   const app = Fastify({ logger: false });
   let checkRunning = false;
 
-  // Ошибки действий соискателя — 400 с текстом для интерфейса; остальное — 500 и запись в журнал.
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof applications.ActionError) return reply.code(400).send({ error: error.message });
     const message = error instanceof Error ? error.message : String(error);
@@ -131,7 +124,6 @@ export function buildApp(deps: AppDeps) {
 
   const linkedin = sources.find((s) => s.id === 'linkedin') as LinkedinSource | undefined;
 
-  /** Проверка в фоне (C-06); интерфейс опрашивает /api/state. */
   function startCheck(list: SourceModule[]): boolean {
     if (checkRunning) return false;
     checkRunning = true;
@@ -145,7 +137,6 @@ export function buildApp(deps: AppDeps) {
     return true;
   }
 
-  // 05 DS-05: проверка доступа к источнику — при старте приложения и по щелчку на жёлтом источнике; сбор она не заменяет.
   const probes = new Map<string, SourceProbe>();
   async function probeSource(source: SourceModule): Promise<SourceProbe> {
     probes.set(source.id, { ok: null, detail: 'проверяю доступ…', at: new Date().toISOString() });
@@ -190,7 +181,6 @@ export function buildApp(deps: AppDeps) {
         waitingForCheck: workerState.waitingForCheck,
         windowCount: workerState.windowCount,
       },
-      // 08 TP-5b, IV-07: число «Календаря» — ещё не закончились; «Как прошло?» — закончились без исхода.
       counts: { ...repo.counts(db), interviews: upcoming.next.length, interviewsPending: upcoming.pending.length },
       linkedin: linkedin?.state() ?? 'idle',
       tasks: {
@@ -202,14 +192,12 @@ export function buildApp(deps: AppDeps) {
     };
   });
 
-  // «Проверить» (C-06): сбор идёт в фоне, интерфейс опрашивает /api/state.
   app.post('/api/check', async (_request, reply) => {
     if (!enabledSources(db, sources).length) return reply.code(400).send({ error: 'не включён ни один источник — «Настройки → Источники»' });
     if (!startCheck(enabledSources(db, sources))) return reply.code(409).send({ error: 'проверка уже идёт' });
     return reply.code(202).send({ started: true });
   });
 
-  // 08 UX-23: окно входа в LinkedIn; после входа сбор LinkedIn запускается сам.
   app.post('/api/sources/linkedin/login', async (_request, reply) => {
     if (!linkedin) return reply.code(404).send({ error: 'источник LinkedIn не подключён' });
     if (linkedin.state() === 'collecting' || linkedin.state() === 'login_window') return reply.code(409).send({ error: 'LinkedIn занят — дождитесь конца' });
@@ -232,10 +220,7 @@ export function buildApp(deps: AppDeps) {
 
   app.get('/api/duplicates', async () => repo.listDuplicates(db));
 
-  // Расход Claude (П-5): за 5 часов — окно подписки, за сутки и неделю.
   app.get('/api/usage', async () => [5, 24, 168].map((hours) => usageSummary(db, hours)));
-
-  // --- Решение по вакансии и отклик (08 TP-3, TP-5, TP-5a) ---
 
   type IdParams = { Params: { id: string } };
   const id = (request: { params: { id: string } }) => Number(request.params.id);
@@ -247,7 +232,6 @@ export function buildApp(deps: AppDeps) {
     return { ok: true };
   });
 
-  // 06 TR-09, 08 UX-25: карточки, отсеянные по названию до чтения текста, и «Всё-таки проверить».
   app.get('/api/title-dropped', async () => repo.listTitleDropped(db));
 
   app.post<{ Body: { sourceId?: unknown; externalId?: unknown } }>('/api/title-dropped/restore', async (request, reply) => {
@@ -280,7 +264,6 @@ export function buildApp(deps: AppDeps) {
       if (!format || !(format in MESSAGE_FORMAT_LABEL)) throw new applications.ActionError('неизвестный формат сообщения');
       // Свой максимум — только у поля на сайте; у остальных форматов лимит из настроек (16), чужое число его не перекрывает.
       const maxChars = format === 'site' && Number.isInteger(request.body?.maxChars) ? Number(request.body?.maxChars) : null;
-      // Пишется в фоне (08 UI-01): соискатель может уйти к другой вакансии — в списке горит огонёк.
       const outcome = await track(
         db,
         id(request),
@@ -330,11 +313,9 @@ export function buildApp(deps: AppDeps) {
     return { ok: true };
   });
 
-  // --- Резюме под вакансию (08 TP-3b, ADR 0015): одно на вакансию; пересборка с пожеланием — через «Агента» ---
   app.get<IdParams>('/api/vacancies/:id/resume', async (request) => resume.getView(db, id(request)));
   app.post<IdParams>('/api/vacancies/:id/resume', async (request, reply) => {
     const vacancyId = id(request);
-    // Собирается в фоне (08 RV-06): соискатель может уйти к другой вакансии — в списке горит огонёк.
     const outcome = await track(
       db,
       vacancyId,
@@ -351,7 +332,6 @@ export function buildApp(deps: AppDeps) {
     resume.editDraft(db, id(request), request.body.doc);
     return resume.getView(db, id(request));
   });
-  // 08 RV-10: «Скачать PDF» — вёрстка в Chrome, файл в папку резюме, в буфер обмена файлом.
   app.post<IdParams>('/api/vacancies/:id/resume/pdf', async (request, reply) => {
     try {
       return await resumePdf.savePdf(db, deps.selfUrl, id(request));
@@ -360,7 +340,6 @@ export function buildApp(deps: AppDeps) {
       return reply.code(400).send({ error: `PDF не сохранён: ${error instanceof Error ? error.message : String(error)}` });
     }
   });
-  // 08 RV-09: шаг по истории версий — стрелки и Ctrl+Z / Ctrl+Y.
   app.post<IdParams>('/api/vacancies/:id/resume/undo', async (request) => {
     resume.step(db, id(request), -1);
     return resume.getView(db, id(request));
@@ -428,12 +407,9 @@ export function buildApp(deps: AppDeps) {
   });
 
 
-  // Карта близости (ADR 0008): мастер — база, правит агент настройки (ADR 0012).
   app.get('/api/profile/map', async (): Promise<ProximityEntry[]> => listProximityMap(db));
   // Список историй для просмотра (08 UI-04); правки — только через агента.
   app.get('/api/profile/stories', async (): Promise<StoriesView> => getStoriesView(db));
-
-  // --- Агент настройки (ADR 0012) ---
 
   const agentDeps: agent.AgentDeps = {
     db,
@@ -448,7 +424,6 @@ export function buildApp(deps: AppDeps) {
     run: deps.runClaude,
   };
 
-  // --- Первичная настройка (22, разделы 4–5; 25) ---
   const filterCheck = createFilterCheck({ db, sources, titleScreen: deps.titleScreen });
   const setupDeps: setup.SetupDeps = {
     db,
@@ -491,7 +466,6 @@ export function buildApp(deps: AppDeps) {
     return view();
   });
   app.delete<IdParamsString>('/api/onboarding/resume/:id', async (request) => {
-    // 25 UC-06 AF-1: ушёл с шага, не нажав кнопку, — новый файл забывается.
     resumeUpload.discard(request.params.id);
     return { ok: true };
   });
@@ -519,7 +493,6 @@ export function buildApp(deps: AppDeps) {
     setup.startFilterCheck(setupDeps);
     return view();
   });
-  /** `vacancy` — номер вакансии или «settings» для чата настроек. */
   const chatTarget = (value: string) => (value === 'settings' ? null : Number(value));
 
   app.get<{ Params: { target: string } }>('/api/agent/:target', async (request) => {
@@ -535,10 +508,8 @@ export function buildApp(deps: AppDeps) {
     return outcome.conversation;
   });
 
-  // Образец оформления: резюме по банку пунктов (08 ON-08).
   app.get('/api/resume-preview', async () => resume.bankPreview(db));
 
-  // Резюме файлом в общем разговоре (08 ON-04): контакты — на проверку, агенту — текст без них.
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: 15 * 1024 * 1024 }, (_request, body, done) => done(null, body));
   app.post<{ Querystring: { name?: string } }>('/api/resume-upload', async (request) =>
     resumeUpload.receive(deps.profileDir, request.body as Buffer, String(request.query.name ?? 'resume'), db),
@@ -547,7 +518,6 @@ export function buildApp(deps: AppDeps) {
     const lang = request.body?.lang === 'ru' ? 'ru' : 'en';
     const empty = { name: '', email: '', phone: '', linkedin: '', telegram: '' };
     const { message, upload } = resumeUpload.confirm(db, request.params.id, { ...empty, ...(request.body?.contacts ?? {}) }, lang);
-    // 08 ON-08: оформление PDF — в фоне, картинка с закрашенными контактами; агент увидит его в следующих ответах.
     if (upload.kind === 'pdf') {
       const mask = [...Object.values(upload.confirmed ?? {}), ...Object.values(upload.found)].filter(Boolean);
       resumeDesign.analyzeDesign({ db, sandboxDir: deps.sandboxDir }, { path: upload.path, fileName: upload.fileName, mask }).catch((error) => log('warn', 'оформление резюме: сбой', error));
@@ -557,15 +527,12 @@ export function buildApp(deps: AppDeps) {
     return outcome.conversation;
   });
 
-  // «Очистить разговор» — общий или вакансии (ADR 0012, дополнение 2026-11-18).
   app.delete<{ Params: { target: string } }>('/api/agent/:target', async (request) => {
     agent.clearConversation(db, chatTarget(request.params.target));
     return { ok: true };
   });
 
   app.get('/api/edits', async () => agent.listEdits(db));
-
-  // --- Интервью и календарь (08 TP-5b): вносит агент; здесь — просмотр, «в календаре», «Как прошло?», .ics ---
 
   app.get<{ Querystring: { from?: string; to?: string } }>('/api/interviews', async (request) => ({
     interviews: interviews.listInterviews(db, request.query.from, request.query.to),
@@ -594,9 +561,6 @@ export function buildApp(deps: AppDeps) {
       .send(interviews.icsOf(db, id(request))),
   );
 
-  // --- Разбор интервью по транскрипту (08 TP-5c) ---
-
-  /** Разбор идёт в фоне с огоньком в списке (IR-05, UI-01); ответа не ждём. */
   const startReview = (interviewId: number): void => {
     if (!review.canRun(db, interviewId)) return;
     const vacancyId = interviews.getInterview(db, interviewId).vacancyId;
@@ -698,7 +662,6 @@ export function buildApp(deps: AppDeps) {
       repo.updateSettings(db, { enabledSources: [...settings.enabledSources, 'hirify'] });
     }
     log('info', 'hirify: ключ сохранён');
-    // 25 UC-15: сохранённые поиски аккаунта появляются строками сразу; пока идёт настройка, агент предлагает фильтры.
     await filters.syncHirify(db, key).catch((error) => log('warn', 'hirify: сверка поисков не удалась', String(error)));
     setup.sourceConnected(setupDeps, 'hirify');
     return { ok: true };
@@ -725,7 +688,6 @@ export function buildApp(deps: AppDeps) {
         readsRemaining: data.quota?.read?.remaining ?? null,
         requestsRemaining: data.quota?.requests?.remaining ?? null,
       };
-      // 25 ER-INT-05: фильтры hirify сверяются с сохранёнными поисками аккаунта.
       await filters.syncHirify(db, key);
     } catch (error) {
       status.error = error instanceof HirifyError ? `${error.message} (${error.code})` : String(error);

@@ -3,8 +3,6 @@ import { isTimeZone } from '../shared/time.ts';
 import { HEADER_FIELDS } from '../shared/resume.ts';
 import type { ResumeHeader } from '../shared/resume.ts';
 
-// Проверка правки настроек — общая для формы настроек и агента настройки (ADR 0012): неверные значения отбрасываются.
-
 export function sanitizeSettings(body: Partial<Settings>): Partial<Settings> {
   const patch: Partial<Settings> = {};
   if (typeof body.autoContinue === 'boolean') patch.autoContinue = body.autoContinue;
@@ -54,7 +52,6 @@ export function sanitizeSettings(body: Partial<Settings>): Partial<Settings> {
   }
   if (typeof body.resumeModel === 'string' && /^[\w.-]+$/.test(body.resumeModel)) patch.resumeModel = body.resumeModel;
   if (typeof body.resumeEffort === 'string' && /^(low|medium|high|xhigh|max)$/.test(body.resumeEffort)) patch.resumeEffort = body.resumeEffort;
-  // Папка PDF резюме (08 RV-10): полный путь — Windows (C:\…, \\сервер) или Mac (/Users/…) — или null — «Загрузки».
   if (body.resumeDir === null || (typeof body.resumeDir === 'string' && /^([a-zA-Z]:[\\/]|\\\\|\/)/.test(body.resumeDir.trim()))) {
     patch.resumeDir = body.resumeDir === null ? null : body.resumeDir.trim();
   }
@@ -63,7 +60,6 @@ export function sanitizeSettings(body: Partial<Settings>): Partial<Settings> {
     const clean = (h: unknown) => (h && typeof h === 'object' ? Object.fromEntries(HEADER_FIELDS.map((k) => [k, String((h as Record<string, unknown>)[k] ?? '').trim()])) : null) as ResumeHeader | null;
     patch.resumeHeaders = { en: clean(body.resumeHeaders.en), ru: clean(body.resumeHeaders.ru) };
   }
-  // 19 RS-06: длина сводки для проверки.
   if (Number.isInteger(body.resumeSummaryMaxChars) && body.resumeSummaryMaxChars! >= 150 && body.resumeSummaryMaxChars! <= 1000) {
     patch.resumeSummaryMaxChars = body.resumeSummaryMaxChars;
   }

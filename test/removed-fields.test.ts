@@ -1,5 +1,5 @@
 // Снятые поля и правила роли и условий (06 версия 1.18) не возвращаются — ни в коде, ни в правилах для модели, ни в документах.
-// Упоминание допустимо только в истории версий (строка «> …») или в строке со ссылкой на «1.18» — там, где записано, что это снято.
+// Упоминание допустимо только в истории версий (строка «> …»), в строке с «1.18» и в константе LEGACY, которая переводит старые данные.
 // docs/archive — история решений (CLAUDE.md), не проверяется.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,7 +50,7 @@ test('06 версия 1.18: снятые поля и правила роли и 
     readFileSync(path, 'utf8')
       .split('\n')
       .forEach((line, i) => {
-        if (line.trimStart().startsWith('>') || line.includes('1.18')) return;
+        if (line.trimStart().startsWith('>') || line.includes('1.18') || (rel === 'src/shared/role.ts' && line.startsWith('const LEGACY = '))) return;
         for (const [pattern, why] of REMOVED) {
           const match = pattern.exec(line);
           if (match) found.push(`${rel}:${i + 1} «${match[0]}» — ${why}`);

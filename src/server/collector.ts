@@ -7,8 +7,6 @@ import { NEAR_LITERAL_THRESHOLD, fingerprint, jaccard, matchKey, shingles } from
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 
-// Сборщик (TP-2, шаги 1–3): опрос модулей, отбор по названию, дешёвые проверки копий, постановка в очередь.
-
 /**
  * Отбор по названию — общий шаг для источников, где название известно до чтения текста (06 раздел 1, ADR 0006).
  * Возвращает взятые карточки в прежнем порядке. Карточки с сохранённым решением в модель повторно не идут (TR-08);
@@ -142,7 +140,6 @@ export function ingest(
     fingerprint: fingerprint(raw.description),
   };
 
-  // D-11: почти буквальная копия — до анализа, без LLM.
   const candidates = repo.copyCandidates(db, pub.matchKey, pub.fingerprint);
   if (candidates.length) {
     const own = shingles(raw.description);

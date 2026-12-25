@@ -1,11 +1,7 @@
 import type { ResumeDoc, ResumeLang, ResumePlace } from '../shared/resume.ts';
 
-// Банк пунктов и места работы (19 RS-08…RS-12, RS-16; ADR 0012) — в списке историй: под заголовком места
-// две строки «Для резюме — …», у истории — поле «Пункты резюме». Модель выбирает из банка, приложение проверяет выбор (RS-01).
-
 export interface BankBullet {
   story: string;
-  /** Номер пункта в истории (RS-16). */
   n: number;
   en: string;
   ru: string;
@@ -14,12 +10,9 @@ export interface BankBullet {
 }
 
 export interface BankPlace {
-  /** Компания — первая часть заголовка «## Компания · роль · период». */
   company: string;
-  /** Период из заголовка: «октябрь 2025 — сейчас». */
   period: string;
   official: string | null;
-  /** «—» — грейда не было: Senior и выше не ставится (RS-09). */
   grade: string | null;
   domain: Record<ResumeLang, string> | null;
   functions: string | null;
@@ -40,14 +33,13 @@ const OFFICIAL_LINE = /^- \*\*Для резюме — официально:\*\*\
 const FUNCTIONS_LINE = /^- \*\*Для резюме — функции:\*\*\s*(.*?)\s*·\s*\*\*не ставится:\*\*\s*(.*)$/m;
 const BULLETS_HEAD = '- **Пункты резюме:**';
 
-/** Пункты из записи истории: «1. EN: …», «RU: …», «Только с: N» под строкой «Пункты резюме». */
 export function parseBullets(block: string): BulletInput[] {
   const lines = block.split(/\r?\n/);
   const start = lines.findIndex((l) => l.trim() === BULLETS_HEAD);
   if (start < 0) return [];
   const out: BulletInput[] = [];
   for (const line of lines.slice(start + 1)) {
-    if (!/^\s/.test(line)) break; // следующее поле истории
+    if (!/^\s/.test(line)) break;
     const text = line.trim();
     const en = /^\d+\.\s+EN:\s*(.*)$/.exec(text);
     if (en) out.push({ en: en[1], ru: '', only: null });
@@ -82,7 +74,6 @@ export function checkBullets(value: unknown): BulletInput[] {
   });
 }
 
-/** Места работы с банком пунктов в порядке документа — обратном хронологическом. Разделы без историй («Общее») — не места. */
 export function parseBank(doc: string): BankPlace[] {
   const places: BankPlace[] = [];
   for (const section of doc.split(/^## /m).slice(1)) {
@@ -125,7 +116,6 @@ function monthIndex(text: string, now: Date): number | null {
   return month < 0 ? null : Number(m[2]) * 12 + month;
 }
 
-/** Месяцев на месте работы по периоду из заголовка: «сентябрь 2023 — июнь 2025» → 21. */
 export function monthsOf(period: string, now = new Date()): number | null {
   const [from, to] = period.split(/\s+[—–-]\s+/);
   const a = from ? monthIndex(from, now) : null;
@@ -135,7 +125,6 @@ export function monthsOf(period: string, now = new Date()): number | null {
 
 const plural = (n: number, one: string, few: string, many: string) =>
   n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
-/** Целые годы с «+», вверх не округляется (19 RS-06). */
 const years = (months: number) => `${Math.floor(months / 12)}+ ${plural(Math.floor(months / 12), 'год', 'года', 'лет')}`;
 
 /** Стаж по местам для сводки (19 RS-06): считает приложение, чтобы модель не ошиблась в годах. */
@@ -150,7 +139,6 @@ export function experienceBlock(bank: BankPlace[], now = new Date()): string {
   return [...lines, `Всего: ${total} мес (${years(total)})`].join('\n');
 }
 
-/** RV-01: чего в банке не хватает для сборки. */
 export function bankMissing(bank: BankPlace[]): string[] {
   if (!bank.length) return ['места работы в списке историй'];
   const out: string[] = [];
@@ -161,7 +149,6 @@ export function bankMissing(bank: BankPlace[]): string[] {
   return out;
 }
 
-/** Описание места работы — две строки под заголовком (ADR 0012, place_set). */
 export function renderPlaceLines(p: Pick<BankPlace, 'official' | 'grade' | 'domain' | 'functions' | 'banned'>): string[] {
   return [
     `- **Для резюме — официально:** ${p.official} · **грейд:** ${p.grade ?? '—'} · **домен (EN / RU):** ${p.domain?.en} / ${p.domain?.ru}`,
@@ -177,7 +164,6 @@ function placeHeading(doc: string, company: string): RegExpExecArray | null {
   return null;
 }
 
-/** Строки описания места сейчас; null — места нет; [] — место есть, описания нет. */
 export function placeLines(doc: string, company: string): string[] | null {
   const head = placeHeading(doc, company);
   if (!head) return null;
@@ -186,7 +172,6 @@ export function placeLines(doc: string, company: string): string[] | null {
   return intro.split('\n').filter((l) => OFFICIAL_LINE.test(l) || FUNCTIONS_LINE.test(l));
 }
 
-/** Заменить описание места: старые строки убираются, новые встают сразу под заголовком. */
 export function replacePlaceLines(doc: string, company: string, lines: string[]): string {
   const head = placeHeading(doc, company);
   if (!head) throw new Error(`нет места работы «${company}» в списке историй`);
@@ -203,14 +188,11 @@ export function replacePlaceLines(doc: string, company: string, lines: string[])
   return `${doc.slice(0, from)}${block}${intro}${tail.slice(introEnd)}`.replace(/\n{3,}/g, '\n\n');
 }
 
-// --- Проверка выбора модели (RS-01, RS-08…RS-12, RS-16) ---
-
 const LADDER = ['middle', 'senior', 'lead', 'principal', 'head', 'director', 'chief'];
 const hasWord = (text: string, word: string) => new RegExp(`(^|[^a-zа-яё])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-zа-яё])`, 'i').test(text);
 
 /** RS-08, RS-09: название в границах места — без запрещённого и без грейда выше бывшего. */
 export function titleAllowed(title: string, place: BankPlace): boolean {
-  // «Junior Project Manager / Analyst — как есть»: название места не меняется.
   if (/как есть/i.test(place.functions ?? '') && place.official) return same(title, place.official);
   const banned = place.banned ?? '';
   const required = /без «(.+?)» не ставится/i.exec(banned)?.[1];
@@ -236,7 +218,6 @@ function placeBullets(chosen: string[], place: BankPlace, lang: ResumeLang): str
     const base = b.only ? place.bullets.find((x) => x.story === b.story && x.n === b.only) : undefined;
     if (base && !picked.includes(base)) picked.splice(i, 0, base);
   }
-  // Места, занятые пунктами истории, остаются; внутри истории — по номерам.
   const byStory = new Map<string, BankBullet[]>();
   for (const b of picked) byStory.set(b.story, [...(byStory.get(b.story) ?? []), b]);
   for (const list of byStory.values()) list.sort((a, b) => a.n - b.n);

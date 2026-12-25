@@ -26,9 +26,6 @@ import type { SortColumn, SortDir, SortState } from './common.tsx';
 import type { Theme } from './common.tsx';
 import type { ToastData } from './common.tsx';
 
-// Интерфейс по 08, раздел 3: верхняя строка, «Входящие», «Мои отклики», «Отсеянные», «Дубли», настройки;
-// карточка вакансии — второй панелью, как в почте.
-
 type Tab = 'inbox' | 'applications' | 'rejected' | 'calendar' | 'duplicates' | 'settings';
 
 
@@ -37,15 +34,11 @@ export function App() {
   const [tab, setTab] = useState<Tab>('inbox');
   const [offline, setOffline] = useState(false);
   const [selected, setSelected] = useState<{ id: number } | null>(null);
-  /** Список на экране — в его порядке: по нему «← k из n →» и переход после решения (08, раздел 3). */
   const [navRows, setNavRows] = useState<VacancyRow[]>([]);
   const [toast, setToast] = useState<ToastData | null>(null);
   const [bump, setBump] = useState(0);
-  /** Чат агента на месте списка (ADR 0012); идёт за открытой вакансией, ✕ возвращает список. */
   const [chat, setChat] = useState<ChatPrefill | null>(null);
-  /** «Агент» в верхней строке (Ctrl+K): разговор без вакансии на месте списка (08, «Чат агента»). */
   const [globalChat, setGlobalChat] = useState<ChatPrefill | null>(null);
-  // Разговор с агентом в «Настройках» живёт в разделе «Профиль»; другой раздел открывает его с началом реплики.
   const [settingsAsk, setSettingsAsk] = useState<ChatPrefill | null>(null);
 
   const refresh = useCallback(async () => {
@@ -63,7 +56,6 @@ export function App() {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  // Ctrl+K — «Агент» из любой вкладки.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -82,7 +74,6 @@ export function App() {
   }, [refresh]);
   const closeToast = useCallback(() => setToast(null), []);
 
-  // Интерфейс опрашивает сервер каждые 1,5 с: после запуска ярлыком страница вернётся сама (08, раздел 3).
   if (offline) {
     return (
       <div className="offline">
@@ -129,7 +120,6 @@ export function App() {
     openApplication(vacancyId);
     openChat('Перенести интервью на ');
   };
-  // 08 BR-06, BR-09: «Не согласен» в строке — одним щелчком карточка и чат агента с первой строкой, как в карточке.
   const disagree = (row: VacancyRow) => {
     open(row.id);
     openChat(disagreeText(row.verdict));
@@ -230,7 +220,6 @@ export function App() {
   );
 }
 
-/** Профиль не настроен и вакансий ещё нет — первый запуск (08 ON-01). */
 function TabButton(props: { current: Tab; id: Tab; onSelect: (tab: Tab) => void; children: ReactNode }) {
   return (
     <button className={props.current === props.id ? 'tab active' : 'tab'} onClick={() => props.onSelect(props.id)}>
@@ -266,7 +255,6 @@ function TopBar({ state, onChange, onAgent }: { state: AppState; onChange: () =>
       >
         {check.running ? 'Проверяю…' : 'Проверить'}
       </button>
-      {/* 08, «Чат агента»: разговор без вакансии — интервью, карта, настройки; Ctrl+K. */}
       <button className="agent-button" onClick={onAgent} title={`Агент — ${MOD}K`}>
         Агент <span className="kbd">{MOD}K</span>
       </button>
@@ -274,7 +262,6 @@ function TopBar({ state, onChange, onAgent }: { state: AppState; onChange: () =>
       <div className="sources">
         {settings.enabledSources.length === 0 && <span className="muted small">источники не включены — «Настройки → Источники»</span>}
         {check.sources.map((s) => {
-          // 08 UX-23: LinkedIn ждёт входа — не ошибка, а шаг соискателя.
           if (s.sourceId === 'linkedin' && state.linkedin !== 'idle') return <LinkedinChip key={s.sourceId} state={state.linkedin} run={run} />;
           if (s.sourceId === 'linkedin' && s.needsLogin) return <LinkedinChip key={s.sourceId} state="needs_login" run={run} />;
           return <SourceChip key={s.sourceId} result={s} probe={check.probes[s.sourceId]} run={run} />;
@@ -318,7 +305,6 @@ function TopBar({ state, onChange, onAgent }: { state: AppState; onChange: () =>
   );
 }
 
-/** Счётчик фоновых задач (08 UI-01): письма и поиск контактов — виден с любой вкладки. */
 function Tasks({ state }: { state: AppState }) {
   const { working, ready } = state.tasks;
   if (!working && !ready) return null;
@@ -354,18 +340,14 @@ interface ListProps {
   selectedId: number | null;
   narrow: boolean;
   onOpen: (id: number) => void;
-  /** Порядок на экране — для навигации в карточке. */
   onRows: (rows: VacancyRow[]) => void;
-  /** Включённые источники: фильтр по источнику — при двух группах и больше (08 UX-22). */
   sources: string[];
   onToast: (toast: ToastData) => void;
   onChanged: () => void;
-  /** «Не согласен» в строке «Отсеянных» (08 BR-06). */
   onDisagree?: (row: VacancyRow) => void;
 }
 
 
-/** Сортируемые колонки «Входящих» (08 UX-20). */
 const INBOX_SORT = {
   published: { value: (r) => r.publishedAt, first: 'desc' },
   verdict: { value: (r) => (r.verdict ? VERDICTS.indexOf(r.verdict) : null), first: 'asc' },
@@ -383,14 +365,12 @@ function VacancyList({ list, version, sources, selectedId, narrow, onOpen, onRow
     [loaded, showFilter, source],
   );
   const rows = useMemo(() => (filtered && list === 'inbox' ? sortRows(filtered, sort, INBOX_SORT) : filtered), [filtered, sort, list]);
-  // «Отсеянные»: навигация — по всем в порядке групп.
   const ordered = useMemo(() => (rows && list === 'rejected' ? rejectedGroups(rows).flatMap(([, g]) => g) : rows), [rows, list]);
   useEffect(() => {
     if (ordered) onRows(ordered);
   }, [ordered]);
   if (!rows || !loaded) return null;
 
-  // 08 BR-06: «✓» в строке и «Отметить все просмотренными» в группе «по условию» — с «Отменить».
   const markSeen = async (ids: number[], text: string) => {
     await api.rejectedSeen(ids);
     onChanged();
@@ -403,7 +383,6 @@ function VacancyList({ list, version, sources, selectedId, narrow, onOpen, onRow
     });
   };
 
-  // 08 UX-22: «Все · hirify N · LinkedIn N» — когда включено две группы источников и больше.
   const chips: [string, string][] = [
     ['all', `Все ${loaded.length}`],
     ...groups.map((g): [string, string] => [g, `${g} ${loaded.filter((r) => sourceGroup(r.sourceId) === g).length}`]),
@@ -553,15 +532,11 @@ function rejectedGroups(rows: VacancyRow[]): [string, VacancyRow[]][] {
 
 function VacancyTable(props: {
   title?: string;
-  /** Кнопка у заголовка группы — «Отметить все просмотренными» (08 BR-06). */
   action?: ReactNode;
-  /** «✓» в строке непросмотренной отсеянной — без открытия (08 BR-06). */
   onSeen?: (row: VacancyRow) => void;
-  /** «Не согласен» в строке — карточка и чат агента (08 BR-06, BR-09). */
   onDisagree?: (row: VacancyRow) => void;
   rows: VacancyRow[];
   reasonColumn?: boolean;
-  /** Сортировка — только во «Входящих» (08 UX-20). */
   sort?: SortState<InboxSort> | null;
   onSort?: (key: InboxSort, first: SortDir) => void;
   selectedId: number | null;
@@ -632,7 +607,6 @@ function VacancyTable(props: {
               {!narrow && (
                 <>
                   <td>
-                    {/* «Отсеяно вами» (08 BR-06): бейдж — ваш вердикт, вердикт системы — подписью. */}
                     <VerdictBadge verdict={row.userVerdict ?? row.verdict} error={row.analysisError} />
                     {row.userVerdict && row.verdict && (
                       <div className="muted small">система считала: {VERDICT_LABEL[row.verdict]}</div>
@@ -642,7 +616,6 @@ function VacancyTable(props: {
                   <td className="muted">{daysAgo(row.publishedAt)}</td>
                   {hasActions && (
                     <td className="row-actions">
-                      {/* 08 BR-06: кнопки справа в строке; «Открыть» нет — строка открывается щелчком. */}
                       {props.onSeen && isUnseen(row) && (
                         <button
                           title="Просмотрено — согласен с отсевом"
@@ -725,7 +698,6 @@ const KIND_LABEL: Record<string, string> = {
   probe: 'Пробы',
 };
 
-/** Расход Claude (П-5): на что ушёл лимит — за окно подписки, сутки, неделю. */
 function UsageView() {
   const [data, setData] = useState<UsageSummary[] | null>(null);
   useEffect(() => {
@@ -782,8 +754,6 @@ function UsageView() {
   );
 }
 
-/** Профиль соискателя: карта близости (06 MR-09, ADR 0008) — мастер в базе, правится в разговоре с агентом (ADR 0012). */
-/** «Настройки → Профиль» (08 UI-04): сводка карты и историй, одна кнопка агента, просмотр карты с поиском и списка историй. */
 function ProfileSettings({ settings, onChanged, ask }: { settings: Settings; onChanged: () => void; ask: ChatPrefill | null }) {
   const [entries, setEntries] = useState<ProximityEntry[] | null>(null);
   const [stories, setStories] = useState<StoriesView | null>(null);
@@ -798,7 +768,6 @@ function ProfileSettings({ settings, onChanged, ask }: { settings: Settings; onC
     load();
   }, [load]);
 
-  // Разговор открыли из другого раздела настроек («Источники» — фильтры через агента).
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!ask) return;
@@ -936,7 +905,6 @@ function ProfileSettings({ settings, onChanged, ask }: { settings: Settings; onC
   );
 }
 
-/** «Оформление резюме» (19 RS-19, 08 ON-08): параметры и образец — вымышленный соискатель или своё резюме по банку пунктов. */
 function StyleView({ stored, onEdit }: { stored: ResumeStyle | null; onEdit: () => void }) {
   const style = styleOf(stored);
   const [sample, setSample] = useState<'demo' | 'own'>('demo');
@@ -1108,7 +1076,6 @@ function ConditionsView({ conditions, onEdit }: { conditions: Conditions; onEdit
 const LEVEL_LABEL: Record<string, string> = { have: 'есть', near: 'близко', far: 'далеко' };
 const LEVEL_BADGE: Record<string, string> = { have: 'covered', near: 'near', far: 'far' };
 
-/** Карта близости с поиском по строке: название, раздел, обоснование (08 UI-04). */
 function MapView({ entries }: { entries: ProximityEntry[] }) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
@@ -1152,7 +1119,6 @@ function MapView({ entries }: { entries: ProximityEntry[] }) {
   );
 }
 
-/** Истории по местам работы; по щелчку — все поля; в конце — «Общее и открытые вопросы» (08 UI-04). */
 function StoriesList({ stories }: { stories: StoriesView }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const flip = (key: string) =>
@@ -1236,11 +1202,6 @@ function StoriesList({ stories }: { stories: StoriesView }) {
   );
 }
 
-/** Верхняя строка, LinkedIn не готов к сбору (08 UX-23). */
-/**
- * Источник в верхней строке (05 DS-05): «+N» за последнюю проверку; жёлтый — ошибка проверки или нет доступа.
- * Проверка доступа (при старте и по щелчку на жёлтом) берёт одну вакансию; что новее — проверка или сбор, то и показано.
- */
 function SourceChip({ result, probe, run }: { result: SourceResult; probe?: SourceProbe; run: (action: () => Promise<unknown>) => unknown }) {
   const probeNewer = !!probe && (!result.checkedAt || probe.at > result.checkedAt);
   const probing = probeNewer && probe!.ok === null;
@@ -1277,14 +1238,9 @@ function LinkedinChip({ state, run }: { state: LinkedinState; run: (action: () =
   );
 }
 
-/**
- * Фильтры источника в «Настройках» (05 DS-09): включить, выключить, убрать. Добавляет и меняет фильтры агент — по ролям,
- * грейдам и странам; на сайте источника ничего настраивать не нужно.
- */
 function FilterList({ settings, source, connected, busy, act, onAgent }: { settings: Settings; source: FilterSource; connected: boolean; busy: boolean; act: (action: () => Promise<unknown>, done?: string) => void; onAgent: () => void }) {
   const list = settings.filters.filter((f) => f.source === source);
   const sources = { linkedin: source === 'linkedin' ? connected : true, hirify: source === 'hirify' ? connected : true };
-  // 08 ON-09: выключенные поиски не по ролям свёрнуты в одну строку; включённые остаются на виду.
   const folded = (f: Filter) => noRoleNote(f) !== null && !f.enabled;
   const line = (f: Filter) => {
         const title = filterTitle(settings.role, f);
@@ -1488,7 +1444,6 @@ function SettingsForm({ settings, onSaved }: { settings: Settings; onSaved: () =
     setDirty(true);
   };
   const save = async () => {
-    // Только поля этой формы: источники меняются своими переключателями и не должны затираться черновиком.
     const { enabledSources: _sources, filters: _filters, hirifyMaxReads: _reads, maxAgeDays: _age, linkedinMaxReads: _liReads, ...own } = draft;
     await api.settings(own);
     setSaved(true);
@@ -1625,7 +1580,6 @@ function SettingsForm({ settings, onSaved }: { settings: Settings; onSaved: () =
   );
 }
 
-/** Оформление (08 UI-03): тёмная тема по умолчанию, светлая — по выбору. */
 function Appearance() {
   const [theme, setTheme] = useState<Theme>(savedTheme());
   const pick = (next: Theme) => {
@@ -1647,7 +1601,6 @@ function Appearance() {
   );
 }
 
-/** «Журнал правок» (ADR 0012): что изменил агент настройки, из какого разговора, с отменой. */
 function EditsJournal({ version, onChanged }: { version: string; onChanged: () => void }) {
   const edits = useList<EditRow>(api.edits, version);
   const [error, setError] = useState<string | null>(null);

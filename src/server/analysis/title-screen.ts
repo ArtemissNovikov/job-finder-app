@@ -38,7 +38,6 @@ export const TITLE_SCHEMA = {
 
 export interface TitleVerdict {
   decision: TitleDecision;
-  /** Роль и грейд, как их поняла модель, — для строки списка «по названию» (TR-09). */
   role: string | null;
   grade: string | null;
 }
@@ -94,7 +93,6 @@ export function createTitleScreen(options: { sandboxDir: string; rulesPath: stri
         timeoutMs,
         systemPrompt: withRole(instruction, settings.role),
         schema: TITLE_SCHEMA,
-        // Та же дешёвая модель, что у предварительного отсева (TR-04).
         settings: { claudeModel: settings.prefilterModel, claudeEffort: settings.prefilterEffort },
         prompt,
         label: { kind: 'titles', vacancyId: null },

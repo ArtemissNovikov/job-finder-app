@@ -47,7 +47,6 @@ interface PrintResult {
   doc: ResumeDoc | null;
 }
 
-/** Печатная страница резюме вакансии: fit — убрать наименее релевантные пункты, пока опыт не поместится (RV-05). */
 async function withPrintPage<T>(selfUrl: string, vacancyId: number, fit: boolean, use: (page: import('@playwright/test').Page, result: PrintResult) => Promise<T>): Promise<T> {
   const b = await browser();
   const context = await b.newContext({ viewport: { width: 900, height: 1200 }, colorScheme: 'light' });
@@ -75,7 +74,6 @@ export async function fitCurrent(db: Db, selfUrl: string, vacancyId: number): Pr
   }
 }
 
-/** Имя файла (RV-10): <Имя_Фамилия>_<Компания>_<Название вакансии>.pdf; компании нет — без неё. Только буквы, цифры и подчёркивания. */
 export function fileNameFor(name: string, title: string, company: string | null = null): string {
   const part = (text: string) =>
     text
@@ -86,12 +84,10 @@ export function fileNameFor(name: string, title: string, company: string | null 
   return `${[part(name) || 'Resume', part(company ?? ''), part(title)].filter(Boolean).join('_')}.pdf`;
 }
 
-/** Папка для PDF (RV-10): настройка resumeDir, по умолчанию «Загрузки». */
 export function resumeDir(db: Db): string {
   return repo.getSettings(db).resumeDir?.trim() || join(homedir(), 'Downloads');
 }
 
-/** Положить файл в буфер обмена файлом — Ctrl+V (⌘V) в Telegram, почте, форме (RV-10). Windows — PowerShell, Mac — osascript. */
 function copyFileToClipboard(path: string): Promise<boolean> {
   if (process.platform !== 'win32' && process.platform !== 'darwin') return Promise.resolve(false);
   return new Promise((resolve) => {
@@ -112,7 +108,6 @@ export interface SavedPdf {
   overflow: boolean;
 }
 
-/** «Скачать PDF» (RV-10): вёрстка текущей версии → файл в папке → в буфер обмена. */
 export async function savePdf(db: Db, selfUrl: string, vacancyId: number): Promise<SavedPdf> {
   const view = resume.getView(db, vacancyId);
   if (!view.draft) throw new Error('резюме ещё нет');
@@ -123,7 +118,6 @@ export async function savePdf(db: Db, selfUrl: string, vacancyId: number): Promi
   const dir = resumeDir(db);
   mkdirSync(dir, { recursive: true });
   const card = getCard(db, vacancyId);
-  // Компания — работодатель: клиент агентства, если вакансию разместило агентство, иначе компания вакансии.
   const company = card.details?.facts?.agencyClient ?? card.row.company;
   const path = join(dir, fileNameFor(view.header?.name ?? '', card.row.title, company));
   writeFileSync(path, pdf.buffer);

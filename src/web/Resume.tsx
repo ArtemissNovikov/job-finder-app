@@ -12,7 +12,6 @@ import { MOD } from './common.tsx';
 // Резюме под вакансию (08 TP-3b, 19, ADR 0015): документ в две страницы — тот же, что уйдёт в PDF;
 // блок «Резюме» в шаге отклика и в «Ваш отклик» со всеми состояниями; форма «Шапка резюме».
 
-/** Текст, который в редакторе правится на месте (RV-08). */
 function Editable(props: { value: string; editable: boolean; onChange: (v: string) => void; className?: string; tag?: 'span' | 'div' | 'li' }) {
   const Tag = props.tag ?? 'span';
   if (!props.editable) return <Tag className={props.className}>{props.value}</Tag>;
@@ -31,12 +30,10 @@ function Editable(props: { value: string; editable: boolean; onChange: (v: strin
   );
 }
 
-/** Документ резюме: первая страница — шапка, сводка, весь опыт; вторая — навыки, языки, образование (19 RS-02, RS-03). */
 export function ResumeDocument(props: {
   doc: ResumeDoc;
   header: ResumeHeader | null;
   lang: ResumeLang;
-  /** Оформление (19 RS-19); нет — «Классическое». */
   style?: ResumeStyle;
   editable?: boolean;
   onChange?: (doc: ResumeDoc) => void;
@@ -135,7 +132,6 @@ export function ResumeDocument(props: {
     return list;
   };
   const live = blocks(true);
-  // «Опыт на первой странице» (19 RS-03): первая страница — шапка, сводка и места работы; иначе — сколько поместится.
   const experienceEnd = 2 + doc.places.length;
   const [split, setSplit] = useState(experienceEnd);
   const cut = flow ? Math.min(split, live.length) : experienceEnd;
@@ -172,7 +168,6 @@ export function ResumeDocument(props: {
           </div>
         ))}
       </div>
-      {/* «Сплошным потоком» всё поместилось на первую — второй страницы нет, ни в превью, ни в PDF. */}
       {(!flow || cut < live.length) && (
         <div className="resume-page" ref={page2}>
           {live.slice(cut).map((b) => (
@@ -198,7 +193,6 @@ export function ResumeDocument(props: {
 const date = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 const LANG_NAME: Record<ResumeLang, string> = { en: 'английский', ru: 'русский' };
 
-/** Строка состояния для свёрнутого раздела «Резюме» (08 TP-3b). */
 function summaryOf(view: ResumeView | null): string {
   if (!view) return '';
   switch (view.status) {
@@ -219,9 +213,7 @@ function summaryOf(view: ResumeView | null): string {
   }
 }
 
-/** Названия по местам и требования вакансии — в карточке и в окне правки одинаково (RV-07). */
 function ResumeInfo({ doc, summaryMax, onChat }: { doc: ResumeDoc; summaryMax: number; onChat: (prefill: string) => void }) {
-  // 19 RS-06: длина и штампы сводки — проверка без модели, только предупреждение; в окне правки — по мере набора.
   const warnings = summaryWarnings(doc.summary, summaryMax);
   return (
     <>
@@ -265,7 +257,6 @@ function historyKey(e: KeyboardEvent): -1 | 1 | null {
   return null;
 }
 
-/** Стрелки по истории версий (08 RV-09): ↶ назад, ↷ вперёд — не путать со стрелками ← → навигации карточки. */
 function HistoryArrows({ view, onStep }: { view: ResumeView; onStep: (direction: -1 | 1) => void }) {
   const { history, draft } = view;
   if (!draft || history.total < 2) return null;
@@ -284,10 +275,6 @@ function HistoryArrows({ view, onStep }: { view: ResumeView; onStep: (direction:
   );
 }
 
-/**
- * Окно правки поверх приложения (08 RV-08, решение соискателя 2026-11-09): резюме в натуральную величину,
- * справа — названия, требования, кнопки. Карточка под окном не двигается — после правки соискатель там же, где был.
- */
 function ResumeEditor(props: {
   initial: ResumeDoc;
   view: ResumeView;
@@ -306,7 +293,6 @@ function ResumeEditor(props: {
     if (changed && !window.confirm('Отменить правки этого резюме?')) return;
     onCancel();
   }, [changed, onCancel]);
-  // Шаг по версиям в окне: несохранённые правки пропадут — спросить.
   const stepTo = useCallback(
     (direction: -1 | 1) => {
       if (changed && !window.confirm('Несохранённые правки пропадут. Перейти к другой версии?')) return;
@@ -315,7 +301,6 @@ function ResumeEditor(props: {
     [changed, onStep],
   );
   useEffect(() => {
-    // Пока окно открыто, страница под ним не прокручивается; Esc — «Отменить».
     const before = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
@@ -402,20 +387,17 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
   useEffect(() => {
     setEditing(null);
     load().then((v) => {
-      // RV-02: «Откликаться» — сборка стартует сама, если резюме ещё нет.
       if (props.autoStart && !started.current && v.status === 'none') {
         started.current = true;
         build();
       }
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   useEffect(() => {
     onSummary?.(summaryOf(view));
   }, [view, onSummary]);
 
-  // 08 RV-09: шаг по истории версий — стрелки и Ctrl+Z / Ctrl+Y.
   const step = useCallback(
     async (direction: -1 | 1): Promise<ResumeView | null> => {
       setError(null);
@@ -605,7 +587,6 @@ export function PrintResume({ vacancyId, fit }: { vacancyId: number; fit: boolea
     );
   }, [vacancyId, finish]);
 
-  // После вёрстки (размеры страниц меряет ResumeDocument): не помещается на первой — убрать пункт и сверстать снова.
   useEffect(() => {
     if (!doc || done.current) return;
     document.fonts.ready.then(() => {
@@ -645,7 +626,6 @@ const HEADER_LABEL: Record<keyof ResumeHeader, string> = {
   education: 'Образование — строка в резюме (можно пусто)',
 };
 
-/** «Настройки → Профиль → Шапка резюме» (08 RV-01, 19 RS-05): личные данные — только здесь, агенту и модели не видны. */
 export function ResumeHeaderForm({ settings, onSaved }: { settings: Settings; onSaved: () => void }) {
   const empty = Object.fromEntries(HEADER_FIELDS.map((k) => [k, ''])) as unknown as ResumeHeader;
   const [draft, setDraft] = useState({ en: { ...empty, ...(settings.resumeHeaders?.en ?? {}) }, ru: { ...empty, ...(settings.resumeHeaders?.ru ?? {}) } });

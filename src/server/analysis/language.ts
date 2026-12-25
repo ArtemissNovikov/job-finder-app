@@ -1,10 +1,5 @@
-// Язык текста вакансии (06 MR-13): основной язык — без модели, по буквам и служебным словам.
-// Не уверены — null: вакансия проходит (MR-04). Приложение отказывает, только когда весь текст на чужом языке;
-// смешанные тексты — описание на одном языке, «о компании» или приписка на другом — решает модель по блоку условий.
-
 const WORD = /[\p{L}'’]+/gu;
 
-/** Служебные слова латиницы: доля их в тексте показывает язык, технические термины не мешают. */
 const LATIN_STOP: Record<string, string[]> = {
   en: ['the', 'and', 'of', 'to', 'with', 'for', 'you', 'we', 'our', 'is', 'are', 'will', 'in', 'on', 'be', 'as', 'or', 'an', 'your', 'this', 'that', 'experience', 'work', 'team', 'from', 'at', 'have'],
   pl: ['i', 'w', 'z', 'na', 'się', 'nie', 'jest', 'oraz', 'dla', 'do', 'że', 'będzie', 'doświadczenie', 'pracy', 'jako', 'lub', 'od', 'oferujemy', 'wymagania', 'znajomość'],
@@ -31,7 +26,6 @@ const SCRIPTS: [string, RegExp][] = [
   ['zh', /[一-鿿]/],
 ];
 
-/** Буквы, по которым кириллица — не русский. */
 const CYR_MARKERS: [string, RegExp][] = [
   ['uk', /[іїєґ]/],
   ['kk', /[әғқңөұүһ]/],
@@ -42,9 +36,7 @@ const RU_MARKER = /[ыэъё]/;
 
 export interface DetectedLanguage {
   code: string;
-  /** Слово-признак из текста — для цитаты в причине. */
   sample: string;
-  /** Вес каждого найденного языка — чтобы видеть, есть ли в тексте заметная доля другого языка. */
   scores: Record<string, number>;
 }
 
@@ -86,7 +78,6 @@ export function detectLanguage(text: string): DetectedLanguage | null {
     if (/[ğış]/.test(w)) add('tr', 3, w);
   }
 
-  // Кириллица: язык по буквам-признакам; без них — русский.
   if (cyr) {
     const [code, marks] = Object.entries(cyrMarks).sort((a, b) => b[1] - a[1])[0] ?? ['ru', 0];
     const lang = marks >= 3 && marks > ruMarks ? code : 'ru';
@@ -97,20 +88,13 @@ export function detectLanguage(text: string): DetectedLanguage | null {
   const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
   if (!ranked.length) return null;
   const [code, score] = ranked[0];
-  // Слабый сигнал или близкий второй язык — не уверены.
   if (score < words.length * 0.25) return null;
   if (ranked[1] && ranked[1][1] > score * 0.8) return null;
   return { code, sample: samples[code] ?? '', scores };
 }
 
-/** Доля веса основного языка, с которой язык соискателя считается заметной частью текста. */
 const OWN_SHARE = 0.2;
 
-/**
- * Отказ «язык текста» без модели (06 MR-13) — или null, если язык свой, не определился или языки соискателя не заданы.
- * Заметная доля языка соискателя в тексте — тоже null: это смешанный текст (дубль на двух языках, приписка, «о компании»),
- * его решает модель. Проба 2026-11-29: английская вакансия с юридической припиской на сербском определялась как сербская.
- */
 export function languageStop(text: string, languages: string[]): { code: string; quote: string } | null {
   if (!languages.length) return null;
   const found = detectLanguage(text);

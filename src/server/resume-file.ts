@@ -13,7 +13,6 @@ export type FoundContacts = ResumeContacts;
 
 export const CONTACT_FIELDS: (keyof FoundContacts)[] = ['name', 'email', 'phone', 'linkedin', 'telegram'];
 
-/** Строка текста PDF: что написано, где на странице (в точках PDF) и каким размером — для разметки и закраски контактов. */
 export interface PdfLine {
   page: number;
   text: string;
@@ -27,7 +26,6 @@ export interface ExtractedResume {
   kind: ResumeKind;
   text: string;
   pages: number;
-  /** Только у PDF: строки первой страницы с координатами. */
   lines: PdfLine[];
 }
 
@@ -47,7 +45,6 @@ export async function extractResume(bytes: Uint8Array, fileName: string): Promis
   return { kind, text: decodeText(bytes), pages: 0, lines: [] };
 }
 
-/** Текст файла: UTF-8 (с BOM или без), UTF-16 с BOM, иначе Windows-1251 — как у транскриптов интервью. */
 export function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
@@ -70,7 +67,6 @@ async function pdfText(bytes: Uint8Array): Promise<ExtractedResume> {
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
       const content = await page.getTextContent();
-      // Куски текста одной строки — с одной высотой по y; строки сверху вниз, куски слева направо.
       const rows = new Map<number, { x: number; width: number; height: number; str: string }[]>();
       for (const item of content.items as { str?: string; transform: number[]; width: number; height: number }[]) {
         if (!item.str?.trim()) continue;
@@ -126,7 +122,6 @@ export function docxText(bytes: Uint8Array): string {
 }
 
 function zipEntry(zip: Buffer, name: string): Buffer | null {
-  // Конец центрального каталога: подпись 0x06054b50 в последних 64 КБ.
   let end = -1;
   for (let i = zip.length - 22; i >= Math.max(0, zip.length - 65_557); i--) {
     if (zip.readUInt32LE(i) === 0x06054b50) {
@@ -160,7 +155,6 @@ function zipEntry(zip: Buffer, name: string): Buffer | null {
 
 const SECTION_WORDS = /^(resume|cv|curriculum vitae|summary|profile|experience|резюме|о себе|опыт работы|контакты)$/i;
 
-/** Контакты из текста резюме — регулярными выражениями, без модели (08 ON-04). Не нашлось — пустая строка. */
 export function findContacts(text: string): FoundContacts {
   const email = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(text)?.[0] ?? '';
   const linkedin = /(?:https?:\/\/)?(?:[\w-]+\.)?linkedin\.com\/in\/[\w%-]+\/?/i.exec(text)?.[0] ?? '';
@@ -198,7 +192,6 @@ export function findContacts(text: string): FoundContacts {
   return { name, email, phone, linkedin, telegram };
 }
 
-/** Язык резюме — по буквам: кириллицы больше латиницы — русский. */
 export function resumeLang(text: string): ResumeLang {
   const cyr = (text.match(/[А-Яа-яЁё]/g) ?? []).length;
   const lat = (text.match(/[A-Za-z]/g) ?? []).length;
@@ -208,10 +201,8 @@ export function resumeLang(text: string): ResumeLang {
 const LABEL_ONLY = /^[\s|·•,;:()\-–—]*((e-?mail|email|почта|phone|tel|mob(ile)?|телефон|linkedin|telegram|телеграм|tg)[\s|·•,;:()\-–—]*)*$/i;
 
 const esc = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** Ник без обёртки: «@nick», «t.me/nick», «https://www.linkedin.com/in/nick/» → «nick». */
 const bare = (value: string, host: RegExp) =>
   value.trim().replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(host, '').replace(/^@/, '').replace(/[/?#].*$/, '');
-/** Ник отдельным словом — не внутри другого слова, адреса или почты. */
 const alone = (nick: string) => new RegExp(`(?<![\\w@./-])${esc(nick)}(?![\\w-])`, 'gi');
 
 /**

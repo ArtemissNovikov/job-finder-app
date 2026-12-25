@@ -5,8 +5,6 @@ import { ACTIVE_STATUSES, AFTER_APPLY_STATUSES, INTERVIEW_STAGES, STAGE_STATUS, 
 import { ActionError, setStatus, undoLastStatus } from './applications.ts';
 import { parseLocal } from '../shared/time.ts';
 
-// Интервью (08 TP-5b, IV-01…IV-07): вносятся через агента, видны в карточке отклика и во вкладке «Календарь».
-
 const now = () => new Date().toISOString();
 /** Начало записи в истории статусов: по ней «Отменить» узнаёт статус, поставленный интервью. */
 const NOTE = 'интервью';
@@ -48,7 +46,6 @@ function toInterview(r: Row): Interview {
   };
 }
 
-/** Интервью в промежутке [from, to) — для недели «Календаря»; без границ — все. */
 export function listInterviews(db: Db, from?: string, to?: string): Interview[] {
   const where: string[] = [];
   const params: string[] = [];
@@ -74,7 +71,6 @@ export function getInterview(db: Db, id: number): Interview {
   return toInterview(row);
 }
 
-/** Ближайшие (ещё не закончились) и «Как прошло?» — закончились, исхода нет (IV-07). */
 export function upcoming(db: Db, at = new Date()): { next: Interview[]; pending: Interview[] } {
   const open = listInterviews(db).filter((i) => i.outcome === null);
   const end = (i: Interview) => Date.parse(i.startsAt) + i.durationMin * 60_000;
@@ -85,11 +81,9 @@ export function upcoming(db: Db, at = new Date()): { next: Interview[]; pending:
 }
 
 export interface InterviewInput {
-  /** Перенос (IV-06) — номер записанного интервью; новое — null. */
   interviewId: number | null;
   vacancyId: number;
   stage: InterviewStage;
-  /** Своё название этапа «другое» (IV-02). */
   stageName?: string | null;
   startsAt: Date;
   durationMin: number;
@@ -118,11 +112,9 @@ export function checkInput(db: Db, input: InterviewInput): void {
 export interface Saved {
   id: number;
   before: Interview | null;
-  /** Статус отклика сменился на этап интервью (IV-05). */
   statusChanged: boolean;
 }
 
-/** Записать или перенести интервью; статус отклика — этап интервью (IV-05). */
 export function saveInterview(db: Db, input: InterviewInput): Saved {
   checkInput(db, input);
   const before = input.interviewId !== null ? getInterview(db, input.interviewId) : null;
@@ -191,7 +183,6 @@ export function addPast(db: Db, input: { vacancyId: number; stage: InterviewStag
   );
 }
 
-/** «Отменить» записи интервью из чата или журнала правок: прежнее интервью или никакого, прежний статус. */
 export function undoSave(db: Db, saved: { id: number; vacancyId: number; before: Interview | null; statusChanged: boolean }): void {
   transaction(db, () => {
     if (!saved.before) {
@@ -214,17 +205,14 @@ export function undoSave(db: Db, saved: { id: number; vacancyId: number; before:
   });
   if (!saved.statusChanged) return;
   const last = db.prepare('SELECT note FROM status_events WHERE vacancy_id = ? ORDER BY id DESC LIMIT 1').get(saved.vacancyId) as { note: string | null } | undefined;
-  // Статус после интервью меняли ещё раз — его не трогаем.
   if (last?.note?.startsWith(NOTE)) undoLastStatus(db, saved.vacancyId);
 }
 
-/** Флажок «в календаре» (IV-04) — соискатель переключает сам. */
 export function setInCalendar(db: Db, id: number, inCalendar: boolean): void {
   getInterview(db, id);
   db.prepare('UPDATE interviews SET in_calendar = ?, updated_at = ? WHERE id = ?').run(inCalendar ? 1 : 0, now(), id);
 }
 
-/** «Как прошло?» (IV-07): «Дальше» — интервью закрыто; «Отказ» — и статус «Отказ». */
 export function setOutcome(db: Db, id: number, outcome: InterviewOutcome): void {
   const interview = getInterview(db, id);
   if (outcome !== 'next' && outcome !== 'declined') throw new ActionError('неизвестный исход интервью');
@@ -232,7 +220,6 @@ export function setOutcome(db: Db, id: number, outcome: InterviewOutcome): void 
   if (outcome === 'declined' && interview.status !== 'declined') setStatus(db, interview.vacancyId, 'declined', `${NOTE}: отказ`);
 }
 
-/** Отмена «Как прошло?» — всплывающим «Отменить». */
 export function undoOutcome(db: Db, id: number): void {
   const interview = getInterview(db, id);
   db.prepare('UPDATE interviews SET outcome = NULL, updated_at = ? WHERE id = ?').run(now(), id);
@@ -248,7 +235,6 @@ function icsText(s: string): string {
   return s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
 }
 
-/** Файл .ics для любого календаря (IV-04): одно событие, время в UTC. */
 export function icsOf(db: Db, id: number): string {
   const i = getInterview(db, id);
   const start = new Date(i.startsAt);

@@ -22,11 +22,7 @@ import type { Filter } from '../shared/filters.ts';
 import { sanitizeRole, upgradeRole, withRoleIds } from '../shared/role.ts';
 import { workingOn } from './tasks.ts';
 
-// Доступ к данным. Вся работа с SQL — здесь.
-
 const now = () => new Date().toISOString();
-
-// --- настройки ---
 
 export function getSetting<T>(db: Db, key: string): T | undefined {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
@@ -44,12 +40,10 @@ export function setSetting(db: Db, key: string, value: unknown): void {
   );
 }
 
-/** В базе есть хотя бы одна вакансия — профиль настроен ещё до экрана настройки (25 FL-07). */
 export function hasVacancies(db: Db): boolean {
   return db.prepare('SELECT 1 FROM vacancies LIMIT 1').get() !== undefined;
 }
 
-/** Прежние поиски LinkedIn (до фильтров, 05 DS-09 в редакции до 2026-12-03) — в фильтры как есть: слова, номер места, «удалённо». */
 function legacyLinkedinFilters(searches: unknown): Filter[] {
   if (!Array.isArray(searches)) return [];
   return (searches as { label?: string; keywords?: string; geoId?: string; remote?: boolean; enabled?: boolean }[])
@@ -62,12 +56,9 @@ function legacyLinkedinFilters(searches: unknown): Filter[] {
 
 export function getSettings(db: Db): Settings {
   const raw = getSetting<Record<string, unknown>>(db, 'settings') ?? {};
-  // Прежние поля поисков — до фильтров: у профиля с вакансиями переводятся в фильтры, у остальных отбрасываются (25, раздел 4.2).
   const { linkedinSearches: legacySearches, hirifyFeedIds: legacyFeeds, ...rest } = raw;
   const stored = rest as Partial<Settings>;
   const migrate = stored.filters === undefined && (legacySearches !== undefined || legacyFeeds !== undefined) && hasVacancies(db);
-  // 06 версия 1.18: роль и условия в прежнем виде переводятся в нынешний при чтении — ничего не теряется,
-  // прежние поля уходят из базы со следующей записью настроек.
   const legacyExtra = (stored.conditions as Record<string, unknown> | undefined)?.extra;
   const role = { ...DEFAULT_SETTINGS.role, ...sanitizeRole(upgradeRole(stored.role, legacyExtra)) };
   return {
@@ -87,7 +78,6 @@ export function updateSettings(db: Db, patch: Partial<Settings>): Settings {
   return next;
 }
 
-/** Состояние воркера, которое переживает перезапуск: пауза по лимиту и счётчик окна. */
 export interface WorkerPersisted {
   pause: WorkerPause | null;
   waitingForCheck: boolean;
@@ -102,8 +92,6 @@ export function getWorkerState(db: Db): WorkerPersisted {
 export function setWorkerState(db: Db, state: WorkerPersisted): void {
   setSetting(db, 'worker', state);
 }
-
-// --- публикации и вакансии ---
 
 export interface StoredPublication {
   id: number;
@@ -122,7 +110,6 @@ export function touchPublication(db: Db, id: number): void {
   db.prepare('UPDATE publications SET last_seen_at = ? WHERE id = ?').run(now(), id);
 }
 
-/** Кандидаты в копии (I-13): тот же ключ «компания + название» или тот же отпечаток текста. Только оригиналы. */
 export function copyCandidates(db: Db, matchKey: string, fingerprint: string): StoredPublication[] {
   return db
     .prepare(
@@ -145,7 +132,6 @@ export interface NewPublication {
   hints?: Record<string, unknown> | null;
 }
 
-/** Новая вакансия в очереди: статус «Новая» + оригинал-публикация + задание анализа (S-09). */
 export function createVacancy(db: Db, pub: NewPublication): number {
   return transaction(db, () => {
     const at = now();
@@ -162,7 +148,6 @@ export function createVacancy(db: Db, pub: NewPublication): number {
   });
 }
 
-/** Копия (D-2): публикация, привязанная к существующей вакансии, с причиной и сходством. */
 export function addCopy(db: Db, vacancyId: number, pub: NewPublication, reason: string, similarity: number): void {
   insertPublication(db, vacancyId, pub, reason, similarity);
 }
@@ -193,8 +178,6 @@ function insertPublication(db: Db, vacancyId: number, pub: NewPublication, copyR
   );
 }
 
-// --- очередь ---
-
 export interface Job {
   id: number;
   vacancyId: number;
@@ -206,7 +189,6 @@ export interface Job {
   hints: Record<string, unknown> | null;
 }
 
-/** После сбоя или закрытия посреди анализа задания возвращаются в ожидание (NFR-06). */
 export function resetRunningJobs(db: Db): number {
   return Number(db.prepare("UPDATE jobs SET state = 'pending', updated_at = ? WHERE state = 'running'").run(now()).changes);
 }
@@ -244,7 +226,6 @@ export function releaseJob(db: Db, jobId: number): void {
   db.prepare("UPDATE jobs SET state = 'pending', updated_at = ? WHERE id = ?").run(now(), jobId);
 }
 
-/** Раскладка по вердикту (BR-01…BR-05): подходящие — «К решению», «Не подходит» — «Отсеяна». */
 export function saveAnalysis(
   db: Db,
   job: Job,
@@ -341,8 +322,6 @@ function setAnalysisResult(
   db.prepare('UPDATE vacancies SET verdict = COALESCE(?, verdict), analysis_error = ? WHERE id = ?').run(fields.verdict, fields.analysisError, vacancyId);
 }
 
-// --- виденные ID источника (DS-06) ---
-
 export function hasSeenAny(db: Db, sourceId: string): boolean {
   return db.prepare('SELECT 1 FROM source_seen WHERE source_id = ? LIMIT 1').get(sourceId) !== undefined;
 }
@@ -360,9 +339,6 @@ export function markSeen(db: Db, sourceId: string, externalIds: string[]): void 
   });
 }
 
-// --- отбор по названию (06 раздел 1): память решений и список отсеянных ---
-
-/** Сколько дней отсеянные по названию видны в списке и ждут «Всё-таки проверить» (06 TR-09). */
 export const TITLE_DROPPED_DAYS = 30;
 
 export interface TitleCardRow {
@@ -372,7 +348,6 @@ export interface TitleCardRow {
   url: string | null;
 }
 
-/** Сохранённые решения по карточкам источника (TR-08): решение и вернул ли карточку соискатель. */
 export function titleDecisions(db: Db, sourceId: string, externalIds: string[]): Map<string, { decision: string; restored: boolean }> {
   const found = new Map<string, { decision: string; restored: boolean }>();
   const select = db.prepare('SELECT decision, restored_at FROM title_decisions WHERE source_id = ? AND external_id = ?');
@@ -400,7 +375,6 @@ export function saveTitleDecisions(
   });
 }
 
-/** Список «по названию» (TR-09, 08 UX-25): отсеянные за последние дни, новые сверху; возвращённые соискателем — нет. */
 export function listTitleDropped(db: Db, days = TITLE_DROPPED_DAYS): TitleDroppedRow[] {
   const since = new Date(Date.now() - days * 86_400_000).toISOString();
   const rows = db
@@ -412,10 +386,6 @@ export function listTitleDropped(db: Db, days = TITLE_DROPPED_DAYS): TitleDroppe
   return rows.map((r) => ({ sourceId: r.source_id, externalId: r.external_id, title: r.title, company: r.company, url: r.url, decision: r.decision, role: r.role, grade: r.grade, decidedAt: r.decided_at }));
 }
 
-/**
- * «Всё-таки проверить» (TR-09): карточка уходит из списка и снова становится невиденной — источник прочитает её
- * в следующую проверку, минуя отбор по названию. Нет такой отсеянной карточки — false.
- */
 export function restoreTitleDecision(db: Db, sourceId: string, externalId: string): boolean {
   return transaction(db, () => {
     const changed = db
@@ -441,8 +411,6 @@ export function restoredTitleCards(db: Db, sourceId: string, days = TITLE_DROPPE
   return rows.map((r) => ({ externalId: r.external_id, title: r.title, company: r.company, url: r.url }));
 }
 
-// --- проверки источников ---
-
 export function startCheckRun(db: Db): number {
   return Number(db.prepare('INSERT INTO check_runs (started_at) VALUES (?)').run(now()).lastInsertRowid);
 }
@@ -464,7 +432,6 @@ export function latestSourceResults(db: Db): { finishedAt: string; results: Sour
   return { finishedAt: rows[0].finished_at, results: [...bySource.values()] };
 }
 
-/** Когда источник в последний раз собрался без ошибки и без шага соискателя — для периода поиска LinkedIn (ADR 0014). */
 export function lastSourceSuccessAt(db: Db, sourceId: string): string | null {
   const rows = db
     .prepare('SELECT finished_at, results_json FROM check_runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 50')
@@ -475,8 +442,6 @@ export function lastSourceSuccessAt(db: Db, sourceId: string): string | null {
   }
   return null;
 }
-
-// --- списки для интерфейса ---
 
 interface VacancyQueryRow {
   id: number;
@@ -543,11 +508,9 @@ export function queryVacancies(
 }
 
 export function listVacancies(db: Db, status: VacancyStatus): VacancyRow[] {
-  // Новые сверху (MR-05).
   return queryVacancies(db, 'v.status = ?', [status]);
 }
 
-/** Последний разбор вакансии — для раскрытой строки списка. */
 export function getAnalysisDetails(db: Db, vacancyId: number): AnalysisDetails | null {
   const row = db
     .prepare('SELECT result_json, model, effort, duration_ms FROM analyses WHERE vacancy_id = ? ORDER BY id DESC LIMIT 1')

@@ -6,7 +6,6 @@ export interface Country {
   code: string;
   ru: string;
   en: string;
-  /** Другие написания — для распознавания слов соискателя и мест источника. */
   alt: string[];
 }
 
@@ -219,14 +218,11 @@ for (const c of COUNTRIES) for (const name of [c.code, c.ru, c.en, ...c.alt]) BY
 
 export const isCountry = (code: string): boolean => BY_CODE.has(code);
 
-/** Название страны по-русски; неизвестный код возвращается как есть. */
 export const countryName = (code: string): string => BY_CODE.get(code)?.ru ?? code;
 export const countryNameEn = (code: string): string => BY_CODE.get(code)?.en ?? code;
 
-/** Код страны по названию в любом известном написании или по самому коду; не страна — null. */
 export function countryCode(name: string): string | null {
   return BY_NAME.get(norm(name)) ?? null;
 }
 
-/** Страны по алфавиту русских названий — так они стоят в списках. */
 export const sortCountries = (codes: string[]): string[] => [...codes].sort((a, b) => countryName(a).localeCompare(countryName(b), 'ru'));

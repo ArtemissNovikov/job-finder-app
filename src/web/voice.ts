@@ -12,7 +12,6 @@ export class Recorder {
   async start(): Promise<void> {
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     this.chunks = [];
-    // Громкость для волны (08 UI-02) — из того же потока; анализатор ничего не записывает.
     const context = new AudioContext();
     const analyser = context.createAnalyser();
     analyser.fftSize = 1024;
@@ -25,7 +24,6 @@ export class Recorder {
     this.recorder.start();
   }
 
-  /** Остановить запись и вернуть её как WAV 16 кГц моно. */
   stop(): Promise<Blob> {
     const recorder = this.recorder;
     if (!recorder) return Promise.reject(new Error('запись не идёт'));
@@ -39,7 +37,6 @@ export class Recorder {
     });
   }
 
-  /** Громкость сейчас, 0…1: среднеквадратичная, растянутая так, чтобы обычная речь давала середину шкалы. */
   level(): number {
     if (!this.meter) return 0;
     const { analyser, samples } = this.meter;
@@ -67,7 +64,6 @@ export class Recorder {
   }
 }
 
-/** Текст ошибки микрофона для красной строки под полем ввода (ADR 0012). */
 export function micError(error: unknown): string {
   const name = error instanceof DOMException ? error.name : '';
   if (name === 'NotAllowedError' || name === 'SecurityError') {
@@ -105,8 +101,8 @@ function encodeWav(samples: Float32Array, rate: number): Blob {
   text(8, 'WAVE');
   text(12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // моно
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, rate, true);
   view.setUint32(28, rate * 2, true);
   view.setUint16(32, 2, true);

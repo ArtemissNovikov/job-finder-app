@@ -1,9 +1,5 @@
 import { createHash } from 'node:crypto';
 
-// Дешёвые проверки копий до анализа (D-0, D-11, I-13). Полное распознавание по содержательной
-// части (типы 1 и 2, D-1…D-1b) — после анализа, в П-7.
-
-/** Порог «почти буквальной копии» по сходству шинглов. Подбирается в П-7 (D-6). */
 export const NEAR_LITERAL_THRESHOLD = 0.9;
 
 export function normalizeText(text: string): string {
@@ -15,10 +11,8 @@ export function normalizeText(text: string): string {
     .trim();
 }
 
-/** Ключ кандидатов (I-13): нормализованные компания и название — чтобы не сравнивать каждую с каждой. */
 const LEGAL_FORMS = new Set(['ооо', 'ао', 'пао', 'зао', 'ип', 'llc', 'ltd', 'inc', 'gmbh']);
 
-/** Компания без формы собственности и регистра: «ООО Acme» = «Acme» (тип 1 копий, D-9). */
 export function normalizeCompany(company: string | null): string {
   // По словам, а не через \b: в JS \b не видит границ кириллических слов.
   return normalizeText(company ?? '')

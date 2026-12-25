@@ -9,19 +9,14 @@ import { countOf } from '../shared/text.ts';
 import { api } from './api.ts';
 import { CalendarActions, when } from './Calendar.tsx';
 
-// Блок «Интервью» карточки отклика и экран разбора по транскрипту (08 TP-5b IV-02, TP-5c IR-01…IR-12).
-// Разбор открывается на месте карточки; слева — только чат агента (IR-08).
-
 const MAX_FILE = 3 * 1024 * 1024;
 
 
-/** Файл транскрипта → текст; большой файл не читаем (IR-02). */
 async function readFile(file: File): Promise<{ fileName: string; text: string }> {
   if (file.size > MAX_FILE) throw new Error(`${file.name}: файл больше 3 МБ — это не текстовый транскрипт`);
   return { fileName: file.name, text: decodeText(new Uint8Array(await file.arrayBuffer())) };
 }
 
-/** Откуда взять транскрипт: файл, перетаскивание или вставка текста (IR-02). */
 function TranscriptInput({ label, busy, onText }: { label: string; busy: boolean; onText: (fileName: string, text: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [paste, setPaste] = useState<string | null>(null);
@@ -69,7 +64,6 @@ interface RowProps {
   onOpenReview: (interviewId: number) => void;
 }
 
-/** Строка прошедшего интервью: состояние разбора и действие (IR-10). */
 function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -237,7 +231,6 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
   );
 }
 
-/** «Загрузить транскрипт» для интервью, которого нет в приложении (IR-03). */
 function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number; tz: string; onDone: (problem: string | null) => void; onCancel: () => void }) {
   const today = useMemo(() => {
     const p = zonedParts(new Date(), tz);
@@ -253,7 +246,6 @@ function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number
 
   const take = (fileName: string, text: string) => {
     setSource({ fileName, text });
-    // Дата — из имени файла, если она там есть (IR-03).
     const found = dateFromName(fileName);
     if (found && !date) setDate(found);
   };
@@ -337,7 +329,6 @@ interface CardInterviewsProps {
   onOpenReview: (interviewId: number) => void;
 }
 
-/** Блок «Интервью» карточки отклика: все интервью, прошедшие и предстоящие (IV-02, IR-01). */
 export function CardInterviews({ card, settings, version, onChanged, onOpenReview }: CardInterviewsProps) {
   const [briefs, setBriefs] = useState<ReviewBrief[]>([]);
   const [adding, setAdding] = useState(false);
@@ -394,8 +385,6 @@ export function CardInterviews({ card, settings, version, onChanged, onOpenRevie
   );
 }
 
-// --- Экран разбора (IR-08) ---
-
 function clock(sec: number): string {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
@@ -443,7 +432,6 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
   const analysis = view?.analysis ?? null;
   const questions = analysis?.questions ?? [];
 
-  /** Реплики, которые остаются в «Только разобранное»: вопросы, ответы и места, на которые ведут пункты блоков. */
   const kept = useMemo(() => {
     const set = new Set<number>();
     if (!analysis) return set;
@@ -452,7 +440,6 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
     return set;
   }, [analysis]);
 
-  /** «↓ к месту»: свёрнутая реплика сначала раскрывается. */
   const toTurn = (n: number) => {
     if (only && !kept.has(n)) setOnly(false);
     setTimeout(() => jump(`turn-${n}`), 0);

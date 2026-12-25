@@ -1,5 +1,4 @@
 import type { ResumeStyle } from './resume-style.ts';
-// Резюме под вакансию (08 TP-3b, 19, ADR 0015): содержимое — структура, шапка подставляется при показе и вёрстке.
 
 export type ResumeLang = 'en' | 'ru';
 export const RESUME_LANGS: ResumeLang[] = ['en', 'ru'];
@@ -12,7 +11,6 @@ export interface ResumeHeader {
   phone: string;
   linkedin: string;
   telegram: string;
-  /** «Remote / open to relocation». */
   availability: string;
   /** Строки «Языки» и «Образование» (19 RS-14, RS-15): постоянные, модель их не пишет. Образование может быть пустым. */
   languages: string;
@@ -22,10 +20,8 @@ export interface ResumeHeader {
 export const HEADER_FIELDS: (keyof ResumeHeader)[] = ['name', 'city', 'email', 'phone', 'linkedin', 'telegram', 'availability', 'languages', 'education'];
 
 export interface ResumePlace {
-  /** Название под вакансию в границах места (19 RS-07…RS-09). */
   title: string;
   company: string;
-  /** Домен — в строке компании (RS-10). */
   domain: string;
   dates: string;
   bullets: string[];
@@ -37,7 +33,6 @@ export interface ResumeDoc {
   skills: { group: string; items: string[] }[];
   languages: string;
   education: string;
-  /** Главные требования вакансии и чем закрыты (08 RV-07); null — «Нет пункта под». */
   coverage: { requirement: string; covered: string | null }[];
 }
 
@@ -49,7 +44,6 @@ const CLICHES = [
   'ответственн', 'коммуникабельн', 'стрессоустойчив', 'целеустремл', 'командный игрок', 'обладаю', 'имею навыки', 'имею опыт',
 ];
 
-/** Правила резюме (19 RS-18) и правила сообщений (16 MS-01) соискателя: строки, без пустых и повторов. */
 export function cleanRules(value: unknown, maxLength = 300): string[] | null {
   if (!Array.isArray(value)) return null;
   const rules = value.map((r) => (typeof r === 'string' ? r.trim().replace(/\s+/g, ' ') : '')).filter((r) => r && r.length <= maxLength);
@@ -70,23 +64,18 @@ export type ResumeStatus = 'not_applicable' | 'missing' | 'none' | 'building' | 
 /** Состояние блока «Резюме» (08 TP-3b, «Состояния блока»): одно резюме на вакансию, на языке вакансии (RV-03). */
 export interface ResumeView {
   lang: ResumeLang;
-  /** Оформление (19 RS-19). */
   style: ResumeStyle;
   status: ResumeStatus;
-  /** Чего не хватает для сборки (RV-01). */
   missing: string[];
-  /** Длина сводки для проверки (19 RS-06, настройка). */
   summaryMaxChars: number;
   header: ResumeHeader | null;
   draft: {
     id: number;
     doc: ResumeDoc;
     edited: boolean;
-    /** Данные изменились после сборки (RV-12). */
     stale: boolean;
     createdAt: string;
   } | null;
-  /** История версий (RV-09): номер текущей с 1, всего, можно ли шагнуть назад и вперёд. */
   history: { index: number; total: number; canUndo: boolean; canRedo: boolean };
   error: string | null;
 }

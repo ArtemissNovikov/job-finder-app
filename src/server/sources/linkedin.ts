@@ -15,8 +15,6 @@ import type { JobCard } from './linkedin-page.ts';
 // Источник LinkedIn Jobs (ADR 0014): код сам открывает сохранённые поиски и страницы новых вакансий в браузере
 // под сессией тестового аккаунта соискателя. Вход и проверки — только руками соискателя в окне; защиту не обходим.
 
-/** Тот же профиль, что у проб (scripts/linkedin-browser.ts): сессия живёт в нём между запусками. */
-/** Папка — по системе (20, срез 8): на Windows %LOCALAPPDATA%\JobFinder, на Mac ~/Library/Application Support/JobFinder. */
 export const PROFILE_DIR = configPaths().linkedinProfileDir;
 const MAX_PAGES = 4;
 const DAY_MS = 86_400_000;
@@ -50,17 +48,14 @@ async function launch(headless: boolean): Promise<BrowserContext> {
 
 export interface LinkedinSource extends SourceModule {
   state(): LinkedinState;
-  /** Окно для входа (08 UX-23): закрывается само, как только вход есть; затем — onLoggedIn. */
   openLoginWindow(onLoggedIn: () => void): Promise<void>;
 }
 
-/** Запрос к поиску LinkedIn Jobs — из фильтра, который строит приложение (05 DS-09). */
 export interface LinkedinSearchQuery {
   label: string;
   keywords: string;
   geoId: string;
   remote: boolean;
-  /** Уровень LinkedIn фильтра (05 DS-09); null — общий поиск. */
   level: FilterLevel | null;
 }
 
@@ -90,7 +85,6 @@ export function createLinkedinSource(db: Db): LinkedinSource {
       for (const c of await step('карточки', page.evaluate(readCardsInPage)).catch(() => [])) byId.set(c.id, c);
       const pageCards = [...byId.values()];
       cards.push(...pageCards);
-      // DS-06: страница, где все номера уже известны, останавливает листание; меньше 25 — последняя.
       if (pageCards.length < 20 || pageCards.every((c) => isOld(c.id))) break;
       await pause(2500, 5000);
     }
@@ -107,12 +101,10 @@ export function createLinkedinSource(db: Db): LinkedinSource {
     async fetch(context) {
       if (busy) throw new Error('сбор LinkedIn уже идёт');
       const settings = getSettings(db);
-      // 05 DS-09: сбор идёт по включённым фильтрам LinkedIn; фильтр, у которого номер места ещё не собран, пропускается.
       const on = settings.filters.filter((f) => f.source === 'linkedin' && f.enabled);
       const searches: LinkedinSearchQuery[] = on.filter((f) => f.geoId).map((f) => ({ label: filterTitle(settings.role, f), keywords: f.keywords, geoId: f.geoId!, remote: f.remote, level: f.level }));
       if (on.length > searches.length) log('info', `LinkedIn: фильтров без номера места — ${on.length - searches.length}, по ним сбор не идёт`);
       if (searches.length === 0) throw new Error(on.length ? 'у включённых фильтров LinkedIn ещё не собран номер места' : 'нет включённых фильтров LinkedIn — попросите агента добавить фильтр');
-      // ADR 0014: обычно — за сутки; прошлый сбор был больше суток назад или его не было — за неделю.
       const last = lastSourceSuccessAt(db, 'linkedin');
       const tpr = last && Date.now() - Date.parse(last) < DAY_MS ? 'r86400' : 'r604800';
       const isOld = (id: string) => context.isKnown(id) || context.isSeen(id);
@@ -144,7 +136,6 @@ export function createLinkedinSource(db: Db): LinkedinSource {
             (c) => c.externalId,
           ),
         );
-        // TR-09: карточки, которые соискатель вернул кнопкой «Всё-таки проверить», — первыми, по прямой ссылке.
         const restored: JobCard[] = context
           .restoredCards()
           .filter((c) => !fresh.has(c.externalId))
@@ -200,7 +191,6 @@ export function createLinkedinSource(db: Db): LinkedinSource {
       }
     },
 
-    // 25 UC-16: выдача фильтров карточками — те же страницы выдачи и тот же предел страниц, что у обычного сбора; за неделю.
     async preview(filters, emit) {
       if (busy) throw new Error('LinkedIn занят — дождитесь конца сбора');
       busy = true;
@@ -252,7 +242,6 @@ export function createLinkedinSource(db: Db): LinkedinSource {
         browser = await launch(false);
         const page = browser.pages()[0] ?? (await browser.newPage());
         await page.goto('https://www.linkedin.com/feed/', { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => undefined);
-        // Соискатель входит сам; окно закрывается, как только вход есть, или через 15 минут, или когда его закрыли.
         const until = Date.now() + 15 * 60_000;
         while (Date.now() < until && !page.isClosed()) {
           await pause(3000, 3000);

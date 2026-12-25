@@ -21,7 +21,6 @@ import type { AgentActionType, Settings } from '../shared/types.ts';
 // Тот же вызов модели и то же применение действий, что у «Агента» (ADR 0012); отличие одно: на шаге настройки действие
 // по словам соискателя применяется сразу — объект шага у него перед глазами, — а по своей инициативе агент только предлагает.
 
-/** Почему агент говорит: ответ на реплику или сам, без реплики соискателя (25 FL-02). */
 export type TurnReason = 'reply' | 'open' | 'stale' | 'checked' | 'connected';
 
 type AgentStep = Exclude<OnbStep, 'resume'>;
@@ -135,7 +134,6 @@ const thinking = new Set<OnbStep>();
 const failed = new Map<OnbStep, TurnReason>();
 
 export const isThinking = (step: OnbStep): boolean => thinking.has(step);
-/** Последнее обращение к агенту шага не удалось — причина, с которой его повторять (25 ER-MOD-01, ER-MOD-03). */
 export const failedTurn = (step: OnbStep): TurnReason | null => failed.get(step) ?? null;
 
 function markEventsSeen(db: Db, convId: number): void {
@@ -146,13 +144,11 @@ function markEventsSeen(db: Db, convId: number): void {
   }
 }
 
-/** Событие шага — действие щелчком или сброс фильтров: серая строка в ленте, агент увидит её со следующим обращением (25 FL-02). */
 export function addEvent(db: Db, step: OnbStep, text: string): void {
   if (step === 'resume') return;
   addMessage(db, conversationId(db, null, true, stepScope(step))!, 'event', text, { seen: false });
 }
 
-/** Реплика соискателя — в ленту шага; ответ агента — отдельным обращением (`stepTurn`). */
 export function addUserMessage(db: Db, step: OnbStep, text: string): void {
   addMessage(db, conversationId(db, null, true, stepScope(step))!, 'user', text);
 }
@@ -202,7 +198,6 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
       return false;
     }
     const output = read.output as { reply?: string; actions?: { op: string; type: string; proposal: number | null; summary: string; params_json: string }[] };
-    // 25 ER-MOD-02: действия применяются приложением по одному, каждое — целиком или никак; ответ не по форме сюда не доходит.
     const data = await handleActions(deps, convId, null, history, output.actions ?? [], { allowed, immediate: reason === 'reply' ? allowed : (SELF[step] ?? []) });
     markEventsSeen(db, convId);
     addMessage(db, convId, 'agent', String(output.reply ?? '').trim() || '…', data);
@@ -220,7 +215,6 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
   }
 }
 
-/** Забыть состояние обращений — для тестов и конца настройки. */
 export function resetTurns(): void {
   thinking.clear();
   failed.clear();

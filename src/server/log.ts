@@ -1,7 +1,5 @@
 import { appendFileSync } from 'node:fs';
 
-// Журнал запусков и ошибок (NFR-17): одна строка на событие.
-
 let logPath: string | null = null;
 
 export function initLog(path: string): void {

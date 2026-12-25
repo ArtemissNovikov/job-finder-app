@@ -20,11 +20,8 @@ import { normalizeCompany, normalizeText } from './dedup.ts';
 import { mapHashOf } from './profile.ts';
 import { interviewsOf } from './interviews.ts';
 
-// Решение по вакансии и отклик (08 TP-3, TP-5, TP-5a; 05 CR-01…CR-07, D-9, D-10; 08 BR-08, BR-09, ST-01…ST-03).
-
 const now = () => new Date().toISOString();
 const DAY_MS = 86_400_000;
-/** «Игнор» — 14 дней без ответа с последнего контакта (OQ-10, CR-07). */
 export const IGNORE_AFTER_DAYS = 14;
 
 export class ActionError extends Error {}
@@ -45,11 +42,9 @@ function setUserStatus(db: Db, id: number, status: VacancyStatus, note: string |
 }
 
 export function markSeen(db: Db, id: number): void {
-  // Открыл вакансию — гаснет и огонёк «готово» (08 UI-01).
   db.prepare('UPDATE vacancies SET seen_at = COALESCE(seen_at, ?), ready_result = NULL WHERE id = ?').run(now(), id);
 }
 
-/** «✓» и «Отметить все просмотренными» в «Отсеянных» (08 BR-06); `seen = false` — отмена. */
 export function markRejectedSeen(db: Db, ids: number[], seen: boolean): void {
   const update = db.prepare(
     `UPDATE vacancies SET seen_at = ${seen ? 'COALESCE(seen_at, ?)' : 'NULL'} WHERE id = ? AND status = 'rejected' AND status_owner = 'system'`,
@@ -69,10 +64,6 @@ export function skip(db: Db, id: number): void {
   transaction(db, () => setUserStatus(db, id, 'skipped'));
 }
 
-/**
- * BR-09: несогласие с вердиктом — в журнал. Если статус системный, вакансия переезжает:
- * «Подходит» или «Подходит с оговорками» → «К решению», «Не подходит» → «Отсеянные», группа «Отсеяно вами».
- */
 export function disagree(db: Db, id: number, correct: Verdict, comment: string | null): { moved: boolean } {
   const v = vacancy(db, id);
   if (!(correct in VERDICT_LABEL)) throw new ActionError('неизвестный вердикт');
@@ -88,7 +79,6 @@ export function disagree(db: Db, id: number, correct: Verdict, comment: string |
   return { moved: moves };
 }
 
-/** Отмена последнего действия соискателя (08, раздел 3): статус возвращается к предыдущему из истории. */
 export function undoLastStatus(db: Db, id: number): void {
   const events = db
     .prepare('SELECT id, status, actor, note, at FROM status_events WHERE vacancy_id = ? ORDER BY id DESC LIMIT 2')
@@ -111,7 +101,6 @@ export function undoLastStatus(db: Db, id: number): void {
   });
 }
 
-/** Контакт без «@», «t.me/», «https://», «www.», регистра и хвостового «/» — для поиска и CR-04. */
 export function normalizeContact(value: string): string {
   return value
     .trim()
@@ -148,13 +137,11 @@ export function channelOf(publisher: string | null | undefined): Channel | null 
   return null;
 }
 
-/** Начало отклика: момент контакта — от него «Без ответа» и таймер «Игнора» (CR-07); канал — по публикатору (D-10). */
 function startApplication(db: Db, id: number, at: string): void {
   const channel = channelOf(getAnalysisDetails(db, id)?.facts?.publisher);
   db.prepare('UPDATE vacancies SET channel = ?, last_contact_at = ? WHERE id = ?').run(channel, at, id);
 }
 
-/** Шаг «Я откликнулся»: статус «Отклик», кому написали (CR-01); канал — по публикатору (D-10). */
 export function apply(db: Db, id: number, contacts: NewContact[]): void {
   const v = vacancy(db, id);
   if (v.status !== 'to_decide' && v.status !== 'skipped') throw new ActionError('отклик возможен из «К решению» или «Пропущена»');
@@ -166,10 +153,6 @@ export function apply(db: Db, id: number, contacts: NewContact[]): void {
   });
 }
 
-/**
- * TP-5a, CR-07: ещё один контакт по отправленному отклику — новое сообщение по вакансии.
- * «Без ответа» и таймер «Игнора» — заново; «Игнор» возвращается в «Отклик».
- */
 export function addContact(db: Db, id: number, contact: NewContact): void {
   const v = vacancy(db, id);
   if (!ACTIVE_STATUSES.includes(v.status)) throw new ActionError('контакт добавляется к активному отклику');
@@ -276,11 +259,6 @@ export function saveMessage(
   );
 }
 
-/**
- * Предупреждения шага отклика.
- * D-9: в той же компании (по нормализованному названию) уже есть отклик — канал не важен (2026-11-03).
- * CR-04: контакт уже есть в другом отклике.
- */
 export function applyWarnings(db: Db, id: number, contactValues: string[] = []): ApplyWarning[] {
   const v = vacancy(db, id);
   const warnings: ApplyWarning[] = [];
@@ -322,7 +300,6 @@ export function applyWarnings(db: Db, id: number, contactValues: string[] = []):
 }
 
 export function getCard(db: Db, id: number): VacancyCard {
-  // Интервью отклика (08 TP-5b) — в карточке.
   const [row] = queryVacancies(db, 'v.id = ?', [id]);
   if (!row) throw new ActionError('вакансия не найдена');
   const publication = db.prepare('SELECT description, hints_json FROM publications WHERE vacancy_id = ? AND is_copy = 0').get(id) as {
@@ -386,7 +363,6 @@ export function recheck(db: Db, ids: number[]): number[] {
 
 export type ApplicationFilter = 'active' | 'finished' | 'skipped';
 
-/** «Мои отклики»: активные, завершённые или пропущенные; поиск по вакансии, компании и контактам (CR-03). */
 export function listApplications(db: Db, filter: ApplicationFilter, query: string): ApplicationRow[] {
   const statuses = filter === 'active' ? ACTIVE_STATUSES : filter === 'finished' ? FINISHED_STATUSES : (['skipped'] as VacancyStatus[]);
   let rows = queryVacancies(

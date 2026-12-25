@@ -1,31 +1,21 @@
-// Оформление резюме (19 RS-19; ADR 0015, дополнение 2026-11-18): вариант и параметры, а не свой шаблон.
-// Правит «Агент» (resume_style_set); вёрстка — компонент ResumeDocument с CSS-переменными.
-
 export type StylePreset = 'classic' | 'modern' | 'compact';
 export type StyleFont = 'georgia' | 'times' | 'cambria' | 'garamond' | 'calibri' | 'arial' | 'segoe' | 'verdana';
 
 export interface ResumeStyle {
   preset: StylePreset;
   font: StyleFont;
-  /** Размер основного текста, px при 96 dpi. */
   fontSize: number;
   lineHeight: number;
   nameSize: number;
-  /** Поле страницы слева и справа, px; сверху и снизу — 0,86 от него. */
   margin: number;
   nameColor: string;
-  /** Цвет заголовков разделов и линии под ними. */
   accentColor: string;
   textColor: string;
-  /** Имя и контакты — по центру или слева. */
   align: 'center' | 'left';
   headingCase: 'upper' | 'normal';
   headingRule: 'line' | 'none';
-  /** Даты места работы — справа в строке компании или строкой ниже. */
   datesPosition: 'right' | 'below';
-  /** Навыки — группа заголовком и список под ней или «Группа: список» одной строкой. */
   skillsLayout: 'groups' | 'inline';
-  /** «Опыт на первой странице» (19 RS-03) или «сплошным потоком» на две страницы. */
   layout: 'experience-first' | 'flow';
 }
 
@@ -40,7 +30,6 @@ export const STYLE_FONTS: Record<StyleFont, { label: string; css: string }> = {
   verdana: { label: 'Verdana — без засечек', css: 'Verdana, Arial, sans-serif' },
 };
 
-/** «Классическое» — прежний шаблон, как резюме первого соискателя (ADR 0015). */
 export const STYLE_PRESETS: Record<StylePreset, ResumeStyle> = {
   classic: {
     preset: 'classic',
@@ -131,13 +120,11 @@ const RANGES: Partial<Record<keyof ResumeStyle, [number, number]>> = {
   margin: [28, 80],
 };
 
-/** Действующее оформление: не выбрано — «Классическое»; недостающие поля — из варианта. */
 export function styleOf(stored: Partial<ResumeStyle> | null | undefined): ResumeStyle {
   const preset = stored?.preset && stored.preset in STYLE_PRESETS ? stored.preset : 'classic';
   return { ...STYLE_PRESETS[preset], ...(stored ?? {}), preset };
 }
 
-/** Название оформления для людей: не выбрано — «Классическое» по умолчанию; поправленный вариант — «своё». */
 export function styleName(stored: ResumeStyle | null): string {
   if (!stored) return '«Классическое» — по умолчанию';
   const style = styleOf(stored);
@@ -182,7 +169,6 @@ export function nextStyle(current: ResumeStyle, params: Record<string, unknown>)
   return changed ? next : null;
 }
 
-/** CSS-переменные и классы листа резюме. */
 export function styleCss(style: ResumeStyle): { vars: Record<string, string>; classes: string[] } {
   return {
     vars: {
