@@ -15,10 +15,10 @@
 
 ## Установка
 
-Проще всего поручить её агенту — Claude Code или Codex: «Склонируй <адрес репозитория> в Документы и установи по AGENTS.md». Он спросит, что нужно, и сделает шаги ниже; входы в Claude или ChatGPT и в LinkedIn вы делаете сами. Вручную — так:
+Проще всего поручить её агенту — Claude Code или Codex: «Склонируй https://github.com/ArtemissNovikov/job-finder-app.git в Документы и установи по AGENTS.md». Он спросит, что нужно, и сделает шаги ниже; входы в Claude или ChatGPT и в LinkedIn вы делаете сами. Вручную — так:
 
 1. **Node.js 24 LTS** — установщик с [nodejs.org](https://nodejs.org) (для Windows или для Mac). Проверка в новом окне терминала: `node --version` → `v24…`.
-2. **Папка приложения** — `git clone <адрес репозитория>` или архив, распакованный, например, в `Документы\job-finder`.
+2. **Папка приложения** — `git clone https://github.com/ArtemissNovikov/job-finder-app.git` или архив, распакованный, например, в `Документы\job-finder`.
 3. **Claude Code** — по [инструкции](https://code.claude.com/docs/en/setup): на Windows — установщик, на Mac — `curl -fsSL https://claude.ai/install.sh | bash`. Затем войдите своей подпиской:
    ```bash
    claude auth login
@@ -101,4 +101,16 @@
 
 Восстановление из копии: «Выключить», заменить `jobfinder.db` файлом из `backups`. Удалить приложение целиком — папку приложения, папки `JobFinder` и ярлык (на Mac — «Job Finder» в «Программах» и на рабочем столе, запись «Job Finder» в Связке ключей).
 
+## Разработка
 
+| Команда | Что делает |
+|---|---|
+| `npm run dev` | Сервер с перезапуском при изменениях |
+| `npm run dev:web` | Интерфейс с горячей перезагрузкой, запросы идут на сервер |
+| `npm run typecheck` | Проверка типов |
+| `npm test` | Тесты сервера |
+| `npm run test:ui` | Сквозные тесты интерфейса, нужен Firefox для Playwright |
+| `npm run prototype` | Приложение на вымышленных данных, http://127.0.0.1:47822 |
+| `npm run prototype:empty` | То же с пустым профилем: экран первичной настройки, http://127.0.0.1:47823 |
+
+Node запускает TypeScript без сборки, поэтому в коде нет `enum`, `namespace` и параметров-свойств классов. Переменные `JOBFINDER_PORT` и `JOBFINDER_DATA_DIR` меняют порт и папку данных.

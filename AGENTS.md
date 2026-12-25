@@ -75,9 +75,10 @@
 Данные лежат вне папки приложения, обновление их не трогает:
 
 1. Выключи приложение — кнопка «Выключить» в верхней строке.
-2. `git pull`. Если приложение переведено на Codex — `git pull --rebase` в ветке `codex`; конфликты разбери сам.
-3. `npm install`, `npm run doctor`.
-4. Запусти ярлыком: интерфейс пересоберётся сам.
+2. Код переехал на GitHub. Если `git remote get-url origin` показывает `gitlab.com` — один раз: `git remote set-url origin https://github.com/ArtemissNovikov/job-finder-app.git`.
+3. `git pull`. Если приложение переведено на Codex — `git pull --rebase` в ветке `codex`; конфликты разбери сам.
+4. `npm install`, `npm run doctor`.
+5. Запусти ярлыком: интерфейс пересоберётся сам.
 
 ## Если что-то не работает
 

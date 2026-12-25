@@ -1,13 +1,13 @@
 // В коде, тестах, макете и скриптах нет личных данных владельца репозитория (20, срез 3; CLAUDE.md).
 // Сами маркеры — имена, работодатели, фрагменты историй — в репозитории хранить нельзя: список лежит в файле
-// вне git (docs/profile/private-markers.txt, по строке на маркер, «#» — комментарий). Нет файла — проверять нечем, тест пропускается.
+// вне git (private/docs/profile/private-markers.txt, по строке на маркер, «#» — комментарий). Нет файла — проверять нечем, тест пропускается.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
-const MARKERS = join(ROOT, 'docs', 'profile', 'private-markers.txt');
+const MARKERS = join(ROOT, 'private', 'docs', 'profile', 'private-markers.txt');
 const DIRS = ['src', 'test', 'prototype', 'e2e', 'scripts', 'rules'];
 
 function files(dir: string): string[] {

@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { extname, join, relative } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'test-results', 'playwright-report', 'archive']);
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'test-results', 'playwright-report', 'archive', 'private']);
 const SKIP_FILES = new Set(['package-lock.json', 'test/removed-fields.test.ts']);
 const EXT = new Set(['.ts', '.tsx', '.mjs', '.js', '.md', '.json', '.html', '.css']);
 
