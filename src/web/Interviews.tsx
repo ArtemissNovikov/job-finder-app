@@ -65,12 +65,15 @@ interface RowProps {
   onOpenReview: (interviewId: number) => void;
 }
 
+const NO_REVIEW = { state: 'none', message: null, fileName: null, diarized: false, speakers: [], me: null, hasAnalysis: false, questions: 0, weak: 0 } as const;
+
 function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const [replace, setReplace] = useState(false);
-  const state = brief?.state ?? 'none';
+  const review = brief ?? NO_REVIEW;
+  const { state } = review;
 
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
@@ -96,7 +99,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
       await api.uploadTranscript(i.id, read.fileName, read.text);
     });
   };
-  const loose = brief && !brief.diarized && state !== 'none' && state !== 'unparsed' ? ' · говорящие не разделены — точность ниже' : '';
+  const loose = !review.diarized && state !== 'none' && state !== 'unparsed' ? ' · говорящие не разделены — точность ниже' : '';
 
   return (
     <div
@@ -120,7 +123,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
       {state === 'unparsed' && (
         <>
           <div className="warn-text small">
-            {brief?.fileName}: {brief?.message}
+            {review.fileName}: {review.message}
           </div>
           <TranscriptInput label="Загрузить другой" busy={busy} onText={upload} />
         </>
@@ -128,10 +131,10 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
       {state === 'who' && (
         <>
           <div className="small">
-            {brief?.fileName} · <b>Кто из говорящих — вы?</b>
+            {review.fileName} · <b>Кто из говорящих — вы?</b>
           </div>
           <div className="row-gap small">
-            {brief?.speakers.map((s) => (
+            {review.speakers.map((s) => (
               <button key={s.name} disabled={busy} onClick={() => run(() => api.reviewMe(i.id, s.name))}>
                 {s.name} · {countOf(s.turns, 'реплика', 'реплики', 'реплик')}
               </button>
@@ -142,7 +145,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
       {state === 'loaded' && (
         <>
           <div className="muted small">
-            {brief?.fileName} · разбора нет{loose}
+            {review.fileName} · разбора нет{loose}
           </div>
           <div className="row-gap small">
             <button disabled={busy} onClick={() => run(() => api.reviewRun(i.id))}>
@@ -159,10 +162,10 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
           <span className="review-running">разбирается…</span>
           <span className="muted">
             {' '}
-            {brief?.fileName}
+            {review.fileName}
             {loose}
           </span>
-          {brief?.hasAnalysis && (
+          {review.hasAnalysis && (
             <>
               {' '}
               <button className="link" onClick={() => onOpenReview(i.id)}>
@@ -175,13 +178,13 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
       {(state === 'limit' || state === 'error') && (
         <>
           <div className="warn-text small">
-            {state === 'limit' ? brief?.message : `разбор не удался: ${brief?.message}`}
+            {state === 'limit' ? review.message : `разбор не удался: ${review.message}`}
           </div>
           <div className="row-gap small">
             <button disabled={busy} onClick={() => run(() => api.reviewRun(i.id))}>
               Повторить
             </button>
-            {brief?.hasAnalysis && (
+            {review.hasAnalysis && (
               <button className="link" onClick={() => onOpenReview(i.id)}>
                 Открыть прежний разбор
               </button>
@@ -194,11 +197,11 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
           </div>
         </>
       )}
-      {state === 'ready' && brief && (
+      {state === 'ready' && (
         <>
           <div className="small">
-            {countOf(brief.questions, 'вопрос', 'вопроса', 'вопросов')} ·{' '}
-            {brief.weak ? <span className="grade-text weak">{countOf(brief.weak, 'слабый ответ', 'слабых ответа', 'слабых ответов')}</span> : 'слабых ответов нет'}
+            {countOf(review.questions, 'вопрос', 'вопроса', 'вопросов')} ·{' '}
+            {review.weak ? <span className="grade-text weak">{countOf(review.weak, 'слабый ответ', 'слабых ответа', 'слабых ответов')}</span> : 'слабых ответов нет'}
             <span className="muted">{loose}</span>
           </div>
           <div className="row-gap small">

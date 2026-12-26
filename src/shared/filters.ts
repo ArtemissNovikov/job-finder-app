@@ -3,7 +3,7 @@ import { LIST_LABEL, findRegion, listOf, regionName } from './country-lists.ts';
 import type { CountryLists } from './country-lists.ts';
 import { GRADES, GRADE_LABEL } from './role.ts';
 import type { Grade, Role, RoleRow } from './role.ts';
-import { numberOrNull, oneOf, record, records, strings } from './read.ts';
+import { numberOrNull, oneOf, record, records, strings, text } from './read.ts';
 
 export type FilterSource = 'linkedin' | 'hirify';
 export const FILTER_SOURCES: FilterSource[] = ['linkedin', 'hirify'];
@@ -34,25 +34,34 @@ export function parseLevel(value: unknown): FilterLevel | null | undefined {
 const RESET_REASONS = ['role', 'grade', 'role_deleted', 'hirify_missing'] as const;
 export type FilterResetReason = (typeof RESET_REASONS)[number];
 
-export interface Filter {
+export interface FilterBase {
   id: string;
-  source: FilterSource;
   roleIds: string[];
   keywords: string;
   place: FilterPlace;
   remote: boolean;
-  /** LinkedIn: уровень в запросе; null — общий фильтр. У hirify всегда null. */
-  level: FilterLevel | null;
   approved: boolean;
   /** По фильтру идёт обычный сбор. До конца настройки — нет; «Закончить настройку» включает отмеченные. */
   enabled: boolean;
   reset: { reason: FilterResetReason; note: string } | null;
   /** Отметка из-за расхождения со списками стран уже снята — чтобы снять её один раз (FL-05). */
   countryFlagged: boolean;
-  /** LinkedIn: номер места; null — ещё не собран, фильтр не проверяется и не собирает. */
-  geoId: string | null;
-  feed: { id: number | null; name: string; criteria: Record<string, unknown> } | null;
 }
+
+/** Сохранённый поиск в аккаунте hirify; `id` — null, пока hirify его не показал. */
+export interface FilterFeed {
+  id: number | null;
+  name: string;
+  criteria: Record<string, unknown>;
+}
+
+/** Что есть только у одного источника. `level: null` — общий фильтр; `geoId: null` — номер места ещё не собран. */
+export type FilterSetup =
+  | { source: 'linkedin'; level: FilterLevel | null; geoId: string | null; feed: null }
+  | { source: 'hirify'; level: null; geoId: null; feed: FilterFeed };
+
+export type Filter = FilterBase & FilterSetup;
+export type LinkedinFilter = Extract<Filter, { source: 'linkedin' }>;
 
 export const placeLabel = (place: FilterPlace, lang: 'ru' | 'en' = 'ru'): string =>
   place.kind === 'country'
@@ -220,31 +229,29 @@ function readReset(value: unknown): Filter['reset'] {
   return reason && typeof note === 'string' ? { reason, note } : null;
 }
 
-function readFeed(value: unknown): Filter['feed'] {
-  const { id, name, criteria } = record(value);
-  return typeof name === 'string' ? { id: numberOrNull(id), name, criteria: record(criteria) } : null;
+function readSetup(source: FilterSource, { level, geoId, feed }: Record<string, unknown>): FilterSetup {
+  if (source === 'linkedin') return { source, level: level === 'entry' ? 'entry' : null, geoId: typeof geoId === 'string' && /^\d+$/.test(geoId) ? geoId : null, feed: null };
+  const { id, name, criteria } = record(feed);
+  return { source, level: null, geoId: null, feed: { id: numberOrNull(id), name: text(name), criteria: record(criteria) } };
 }
 
 export function sanitizeFilters(body: unknown): Filter[] {
   const out: Filter[] = [];
   for (const f of records(body)) {
-    const { id, keywords, geoId } = f;
+    const { id, keywords } = f;
     const source = oneOf(FILTER_SOURCES, f.source);
     if (typeof id !== 'string' || !source || typeof keywords !== 'string' || out.some((x) => x.id === id)) continue;
     out.push({
       id,
-      source,
+      ...readSetup(source, f),
       roleIds: Array.isArray(f.roleIds) ? [...new Set(strings(f.roleIds))] : strings([f.roleId]),
       keywords,
       place: readStoredPlace(f.place),
       remote: f.remote === true,
-      level: source === 'linkedin' && f.level === 'entry' ? 'entry' : null,
       approved: f.approved === true,
       enabled: f.enabled === true,
       reset: readReset(f.reset),
       countryFlagged: f.countryFlagged === true,
-      geoId: typeof geoId === 'string' && /^\d+$/.test(geoId) ? geoId : null,
-      feed: readFeed(f.feed),
     });
   }
   return out;

@@ -246,8 +246,8 @@ test('состояния: нет → не разобран → кто вы → �
   assert.doesNotMatch(prompt, /Speaker/);
   const view = review.view(db, interviewId);
   assert.equal(view.state, 'ready');
-  assert.deepEqual(view.analysis!.questions.map((q) => [q.question, q.qTurn, q.aFrom, q.aTo]), [['О себе', 1, 2, 2], ['Зарплата', null, 6, 6]]);
-  assert.deepEqual(view.analysis!.mismatches, [{ text: 'Срок', turn: null }]);
+  assert.deepEqual(view.analysis.questions.map((q) => [q.question, q.qTurn, q.aFrom, q.aTo]), [['О себе', 1, 2, 2], ['Зарплата', null, 6, 6]]);
+  assert.deepEqual(view.analysis.mismatches, [{ text: 'Срок', turn: null }]);
   assert.deepEqual([view.questions, view.weak], [2, 1]);
   assert.match(review.describeForAgent(db, view.interviewId === interviewId ? interviews.getInterview(db, interviewId).vacancyId : 0), /Вопрос 1 \[нормально\]: О себе/);
 

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { migrate, openDb } from '../src/server/db.ts';
 import * as repo from '../src/server/repo.ts';
 import * as agent from '../src/server/agent.ts';
-import { describeOps, planFilters, saveOps, sendOps } from '../src/server/filters.ts';
+import { describeOps, planFilters, saveOps, sendOps, withoutEdit } from '../src/server/filters.ts';
 import type { FilterInput, FilterOp } from '../src/server/filters.ts';
 import { ingest } from '../src/server/collector.ts';
 import { DEFAULT_SETTINGS } from '../src/shared/types.ts';
@@ -163,6 +163,7 @@ test('25 UC-14 AF-5, AF-6, EF-2 и риск 1: слова не из таблиц
   assert.match(notes[3], /^\+ LinkedIn: line cook · Middle, Senior · North Korea \(номер места LinkedIn ещё не собран/);
   assert.match(notes[4], /у поиска hirify нет условий/);
   const northKorea = createdFilter(ops[3]);
+  assert.ok(northKorea.source === 'linkedin');
   assert.equal(northKorea.geoId, null);
   assert.equal(filterBlocked(northKorea, { linkedin: true, hirify: true }), 'номер места ещё не собран');
   assert.equal(filterBlocked({ ...northKorea, geoId: '1' }, { linkedin: false, hirify: true }), 'нет входа в LinkedIn');
@@ -332,4 +333,20 @@ test('25 ER-HIR-05: поиск hirify не создался — строки н�
   const { after } = saveOps(db, done);
   assert.deepEqual(after.map((f) => f.source), ['linkedin']);
   assert.match(failed[0], /повар · Middle, Senior · Worldwide · удалённо — не создан: ключ hirify не задан/);
+});
+
+test('ADR 0012, «Отмена»: номер удалённого фильтра достался фильтру другого источника — отмена его не трогает', () => {
+  const base = { id: 'f2', roleIds: [], keywords: 'line cook', place: { kind: 'anywhere' }, remote: false, approved: true, enabled: true, reset: null, countryFlagged: false } as const;
+  const wasLinkedin = sanitizeFilters([{ ...base, source: 'linkedin', level: 'entry', geoId: '1' }]);
+  const leftLinkedin = sanitizeFilters([{ ...base, source: 'linkedin', level: null, geoId: '1' }]);
+  const nowHirify = sanitizeFilters([{ ...base, source: 'hirify', feed: { id: 7, name: 'Кухня', criteria: { city: 'Осло' } } }]);
+  assert.deepEqual(withoutEdit(nowHirify, { before: wasLinkedin, after: leftLinkedin }), nowHirify);
+  assert.deepEqual(withoutEdit(leftLinkedin, { before: wasLinkedin, after: leftLinkedin }), wasLinkedin);
+});
+
+test('05 DS-09: фильтр из базы — поля только своего источника', () => {
+  const base = { id: 'f1', roleIds: ['r1'], keywords: 'line cook', place: { kind: 'anywhere' }, remote: true, level: 'entry', geoId: '92000000', feed: { id: 7, name: 'Кухня', criteria: { city: 'Осло' } } };
+  const [linkedin, hirify] = [sanitizeFilters([{ ...base, source: 'linkedin' }])[0], sanitizeFilters([{ ...base, source: 'hirify' }])[0]];
+  assert.deepEqual([linkedin.level, linkedin.geoId, linkedin.feed], ['entry', '92000000', null]);
+  assert.deepEqual([hirify.level, hirify.geoId, hirify.feed], [null, null, base.feed]);
 });

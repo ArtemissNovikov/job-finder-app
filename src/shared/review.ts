@@ -28,7 +28,8 @@ export function decodeText(bytes: Uint8Array): string {
   }
 }
 
-export type Grade ='strong' | 'ok' | 'weak';
+export const GRADES = ['strong', 'ok', 'weak'] as const;
+export type Grade = (typeof GRADES)[number];
 export const GRADE_LABEL: Record<Grade, string> = { strong: 'сильно', ok: 'нормально', weak: 'слабо' };
 
 export interface ReviewQuestion {
@@ -56,30 +57,27 @@ export interface ReviewAnalysis {
   proposals: ReviewNote[];
 }
 
-export type ReviewState = 'none' | 'unparsed' | 'who' | 'loaded' | 'running' | 'limit' | 'error' | 'ready' | 'stale';
+/** `analysis` — разбор этого транскрипта с этим «кто вы». Пока повторный идёт или не удался, виден прежний (IR-10). */
+export type ReviewStage =
+  | { state: 'none' | 'who' | 'loaded' | 'stale'; message: null; analysis: null }
+  | { state: 'unparsed'; message: string | null; analysis: null }
+  | { state: 'running'; message: null; analysis: ReviewAnalysis | null }
+  | { state: 'limit' | 'error'; message: string; analysis: ReviewAnalysis | null }
+  | { state: 'ready'; message: null; analysis: ReviewAnalysis };
 
-export interface ReviewBrief {
+type WithoutAnalysis<T> = T extends unknown ? Omit<T, 'analysis'> : never;
+
+interface ReviewFile {
   interviewId: number;
-  state: ReviewState;
   fileName: string | null;
-  /** Причина для unparsed, limit и error. */
-  message: string | null;
   diarized: boolean;
   speakers: { name: string; turns: number }[];
   me: string | null;
-  /**
-   * Есть разбор этого транскрипта с этим «кто вы»: у ready — всегда; у running, limit и error — прежний разбор,
-   * пока повторный идёт или не удался (IR-10): его можно открыть.
-   */
   hasAnalysis: boolean;
   questions: number;
   weak: number;
 }
 
-export interface ReviewView extends ReviewBrief {
-  turns: Turn[];
-  /** Разбор этого транскрипта, если он есть (hasAnalysis). */
-  analysis: ReviewAnalysis | null;
-  durationSec: number | null;
-  myShare: number | null;
-}
+export type ReviewBrief = ReviewFile & WithoutAnalysis<ReviewStage>;
+
+export type ReviewView = ReviewFile & ReviewStage & { turns: Turn[]; durationSec: number | null; myShare: number | null };

@@ -20,7 +20,7 @@ import type { SourceModule } from '../src/server/sources/types.ts';
 import { DEFAULT_ROLE, sanitizeRole, withRoleIds } from '../src/shared/role.ts';
 import { DEFAULT_ONBOARDING, canClose, farStep, setupPassed, stepAvailable } from '../src/shared/setup.ts';
 import type { OnbStep, StepFacts } from '../src/shared/setup.ts';
-import type { Filter } from '../src/shared/filters.ts';
+import type { Filter, LinkedinFilter } from '../src/shared/filters.ts';
 import { record, strings } from '../src/shared/read.ts';
 import { idleWorker } from './support.ts';
 
@@ -104,7 +104,7 @@ const closeAll = (db: Db, upTo: OnbStep) => {
   }
   repo.updateSettings(db, { onboarding: { ...o, started: true, steps, openStep: upTo } });
 };
-const filter = (id: string, more: Partial<Filter> = {}): Filter => ({
+const filter = (id: string, more: Partial<LinkedinFilter> = {}): Filter => ({
   id, source: 'linkedin', roleIds: ['r1'], keywords: 'line cook', place: { kind: 'country', code: 'RS' }, remote: false, level: null, approved: false, enabled: false,
   reset: null, countryFlagged: false, geoId: '101855366', feed: null, ...more,
 });

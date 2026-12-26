@@ -1,10 +1,9 @@
 import type { Db } from '../db.ts';
-import type { Grade, ReviewAnalysis, ReviewNote, ReviewQuestion, Turn } from '../../shared/review.ts';
+import { GRADES } from '../../shared/review.ts';
+import type { ReviewAnalysis, ReviewNote, ReviewQuestion, Turn } from '../../shared/review.ts';
 import * as read from '../../shared/read.ts';
 import { choiceOrNull, flag, json, now, number, one, run, textOrNull } from './sql.ts';
 import type { Row } from './sql.ts';
-
-export const GRADES: Grade[] = ['strong', 'ok', 'weak'];
 
 export type ReviewErrorKind = 'limit' | 'error';
 const ERROR_KINDS: ReviewErrorKind[] = ['limit', 'error'];

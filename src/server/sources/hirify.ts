@@ -223,7 +223,7 @@ async function selectedFeeds(db: Db): Promise<{ apiKey: string; feeds: HirifyFee
   if (!apiKey) throw new Error('не задан ключ API — Настройки → hirify');
   const { syncHirify } = await import('../filters.ts');
   const feeds = (await syncHirify(db, apiKey)).flatMap((f) =>
-    f.source === 'hirify' && f.enabled && f.feed?.id != null && f.reset?.reason !== 'hirify_missing' ? [{ id: f.feed.id, name: f.feed.name, active: true }] : [],
+    f.source === 'hirify' && f.enabled && f.feed.id !== null && f.reset?.reason !== 'hirify_missing' ? [{ id: f.feed.id, name: f.feed.name, active: true }] : [],
   );
   if (feeds.length === 0) throw new Error('нет включённых фильтров hirify — Настройки → Источники');
   return { apiKey, feeds };

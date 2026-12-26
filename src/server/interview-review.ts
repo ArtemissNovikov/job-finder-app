@@ -1,6 +1,6 @@
 import type { Db } from './db.ts';
-import type { ReviewAnalysis, ReviewBrief, ReviewNote, ReviewQuestion, ReviewState, ReviewView, Turn } from '../shared/review.ts';
-import { GRADE_LABEL } from '../shared/review.ts';
+import type { ReviewAnalysis, ReviewBrief, ReviewNote, ReviewQuestion, ReviewStage, ReviewView, Turn } from '../shared/review.ts';
+import { GRADES, GRADE_LABEL } from '../shared/review.ts';
 import * as read from '../shared/read.ts';
 import { ASSESSMENT_LABEL, interviewTitle } from '../shared/types.ts';
 import { isoDate } from '../shared/time.ts';
@@ -21,38 +21,27 @@ function hashOf(row: StoredReview): string {
   return hashText(`${row.turnsText}|${row.me ?? ''}`);
 }
 
-function stateOf(row: StoredReview | null): ReviewState {
-  if (!row) return 'none';
-  if (running.has(row.interviewId)) return 'running';
-  if (!row.turns) return 'unparsed';
-  if (row.error) return row.errorKind === 'limit' ? 'limit' : 'error';
-  if (row.diarized && !row.me) return 'who';
-  if (row.analysis) return row.analysisHash === hashOf(row) ? 'ready' : 'stale';
-  return 'loaded';
-}
-
 function speakersOf(turns: Turn[]): { name: string; turns: number }[] {
   const count = new Map<string, number>();
   for (const t of turns) if (t.speaker) count.set(t.speaker, (count.get(t.speaker) ?? 0) + 1);
   return [...count].map(([name, n]) => ({ name, turns: n })).sort((a, b) => b.turns - a.turns);
 }
 
-/**
- * Разбор именно этих реплик с этим «кто вы». Он остаётся виден, пока идёт повторный разбор и когда повторный
- * не удался (лимит, ошибка): иначе «Разобрать заново» с лимитом Claude прятало бы готовый разбор.
- */
-function currentAnalysis(row: StoredReview | null): ReviewAnalysis | null {
-  return row?.turns && row.analysisHash === hashOf(row) ? row.analysis : null;
+function stageOf(row: StoredReview | null): ReviewStage {
+  if (!row) return { state: 'none', message: null, analysis: null };
+  const analysis = row.turns && row.analysisHash === hashOf(row) ? row.analysis : null;
+  if (running.has(row.interviewId)) return { state: 'running', message: null, analysis };
+  if (!row.turns) return { state: 'unparsed', message: row.parseError, analysis: null };
+  if (row.error) return { state: row.errorKind === 'limit' ? 'limit' : 'error', message: row.error, analysis };
+  if (row.diarized && !row.me) return { state: 'who', message: null, analysis: null };
+  if (analysis) return { state: 'ready', message: null, analysis };
+  return { state: row.analysis ? 'stale' : 'loaded', message: null, analysis: null };
 }
 
-function toBrief(interviewId: number, row: StoredReview | null): ReviewBrief {
-  const state = stateOf(row);
-  const analysis = currentAnalysis(row);
+function fileOf(interviewId: number, row: StoredReview | null, analysis: ReviewAnalysis | null) {
   return {
     interviewId,
-    state,
     fileName: row?.fileName ?? null,
-    message: state === 'unparsed' ? (row?.parseError ?? null) : state === 'limit' || state === 'error' ? (row?.error ?? null) : null,
     diarized: row?.diarized ?? false,
     speakers: speakersOf(row?.turns ?? []),
     me: row?.me ?? null,
@@ -63,7 +52,9 @@ function toBrief(interviewId: number, row: StoredReview | null): ReviewBrief {
 }
 
 export function brief(db: Db, interviewId: number): ReviewBrief {
-  return toBrief(interviewId, repo.findReview(db, interviewId));
+  const row = repo.findReview(db, interviewId);
+  const { analysis, ...stage } = stageOf(row);
+  return { ...fileOf(interviewId, row, analysis), ...stage };
 }
 
 export function briefsOf(db: Db, vacancyId: number): ReviewBrief[] {
@@ -73,15 +64,15 @@ export function briefsOf(db: Db, vacancyId: number): ReviewBrief[] {
 export function view(db: Db, interviewId: number): ReviewView {
   getInterview(db, interviewId);
   const row = repo.findReview(db, interviewId);
-  const base = toBrief(interviewId, row);
+  const stage = stageOf(row);
   const turns = row?.turns ?? [];
   const times = turns.map((t) => t.t).filter((t): t is number => t !== null);
   const total = turns.reduce((sum, t) => sum + t.text.length, 0);
   const mine = row?.me ? turns.filter((t) => t.speaker === row.me).reduce((sum, t) => sum + t.text.length, 0) : 0;
   return {
-    ...base,
+    ...fileOf(interviewId, row, stage.analysis),
+    ...stage,
     turns,
-    analysis: currentAnalysis(row),
     durationSec: times.length >= 2 ? Math.max(...times) - Math.min(...times) : null,
     myShare: row?.me && total ? Math.round((mine / total) * 100) : null,
   };
@@ -152,7 +143,7 @@ const SCHEMA = {
           q_turn: { type: ['integer', 'null'] },
           a_from: { type: 'integer' },
           a_to: { type: 'integer' },
-          grade: { type: 'string', enum: repo.GRADES },
+          grade: { type: 'string', enum: GRADES },
           good: { type: 'string' },
           improve: { type: 'string' },
           story: { type: ['string', 'null'] },
@@ -223,7 +214,7 @@ export function normalize(raw: unknown, turns: Turn[]): ReviewAnalysis | null {
     const aFrom = turnOf(q.a_from);
     if (!question || aFrom === null) return null;
     const aTo = Math.max(aFrom, turnOf(q.a_to) ?? aFrom);
-    return { question, qTurn: turnOf(q.q_turn), aFrom, aTo, grade: read.oneOf(repo.GRADES, q.grade) ?? 'ok', good: text(q.good), improve: text(q.improve), story: text(q.story) || null };
+    return { question, qTurn: turnOf(q.q_turn), aFrom, aTo, grade: read.oneOf(GRADES, q.grade) ?? 'ok', good: text(q.good), improve: text(q.improve), story: text(q.story) || null };
   });
   questions.sort((a, b) => a.aFrom - b.aFrom);
   const notes = (list: unknown): ReviewNote[] =>

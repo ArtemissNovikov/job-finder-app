@@ -8,16 +8,16 @@ import type { CheckSummary } from '../src/server/filter-check.ts';
 import type { TitleScreen } from '../src/server/analysis/title-screen.ts';
 import type { FilterPreview, SourceModule } from '../src/server/sources/types.ts';
 import { DEFAULT_ROLE, sanitizeRole, withRoleIds } from '../src/shared/role.ts';
-import type { Filter } from '../src/shared/filters.ts';
+import type { Filter, FilterBase, FilterSource } from '../src/shared/filters.ts';
 import { byText } from './support.ts';
 
 const role = (() => {
   const r = { ...DEFAULT_ROLE, ...sanitizeRole({ roles: [{ name: 'Line cook', grades: { intern: false, junior: false, middle: true, senior: true, lead: true } }], foreignProfessions: ['pastry chef'] }) };
   return { ...r, roles: withRoleIds(r.roles, []) };
 })();
-const filter = (id: string, source: 'linkedin' | 'hirify', more: Partial<Filter> = {}): Filter => ({
-  id, source, roleIds: ['r1'], keywords: `cook ${id}`, place: { kind: 'country', code: 'RS' }, remote: false, level: null, approved: false, enabled: false, reset: null,
-  countryFlagged: false, geoId: source === 'linkedin' ? '1' : null, feed: source === 'hirify' ? { id: 7, name: id, criteria: {} } : null, ...more,
+const filter = (id: string, source: FilterSource, more: Partial<FilterBase> = {}, feedId = 7): Filter => ({
+  id, roleIds: ['r1'], keywords: `cook ${id}`, place: { kind: 'country', code: 'RS' }, remote: false, approved: false, enabled: false, reset: null, countryFlagged: false,
+  ...(source === 'linkedin' ? { source, level: null, geoId: '1', feed: null } : { source, level: null, geoId: null, feed: { id: feedId, name: id, criteria: {} } }), ...more,
 });
 
 function setup(previews: Record<string, FilterPreview | 'throw'>) {
@@ -61,7 +61,7 @@ test('25 UC-16: проверка — числа по каждому фильтр
     b: { cards: [], truncated: false },
     h: { ...cards('Повар'), truncated: true },
   });
-  repo.updateSettings(db, { filters: [filter('a', 'linkedin'), filter('b', 'linkedin'), filter('ok', 'linkedin', { approved: true }), filter('h', 'hirify'), filter('nogeo', 'linkedin', { geoId: null }), filter('norole', 'hirify', { roleIds: [] })] });
+  repo.updateSettings(db, { filters: [filter('a', 'linkedin'), filter('b', 'linkedin'), filter('ok', 'linkedin', { approved: true }), filter('h', 'hirify'), { ...filter('nogeo', 'linkedin'), source: 'linkedin', level: null, geoId: null, feed: null }, filter('norole', 'hirify', { roleIds: [] })] });
   assert.deepEqual(check.pending().map((f) => f.id), ['a', 'b', 'h'], 'N — только то, что можно проверить сейчас: без номера места, без роли и отмеченные не входят');
   const summary = await run();
   assert.deepEqual(summary.checked.map((f) => f.id).sort(), ['a', 'b', 'h']);
@@ -92,7 +92,7 @@ test('25 ER-CHK-01, ER-CHK-02, ER-MOD-07: сбой одного источник
 
   // Отбор по названию не прошёл — чисел нет, фильтр остаётся «не проверен».
   failScreen(true);
-  repo.updateSettings(db, { filters: [...repo.getSettings(db).filters, filter('z', 'hirify', { feed: { id: 9, name: 'z', criteria: {} } })] });
+  repo.updateSettings(db, { filters: [...repo.getSettings(db).filters, filter('z', 'hirify', {}, 9)] });
   summary = await new Promise<CheckSummary>((resolve) => check.start(resolve));
   assert.ok(summary.failed.some((x) => x.filter.id === 'z' || x.filter.id === 'c'));
   assert.equal(check.numbers('c'), null);

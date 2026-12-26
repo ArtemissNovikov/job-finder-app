@@ -3,7 +3,7 @@ import type { Settings, WorkerPause } from '../../shared/types.ts';
 import { DEFAULT_SETTINGS, PAUSE_REASONS } from '../../shared/types.ts';
 import { sanitizeConditions } from '../../shared/conditions.ts';
 import { sanitizeFilters } from '../../shared/filters.ts';
-import type { Filter } from '../../shared/filters.ts';
+import type { Filter, LinkedinFilter } from '../../shared/filters.ts';
 import { RESUME_LANGS } from '../../shared/resume.ts';
 import type { ResumeHeader } from '../../shared/resume.ts';
 import { nextStyle, styleOf } from '../../shared/resume-style.ts';
@@ -26,7 +26,7 @@ export function setSetting(db: Db, key: string, value: unknown): void {
   else run(db, 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, JSON.stringify(value));
 }
 
-function legacyLinkedinFilter(value: unknown): Omit<Filter, 'id'> | null {
+function legacyLinkedinFilter(value: unknown): Omit<LinkedinFilter, 'id'> | null {
   const s = record(value);
   const geoId = typeof s.geoId === 'number' ? String(s.geoId) : text(s.geoId);
   if (typeof s.keywords !== 'string' || !/^\d+$/.test(geoId)) return null;

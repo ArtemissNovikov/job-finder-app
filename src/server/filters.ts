@@ -4,7 +4,7 @@ import { hasSecret } from './secrets.ts';
 import { HIRIFY_SECRET, HirifyError, listFeedsFull, removeFeed, saveFeed } from './sources/hirify.ts';
 import { log } from './log.ts';
 import { LEVEL_LABEL, filterTitle, levelProblem, nextFilterId, parseLevel, parsePlace, placeLabel, resetByRoleChange, rolesOf, sameFilter, syncCountryFlags } from '../shared/filters.ts';
-import type { Filter, FilterPlace, FilterSource } from '../shared/filters.ts';
+import type { Filter, FilterPlace, FilterSetup, FilterSource } from '../shared/filters.ts';
 import { linkedinGeoId } from '../shared/linkedin-places.ts';
 import type { Role, RoleRow } from '../shared/role.ts';
 import type { Settings } from '../shared/types.ts';
@@ -30,7 +30,7 @@ export async function syncHirify(db: Db, apiKey: string): Promise<Filter[]> {
   const taken = new Set<number>();
   let filters = settings.filters.map((f): Filter => {
     if (f.source !== 'hirify') return f;
-    const feed = feeds.find((x) => x.id === f.feed?.id && !taken.has(x.id)) ?? feeds.find((x) => x.name === f.feed?.name && !taken.has(x.id));
+    const feed = feeds.find((x) => x.id === f.feed.id && !taken.has(x.id)) ?? feeds.find((x) => x.name === f.feed.name && !taken.has(x.id));
     if (!feed) {
       return f.reset?.reason === 'hirify_missing' ? f : { ...f, approved: false, reset: { reason: 'hirify_missing', note: 'поиска нет в этом аккаунте hirify' } };
     }
@@ -145,6 +145,10 @@ export function planFilters(settings: Settings, inputs: FilterInput[], working: 
       ops.push({ kind: 'skip', note: `«${[keywords, placeLabel(place), level ? LEVEL_LABEL[level] : ''].filter(Boolean).join(' · ')}»: такой фильтр уже есть` });
       continue;
     }
+    const setup: FilterSetup =
+      source === 'linkedin'
+        ? { source, level, geoId: geoOf(place, existing?.geoId ?? null), feed: null }
+        : { source, level: null, geoId: null, feed: { id: null, name: '', ...existing?.feed, criteria: criteria ?? {} } };
     if (existing) {
       const sameSearch = sameFilter(existing, draft) && JSON.stringify(criteria ?? {}) === JSON.stringify(existing.feed?.criteria ?? {});
       if (sameSearch && JSON.stringify(roleIds) === JSON.stringify(rolesOf(settings.role, existing).map((r) => r.id))) {
@@ -152,17 +156,11 @@ export function planFilters(settings: Settings, inputs: FilterInput[], working: 
         continue;
       }
       // Изменённый фильтр — та же строка, снова «не проверен» (UC-18); только отнесли к роли — состояние прежнее.
-      const after: Filter = sameSearch
-        ? { ...existing, roleIds }
-        : { ...existing, ...draft, approved: false, reset: null, countryFlagged: false, geoId: source === 'linkedin' ? geoOf(place, existing.geoId) : null, feed: existing.feed ? { ...existing.feed, criteria: criteria ?? {} } : null };
+      const after: Filter = sameSearch ? { ...existing, roleIds } : { ...existing, ...draft, ...setup, approved: false, reset: null, countryFlagged: false };
       ops.push({ kind: 'change', before: existing, after });
       filters = filters.map((f) => (f.id === existing.id ? after : f));
     } else {
-      const filter: Filter = {
-        id: nextFilterId(filters), ...draft, approved: working, enabled: working, reset: null, countryFlagged: false,
-        geoId: source === 'linkedin' ? geoOf(place, null) : null,
-        feed: source === 'hirify' ? { id: null, name: '', criteria: criteria ?? {} } : null,
-      };
+      const filter: Filter = { id: nextFilterId(filters), ...draft, ...setup, approved: working, enabled: working, reset: null, countryFlagged: false };
       ops.push({ kind: 'create', filter });
       filters = [...filters, filter];
     }
@@ -199,14 +197,14 @@ export async function sendOps(db: Db, ops: FilterOp[], hirifyKey: () => Promise<
       if (target.source === 'hirify') {
         if (!key) throw new Error('ключ hirify не задан');
         if (op.kind === 'delete') {
-          if (op.filter.feed?.name && op.filter.reset?.reason !== 'hirify_missing') await removeFeed(key, op.filter.feed.name);
+          if (target.feed.name && op.filter.reset?.reason !== 'hirify_missing') await removeFeed(key, target.feed.name);
         } else {
           const name = filterTitle(settings.role, target);
-          await saveFeed(key, name, target.feed?.criteria ?? {});
+          await saveFeed(key, name, target.feed.criteria);
           const old = op.kind === 'change' ? op.before.feed?.name : null;
           if (old && old !== name && op.kind === 'change' && op.before.reset?.reason !== 'hirify_missing') await removeFeed(key, old).catch((error) => log('warn', `hirify: прежний поиск «${old}» не удалён`, String(error)));
           const created = (await listFeedsFull(key)).find((f) => f.name === name);
-          target.feed = { id: created?.id ?? null, name, criteria: target.feed?.criteria ?? {} };
+          target.feed = { id: created?.id ?? null, name, criteria: target.feed.criteria };
         }
       }
       done.push(op);
@@ -242,25 +240,21 @@ export function withoutEdit(filters: Filter[], { before, after }: Undone): Filte
   const kept = filters.flatMap((f): Filter[] => {
     const was = before.find((b) => b.id === f.id);
     const left = after.find((a) => a.id === f.id);
-    if (!left) return [f];
+    // Номер удалённого фильтра мог достаться фильтру другого источника: эта правка — не о нём.
+    if (!left || left.source !== f.source) return [f];
     if (!was) return sameFilter(f, left) ? [] : [f];
-    const back = { ...f, ...ownFields(f, was, left) };
+    const back = withOwnFields(f, was, left);
     return [{ ...back, approved: back.approved && !back.reset }];
   });
   const deleted = before.filter((b) => !after.some((a) => a.id === b.id) && !kept.some((f) => sameFilter(f, b)));
   return deleted.reduce((all, f) => [...all, withFreeId(f, all)], kept);
 }
 
-function ownFields(now: Filter, was: Filter, left: Filter): Partial<Filter> {
-  const own: Partial<Filter> = {};
-  const take = <K extends keyof Filter>(key: K) => {
-    if (JSON.stringify(now[key]) === JSON.stringify(left[key])) own[key] = was[key];
-  };
-  for (const key in was) if (isFilterKey(was, key)) take(key);
-  return own;
+function withOwnFields<F extends Filter>(now: F, was: F, left: F): F {
+  const back = { ...now };
+  for (const key in was) if (JSON.stringify(now[key]) === JSON.stringify(left[key])) back[key] = was[key];
+  return back;
 }
-
-const isFilterKey = (filter: Filter, key: string): key is keyof Filter => Object.hasOwn(filter, key);
 
 /** Фильтры после возврата прежней роли: нетронутый с тех пор — как был до правки, остальные — по обычной правке роли (FL-05). */
 export function withoutRoleEdit(filters: Filter[], edit: Undone, roles: { now: Role; back: Role }, hasNumbers: (id: string) => boolean): Filter[] {
@@ -279,12 +273,12 @@ export async function returnFeeds(db: Db, edit: Undone, hirifyKey: () => Promise
   const key = [...target, ...current].some((f) => f.source === 'hirify') ? await hirifyKey().catch(() => null) : null;
   if (!key) return;
   for (const f of current) {
-    if (f.source !== 'hirify' || !f.feed?.name) continue;
+    if (f.source !== 'hirify' || !f.feed.name) continue;
     const { name } = f.feed;
     if (target.find((t) => t.id === f.id)?.feed?.name !== name) await removeFeed(key, name).catch((error) => log('warn', 'hirify: отмена — поиск не удалён', String(error)));
   }
   for (const t of target) {
-    if (t.source !== 'hirify' || !t.feed?.name || t.reset?.reason === 'hirify_missing') continue;
+    if (t.source !== 'hirify' || !t.feed.name || t.reset?.reason === 'hirify_missing') continue;
     const now = current.find((f) => f.id === t.id);
     if (JSON.stringify(now?.feed) !== JSON.stringify(t.feed)) await saveFeed(key, t.feed.name, t.feed.criteria).catch((error) => log('warn', 'hirify: отмена — поиск не возвращён', String(error)));
   }

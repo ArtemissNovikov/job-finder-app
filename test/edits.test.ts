@@ -13,7 +13,7 @@ import * as interviews from '../src/server/interviews.ts';
 import * as review from '../src/server/interview-review.ts';
 import { findMapEntry, getStoriesDoc, setStoriesDoc, upsertMapEntry } from '../src/server/profile.ts';
 import * as repo from '../src/server/repo.ts';
-import type { Filter } from '../src/shared/filters.ts';
+import type { FilterBase } from '../src/shared/filters.ts';
 import type { AgentActionType } from '../src/shared/types.ts';
 
 const grades = { intern: false, junior: false, middle: true, senior: true, lead: false };
@@ -94,7 +94,7 @@ test('ADR 0012, «Отмена»: отмена роли оставляет фи�
   const { db, edit, undo } = setup();
   await edit('role_set', { roles: [cook, baker] });
   await edit('filters_set', { filters: [linkedin('Line cook', 'Сербия')] });
-  const patch = (id: string, change: Partial<Filter>) => repo.updateSettings(db, { filters: repo.getSettings(db).filters.map((f) => (f.id === id ? { ...f, ...change } : f)) });
+  const patch = (id: string, change: Partial<FilterBase>) => repo.updateSettings(db, { filters: repo.getSettings(db).filters.map((f) => (f.id === id ? { ...f, ...change } : f)) });
   patch('f1', { approved: true, enabled: true, countryFlagged: true });
   const before = repo.getSettings(db);
   const [cookRow, bakerRow] = before.role.roles;
