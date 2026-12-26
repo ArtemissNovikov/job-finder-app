@@ -8,13 +8,11 @@ import type {
   AgentProposal,
   ChatMessage,
   Conversation,
-  EditRow,
   ProximityEntry,
   ProximityKind,
   ProximityLevel,
   Settings,
   VacancyStatus,
-  Verdict,
 } from '../shared/types.ts';
 import { ACTIVE_STATUSES, ASSESSMENT_LABEL, IMMEDIATE_ACTIONS, INTERVIEW_STAGES, RECHECK_STATUSES, STAGE_STATUS, STATUS_LABEL, VERDICT_LABEL, stageLabel, toVerdict } from '../shared/types.ts';
 import { plural } from '../shared/text.ts';
@@ -29,11 +27,8 @@ import {
   KIND_LABEL,
   LEVEL_LABEL,
   deleteMapEntry,
-  exportStories,
-  exportProximityMap,
   findMapEntry,
   getStoriesDoc,
-  hashText,
   listProximityMap,
   storyBlock,
   storyCodes,
@@ -57,8 +52,10 @@ import { MESSAGE_RULE_MAX, cleanRules } from '../shared/resume.ts';
 import { checkBullets, parseBullets, placeLines, renderBullets, renderPlaceLines, replacePlaceLines } from './resume-bank.ts';
 import { track } from './tasks.ts';
 import { HirifyError, filterGuide } from './sources/hirify.ts';
-import { applyOps, connectedSources, describeOps, planFilters, restoreFilters, saveFilters, syncHirify } from './filters.ts';
-import type { FilterInput } from './filters.ts';
+import { connectedSources, describeOps, planFilters, saveFilters, saveOps, sendOps, syncHirify } from './filters.ts';
+import type { FilterInput, FilterOp } from './filters.ts';
+import { exportFile, logEdit, undoneEdits } from './edits.ts';
+import type { EditDeps, EditKind, ExportFile } from './edits.ts';
 import { MAP_SECTIONS, MARK_LABEL, REQUIREMENTS_SECTION } from '../shared/setup.ts';
 import type { FilterNumbers, Requirement, RequirementMark } from '../shared/setup.ts';
 import { countryMismatch, filterBlocked, filterGrades, filterTitle, levelHint, noRoleNote, placeLabel, resetByRoleChange, rolesOf } from '../shared/filters.ts';
@@ -209,19 +206,13 @@ const SETTINGS_HELP: Partial<Record<keyof Settings, string>> = {
   resumeDir: 'папка, куда «Скачать PDF» сохраняет резюме: полный путь — на Windows C:\\Users\\…, на Mac /Users/…; null — «Загрузки»',
 };
 
-export interface AgentDeps {
-  db: Db;
+export { listEdits, undoEdit } from './edits.ts';
+
+export interface AgentDeps extends EditDeps {
   sandboxDir: string;
   dataDir: string;
-  proximityMapPath: string;
-  storiesPath: string;
-  hirifyKey: () => Promise<string | null>;
   working?: () => boolean;
-  filterNumbers?: (id: string) => FilterNumbers | null;
-  onFilters?: () => void;
   onRole?: (before: Role, after: Role, reset: Filter[]) => void;
-  onCountries?: (unapproved: Filter[]) => void;
-  wake: () => void;
   command?: string;
   resumeFit?: (vacancyId: number) => Promise<void>;
   run?: typeof runClaude;
@@ -285,9 +276,7 @@ export function storedMessages(db: Db, convId: number | null): StoredMessage[] {
 
 export function getConversation(db: Db, vacancyId: number | null, scope: string | null = null): Conversation {
   const messages = storedMessages(db, conversationId(db, vacancyId, false, scope));
-  const undone = new Set(
-    (db.prepare('SELECT id FROM edits WHERE undone_at IS NOT NULL').all() as { id: number }[]).map((r) => r.id),
-  );
+  const undone = undoneEdits(db);
   return {
     vacancyId,
     historyLimit: repo.getSettings(db).agentHistoryLimit,
@@ -798,14 +787,6 @@ function describe(deps: AgentDeps, type: AgentActionType, params: Record<string,
   }
 }
 
-function logEdit(db: Db, kind: AgentActionType, summary: string, before: unknown, after: unknown, convId: number, vacancyId: number | null): number {
-  return Number(
-    db
-      .prepare('INSERT INTO edits (kind, summary, before_json, after_json, conversation_id, vacancy_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(kind, summary, JSON.stringify(before ?? null), JSON.stringify(after ?? null), convId, vacancyId, now()).lastInsertRowid,
-  );
-}
-
 function affectedBy(db: Db, subjects: string[]): number[] {
   const wanted = new Set(subjects.map((s) => s.toLowerCase()));
   return repo
@@ -814,21 +795,58 @@ function affectedBy(db: Db, subjects: string[]): number[] {
     .map((v) => v.id);
 }
 
-interface Executed {
+interface Written {
   editId: number | null;
   summary: string;
   mapSubjects?: string[];
-  rechecked?: number;
+  file?: ExportFile;
+  /** После записи: разбудить воркер, запустить сборку, сообщить настройке. */
+  followUp?: () => void;
 }
 
-async function execute(
-  deps: AgentDeps,
-  type: AgentActionType,
-  params: Record<string, unknown>,
-  ctx: { convId: number; vacancyId: number | null; summary: string },
-): Promise<Executed> {
+interface Target {
+  convId: number;
+  vacancyId: number | null;
+  summary: string;
+}
+
+/** Правка и запись в журнале — одной транзакцией; обращения к hirify — до неё, файл — после (ADR 0012, «Отмена»). */
+async function execute(deps: AgentDeps, type: AgentActionType, params: Record<string, unknown>, target: Target): Promise<Written & { warning: string | null }> {
   const { db } = deps;
-  const { convId, vacancyId, summary } = ctx;
+  let written: Written;
+  if (type === 'filters_set') {
+    const sent = await sendFilters(deps, params);
+    written = transaction(db, () => writeFilters(deps, sent, target));
+  } else {
+    written = transaction(db, () => write(deps, type, params, target));
+  }
+  written.followUp?.();
+  return { ...written, warning: written.file ? exportFile(deps, written.file) : null };
+}
+
+type SentFilters = { done: FilterOp[]; notes: string[] };
+
+async function sendFilters(deps: AgentDeps, params: Record<string, unknown>): Promise<SentFilters> {
+  const { db } = deps;
+  const inputs = Array.isArray(params.filters) ? (params.filters as FilterInput[]) : [];
+  const ops = planFilters(repo.getSettings(db), inputs, deps.working?.() ?? repo.hasVacancies(db));
+  const skipped = ops.flatMap((op) => (op.kind === 'skip' ? [op.note] : []));
+  if (skipped.length === ops.length) throw new ActionFailure(skipped.join('; '));
+  const { done, failed } = await sendOps(db, ops, deps.hirifyKey);
+  return { done, notes: [...failed, ...skipped] };
+}
+
+function writeFilters(deps: AgentDeps, { done, notes }: SentFilters, { convId, vacancyId, summary }: Target): Written {
+  const { db } = deps;
+  const { before, after } = saveOps(db, done);
+  if (JSON.stringify(before) === JSON.stringify(after)) throw new ActionFailure(notes.join('; ') || 'в фильтрах ничего не изменилось');
+  const full = notes.length ? `${summary} · не сделано: ${notes.join('; ')}` : summary;
+  return { editId: logEdit(db, { kind: 'filters_set', summary: full, before, after, conversationId: convId, vacancyId }), summary: full, followUp: deps.onFilters };
+}
+
+function write(deps: AgentDeps, type: Exclude<AgentActionType, 'filters_set'>, params: Record<string, unknown>, { convId, vacancyId, summary }: Target): Written {
+  const { db } = deps;
+  const logged = (kind: EditKind, before: unknown, after: unknown) => logEdit(db, { kind, summary, before, after, conversationId: convId, vacancyId });
   switch (type) {
     case 'settings': {
       const patch = sanitizeSettings((params.patch ?? {}) as Partial<Settings>);
@@ -836,23 +854,19 @@ async function execute(
       const current = repo.getSettings(db);
       const before = Object.fromEntries(Object.keys(patch).map((k) => [k, current[k as keyof Settings]]));
       repo.updateSettings(db, patch);
-      deps.wake();
-      return { editId: logEdit(db, type, summary, before, patch, convId, vacancyId), summary };
+      return { editId: logged(type, before, patch), summary, followUp: deps.wake };
     }
     case 'disagree': {
       if (vacancyId === null) throw new ActionFailure('несогласие записывается только в разговоре о вакансии');
       const verdict = toVerdict(str(params.verdict));
       if (!verdict) throw new ActionFailure(`неизвестный вердикт: ${String(params.verdict)}`);
-      const { moved } = applications.disagree(db, vacancyId, verdict, optStr(params.comment));
-      const { id } = db.prepare('SELECT MAX(id) AS id FROM disagreements WHERE vacancy_id = ?').get(vacancyId) as { id: number };
-      return { editId: logEdit(db, type, summary, { disagreementId: id, moved }, { verdict }, convId, vacancyId), summary };
+      return { editId: logged(type, applications.disagree(db, vacancyId, verdict, optStr(params.comment)), { verdict }), summary };
     }
     case 'recheck': {
       const ids = Array.isArray(params.vacancy_ids) && params.vacancy_ids.length ? params.vacancy_ids.map(Number) : vacancyId ? [vacancyId] : [];
       const queued = applications.recheck(db, ids);
       if (!queued.length) throw new ActionFailure('перепроверяются только вакансии «К решению» и «Отсеянные»');
-      deps.wake();
-      return { editId: null, summary: `Перепроверка: вакансий в очереди — ${queued.length}`, rechecked: queued.length };
+      return { editId: null, summary: `Перепроверка: вакансий в очереди — ${queued.length}`, followUp: deps.wake };
     }
     case 'map_set': {
       const { entry, replaces } = mapInput(params);
@@ -860,37 +874,31 @@ async function execute(
       if (replaces && !old) throw new ActionFailure(`в карте нет записи «${replaces}»`);
       const full = { ...entry, section: entry.section ?? old?.section ?? 'Открыто' };
       upsertMapEntry(db, full, replaces);
-      exportProximityMap(db, deps.proximityMapPath);
-      const editId = logEdit(db, type, summary, old, full, convId, vacancyId);
-      return { editId, summary, mapSubjects: [full.subject, ...(old ? [old.subject] : [])] };
+      return { editId: logged(type, old, full), summary, mapSubjects: [full.subject, ...(old ? [old.subject] : [])], file: 'map' };
     }
     case 'map_delete': {
       const old = findMapEntry(db, str(params.subject));
       if (!old) throw new ActionFailure(`в карте нет записи «${String(params.subject)}»`);
       deleteMapEntry(db, old.subject);
-      exportProximityMap(db, deps.proximityMapPath);
-      return { editId: logEdit(db, type, summary, old, null, convId, vacancyId), summary, mapSubjects: [old.subject] };
+      return { editId: logged(type, old, null), summary, mapSubjects: [old.subject], file: 'map' };
     }
     case 'story_set': {
       const doc = getStoriesDoc(db);
       const p = storyInput(doc, params);
       const before = storyBlock(doc, p.code);
       setStoriesDoc(db, replaceStoryBlock(doc, p.code, p.block, p.section ?? undefined));
-      exportStories(db, deps.storiesPath);
-      return { editId: logEdit(db, type, summary, { code: p.code, block: before }, { code: p.code, block: p.block }, convId, vacancyId), summary };
+      return { editId: logged(type, { code: p.code, block: before }, { code: p.code, block: p.block }), summary, file: 'stories' };
     }
     case 'place_set': {
       const doc = getStoriesDoc(db);
       const p = placeInput(doc, params);
       setStoriesDoc(db, replacePlaceLines(doc, p.company, p.lines));
-      exportStories(db, deps.storiesPath);
-      return { editId: logEdit(db, type, summary, { company: p.company, lines: p.before }, { company: p.company, lines: p.lines }, convId, vacancyId), summary };
+      return { editId: logged(type, { company: p.company, lines: p.before }, { company: p.company, lines: p.lines }), summary, file: 'stories' };
     }
     case 'map_fill': {
       const entries = fillEntries(params);
       for (const entry of entries) upsertMapEntry(db, entry);
-      exportProximityMap(db, deps.proximityMapPath);
-      return { editId: null, summary, mapSubjects: entries.map((e) => e.subject) };
+      return { editId: null, summary, mapSubjects: entries.map((e) => e.subject), file: 'map' };
     }
     case 'requirements_set': {
       // 25, раздел 3.3: список составляется один раз — дальше номера и счёт «отмечено N из M» не меняются.
@@ -909,21 +917,7 @@ async function execute(
         if (r.mark) upsertMapEntry(db, { subject: r.text, kind: 'skill', level: MARK_LEVEL[r.mark], evidence: 'отмечено при настройке', aliases: null, source: 'seeker', section: REQUIREMENTS_SECTION });
         else if (findMapEntry(db, r.text)?.section === REQUIREMENTS_SECTION) deleteMapEntry(db, r.text);
       }
-      exportProximityMap(db, deps.proximityMapPath);
-      return { editId: null, summary, mapSubjects: changed.map((r) => r.text) };
-    }
-    case 'filters_set': {
-      const settings = repo.getSettings(db);
-      const inputs = Array.isArray(params.filters) ? (params.filters as FilterInput[]) : [];
-      const ops = planFilters(settings, inputs, deps.working?.() ?? repo.hasVacancies(db));
-      if (ops.every((op) => op.kind === 'skip')) throw new ActionFailure(ops.map((op) => (op.kind === 'skip' ? op.note : '')).join('; '));
-      const { before, after, failed } = await applyOps(db, ops, deps.hirifyKey);
-      deps.onFilters?.();
-      const skipped = ops.filter((op) => op.kind === 'skip').map((op) => (op.kind === 'skip' ? op.note : ''));
-      const tail = [...failed, ...skipped];
-      const done = tail.length ? `${summary} · не сделано: ${tail.join('; ')}` : summary;
-      if (JSON.stringify(before) === JSON.stringify(after)) throw new ActionFailure(tail.join('; ') || 'в фильтрах ничего не изменилось');
-      return { editId: logEdit(db, type, done, before, after, convId, vacancyId), summary: done };
+      return { editId: null, summary, mapSubjects: changed.map((r) => r.text), file: 'map' };
     }
     case 'filter_approve': {
       const settings = repo.getSettings(db);
@@ -937,8 +931,7 @@ async function execute(
       const after = before.map((f) => (ids.includes(f.id) && can(f) ? { ...f, approved } : f));
       if (JSON.stringify(before) === JSON.stringify(after)) throw new ActionFailure(refused.length ? 'эти фильтры ещё не проверены — сначала «Проверить фильтры»' : 'отметки уже такие');
       repo.updateSettings(db, { filters: after });
-      deps.onFilters?.();
-      return { editId: logEdit(db, type, summary, before, after, convId, vacancyId), summary };
+      return { editId: logged(type, before, after), summary, followUp: deps.onFilters };
     }
     case 'interview_set': {
       const input = interviewInput(deps, params, vacancyId);
@@ -949,7 +942,11 @@ async function execute(
         throw new ActionFailure(error instanceof Error ? error.message : String(error));
       }
       return {
-        editId: logEdit(db, type, summary, { before: saved.before, statusChanged: saved.statusChanged }, { id: saved.id, vacancyId: input.vacancyId }, convId, input.vacancyId),
+        editId: logEdit(db, {
+          kind: type, summary, conversationId: convId, vacancyId: input.vacancyId,
+          before: { before: saved.before, statusEvent: saved.statusEvent },
+          after: { id: saved.id, vacancyId: input.vacancyId, saved: saved.saved },
+        }),
         summary: saved.statusChanged ? `${summary} · статус → «${STATUS_LABEL[STAGE_STATUS[input.stage]!]}»` : summary,
       };
     }
@@ -962,14 +959,17 @@ async function execute(
       const missing = resume.missingFor(db, repo.getSettings(db), lang ?? view.lang);
       if (missing.length) throw new ActionFailure(`не хватает данных: ${missing.join('; ')}`);
       const build = () => resume.buildResume({ db, sandboxDir: deps.sandboxDir, command: deps.command, run: deps.run, fit: deps.resumeFit }, vacancyId, { wish: optStr(params.wish), lang });
-      track(db, vacancyId, 'resume', build, (o) => o.kind === 'ok').catch((error) => log('warn', 'агент: сборка резюме не удалась', error));
-      return { editId: null, summary: `${summary} — собирается, резюме обновится в карточке` };
+      return {
+        editId: null,
+        summary: `${summary} — собирается, резюме обновится в карточке`,
+        followUp: () => void track(db, vacancyId, 'resume', build, (o) => o.kind === 'ok').catch((error) => log('warn', 'агент: сборка резюме не удалась', error)),
+      };
     }
     case 'resume_rules_set': {
       const before = repo.getSettings(db).resumeRules;
       const { next } = rulesChange(before, params);
       repo.updateSettings(db, { resumeRules: next });
-      return { editId: logEdit(db, type, summary, before, next, convId, vacancyId), summary };
+      return { editId: logged(type, before, next), summary };
     }
     case 'role_set': {
       const patch = sanitizeRole(params);
@@ -981,22 +981,27 @@ async function execute(
       // 25 FL-05: правка роли или грейда сбрасывает фильтры этой роли; чужие профессии фильтры не задевают.
       const { filters, reset } = resetByRoleChange(settings.filters, before, after, (id) => deps.filterNumbers?.(id) != null);
       repo.updateSettings(db, { role: after, filters });
-      deps.onRole?.(before, after, reset);
-      deps.wake();
-      return { editId: logEdit(db, type, summary, { role: before, filters: settings.filters }, { role: after, filters }, convId, vacancyId), summary };
+      return {
+        editId: logged(type, { role: before, filters: settings.filters }, { role: after, filters }),
+        summary,
+        followUp: () => {
+          deps.onRole?.(before, after, reset);
+          deps.wake();
+        },
+      };
     }
     case 'resume_style_set': {
       const before = repo.getSettings(db).resumeStyle;
       const after = nextStyle(styleOf(before), params);
       if (!after) throw new ActionFailure('в правке оформления нет допустимых полей');
       repo.updateSettings(db, { resumeStyle: after });
-      return { editId: logEdit(db, type, summary, before, after, convId, vacancyId), summary };
+      return { editId: logged(type, before, after), summary };
     }
     case 'message_rules_set': {
       const before = repo.getSettings(db).messageRules;
       const { next } = rulesChange(before, params, 'сообщений', MESSAGE_RULE_MAX);
       repo.updateSettings(db, { messageRules: next });
-      return { editId: logEdit(db, type, summary, before, next, convId, vacancyId), summary };
+      return { editId: logged(type, before, next), summary };
     }
     case 'conditions_set':
     case 'region_edit': {
@@ -1006,9 +1011,14 @@ async function execute(
       repo.updateSettings(db, { conditions: after });
       // 25 FL-05: фильтр, который после правки стран с ними не сходится, получает «!», отметка снимается один раз.
       const { unapproved } = saveFilters(db, repo.getSettings(db).filters);
-      deps.onCountries?.(unapproved);
-      deps.wake();
-      return { editId: logEdit(db, type, summary, before, after, convId, vacancyId), summary };
+      return {
+        editId: logged(type, before, after),
+        summary,
+        followUp: () => {
+          deps.onCountries?.(unapproved);
+          deps.wake();
+        },
+      };
     }
   }
 }
@@ -1162,6 +1172,7 @@ export async function handleActions(
       const done = await execute(deps, type, finalParams, { convId, vacancyId, summary: detail });
       applied.push({ editId: done.editId, type, summary: done.summary, diff, proposalId });
       if (done.mapSubjects) mapSubjects.push(...done.mapSubjects);
+      if (done.warning) errors.push(done.warning);
     } catch (error) {
       const message = error instanceof ActionFailure ? error.message : error instanceof HirifyError ? `hirify: ${error.message}` : String(error);
       if (!(error instanceof ActionFailure)) log('warn', `агент настройки: действие ${type} не выполнено`, error);
@@ -1192,142 +1203,6 @@ function recheckable(db: Db, vacancyId: number): boolean {
   return !!v && RECHECK_STATUSES.includes(v.status);
 }
 
-
-export function listEdits(db: Db, limit = 200): EditRow[] {
-  const rows = db
-    .prepare(
-      `SELECT e.id, e.kind, e.summary, e.vacancy_id, v.title, e.created_at, e.undone_at
-       FROM edits e LEFT JOIN vacancies v ON v.id = e.vacancy_id ORDER BY e.id DESC LIMIT ?`,
-    )
-    .all(limit) as { id: number; kind: AgentActionType; summary: string; vacancy_id: number | null; title: string | null; created_at: string; undone_at: string | null }[];
-  return rows.map((r) => ({
-    id: r.id,
-    kind: r.kind,
-    summary: r.summary,
-    vacancyId: r.vacancy_id,
-    vacancyTitle: r.title,
-    createdAt: r.created_at,
-    undoneAt: r.undone_at,
-  }));
-}
-
-type EditValue = { [key: string]: unknown } | null;
-
-function editScope(kind: AgentActionType, before: EditValue, after: EditValue): string[] {
-  const key = (value: unknown) => String(value ?? '').trim().toLowerCase();
-  switch (kind) {
-    case 'settings':
-      return Object.keys(after ?? {}).map((k) => `settings:${k}`);
-    case 'map_set':
-    case 'map_delete':
-      return [after?.subject, before?.subject].filter(Boolean).map((s) => `map:${key(s)}`);
-    case 'story_set':
-      return [`story:${key(after?.code)}`];
-    case 'place_set':
-      return [`place:${key(after?.company)}`];
-    case 'interview_set':
-      return [`interview:${key(after?.id)}`];
-    case 'filters_set':
-    case 'filter_approve':
-      return ['filters'];
-    case 'disagree':
-      return [];
-    default:
-      return [kind];
-  }
-}
-
-export async function undoEdit(deps: AgentDeps, editId: number): Promise<void> {
-  const { db } = deps;
-  const edit = db.prepare('SELECT kind, before_json, after_json, vacancy_id, undone_at FROM edits WHERE id = ?').get(editId) as
-    | { kind: AgentActionType; before_json: string | null; after_json: string | null; vacancy_id: number | null; undone_at: string | null }
-    | undefined;
-  if (!edit) throw new applications.ActionError('правка не найдена');
-  if (edit.undone_at) throw new applications.ActionError('правка уже отменена');
-  const before = edit.before_json ? JSON.parse(edit.before_json) : null;
-  const after = edit.after_json ? JSON.parse(edit.after_json) : null;
-  // Отмена возвращает то, что правка застала: более поздняя правка того же места пропала бы молча (ADR 0012, 2026-11-22).
-  const scope = new Set(editScope(edit.kind, before, after));
-  if (scope.size) {
-    const later = db.prepare('SELECT kind, summary, before_json, after_json FROM edits WHERE id > ? AND undone_at IS NULL ORDER BY id DESC').all(editId) as {
-      kind: AgentActionType;
-      summary: string;
-      before_json: string | null;
-      after_json: string | null;
-    }[];
-    const parse = (json: string | null) => (json ? JSON.parse(json) : null);
-    const blocker = later.find((e) => editScope(e.kind, parse(e.before_json), parse(e.after_json)).some((s) => scope.has(s)));
-    if (blocker) throw new applications.ActionError(`сначала отмените более позднюю правку того же: «${blocker.summary}» — иначе отмена сотрёт и её`);
-  }
-  switch (edit.kind) {
-    case 'settings':
-      repo.updateSettings(db, before);
-      deps.wake();
-      break;
-    case 'disagree': {
-      const vid = edit.vacancy_id!;
-      const last = db.prepare('SELECT note FROM status_events WHERE vacancy_id = ? ORDER BY id DESC LIMIT 1').get(vid) as { note: string | null } | undefined;
-      const latest = db.prepare('SELECT MAX(id) AS id FROM disagreements WHERE vacancy_id = ?').get(vid) as { id: number | null };
-      // Вакансия переехала по этому несогласию и с тех пор не менялась — вернуть статус вместе с записью журнала.
-      if (before.moved && last?.note?.startsWith('не согласен') && latest.id === before.disagreementId) applications.undoLastStatus(db, vid);
-      else db.prepare('DELETE FROM disagreements WHERE id = ?').run(before.disagreementId);
-      break;
-    }
-    case 'map_set':
-      transaction(db, () => {
-        if (before) upsertMapEntry(db, before, after.subject);
-        else deleteMapEntry(db, after.subject);
-      });
-      exportProximityMap(db, deps.proximityMapPath);
-      break;
-    case 'map_delete':
-      upsertMapEntry(db, before);
-      exportProximityMap(db, deps.proximityMapPath);
-      break;
-    case 'story_set':
-      setStoriesDoc(db, replaceStoryBlock(getStoriesDoc(db), after.code, before.block));
-      exportStories(db, deps.storiesPath);
-      break;
-    case 'place_set':
-      setStoriesDoc(db, replacePlaceLines(getStoriesDoc(db), before.company, before.lines));
-      exportStories(db, deps.storiesPath);
-      break;
-    case 'filters_set':
-      await restoreFilters(db, before as unknown as Filter[], deps.hirifyKey);
-      deps.onFilters?.();
-      break;
-    case 'filter_approve':
-      repo.updateSettings(db, { filters: before as unknown as Filter[] });
-      deps.onFilters?.();
-      break;
-    case 'conditions_set':
-    case 'region_edit':
-      repo.updateSettings(db, { conditions: before });
-      deps.wake();
-      break;
-    case 'role_set':
-      if (before && 'role' in before) repo.updateSettings(db, { role: before.role as Role, filters: before.filters as Filter[] });
-      else repo.updateSettings(db, { role: before as unknown as Role });
-      deps.onFilters?.();
-      deps.wake();
-      break;
-    case 'resume_rules_set':
-      repo.updateSettings(db, { resumeRules: before });
-      break;
-    case 'message_rules_set':
-      repo.updateSettings(db, { messageRules: before });
-      break;
-    case 'resume_style_set':
-      repo.updateSettings(db, { resumeStyle: before });
-      break;
-    case 'interview_set':
-      interviews.undoSave(db, { id: after.id, vacancyId: after.vacancyId, before: before.before, statusChanged: before.statusChanged });
-      break;
-    default:
-      throw new applications.ActionError('эту правку отменить нельзя');
-  }
-  db.prepare('UPDATE edits SET undone_at = ? WHERE id = ?').run(now(), editId);
-}
 
 export function sttSources(db: Db): string[] {
   return [listProximityMap(db).map((e) => `${e.subject} ${e.evidence ?? ''} ${e.aliases ?? ''}`).join('\n'), getStoriesDoc(db)];

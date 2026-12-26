@@ -5,7 +5,6 @@
     "src/server/resume-upload.ts": 1
   },
   "eslint(no-unused-vars)": {
-    "src/server/agent.ts": 2,
     "src/server/app.ts": 1,
     "src/server/sources/linkedin.ts": 1,
     "src/web/App.tsx": 1,
@@ -20,7 +19,7 @@
     "src/server/interviews.ts": 1
   },
   "typescript(no-base-to-string)": {
-    "src/server/agent.ts": 3,
+    "src/server/agent.ts": 2,
     "src/server/resume.ts": 1,
     "src/server/settings.ts": 1,
     "src/server/sources/hirify.ts": 1,
@@ -59,11 +58,10 @@
     "prototype/server.ts": 9,
     "prototype/transcript.ts": 1,
     "src/server/agent-setup.ts": 3,
-    "src/server/agent.ts": 4,
+    "src/server/agent.ts": 3,
     "src/server/analysis/claude.ts": 2,
     "src/server/app.ts": 3,
     "src/server/applications.ts": 1,
-    "src/server/filters.ts": 4,
     "src/server/interview-review.ts": 1,
     "src/server/interviews.ts": 1,
     "src/server/profile.ts": 2,
@@ -92,7 +90,7 @@
   "typescript(no-unnecessary-type-assertion)": {
     "prototype/fake-claude.ts": 1,
     "prototype/server.ts": 1,
-    "src/server/agent.ts": 8,
+    "src/server/agent.ts": 5,
     "src/server/app.ts": 1,
     "src/server/filters.ts": 1,
     "src/server/profile.ts": 1,
@@ -117,14 +115,13 @@
   },
   "typescript(no-unsafe-argument)": {
     "scripts/doctor.mjs": 3,
-    "src/server/agent.ts": 14,
     "src/server/resume-file.ts": 1
   },
   "typescript(no-unsafe-assignment)": {
     "scripts/doctor.mjs": 30,
     "scripts/shortcut.mjs": 6,
     "src/server/agent-setup.ts": 1,
-    "src/server/agent.ts": 12,
+    "src/server/agent.ts": 2,
     "src/server/analysis/claude.ts": 1,
     "src/server/app.ts": 3,
     "src/server/repo.ts": 1,
@@ -138,12 +135,10 @@
     "scripts/doctor.mjs": 58,
     "scripts/shortcut.mjs": 13,
     "src/server/agent-setup.ts": 1,
-    "src/server/agent.ts": 15,
     "src/server/contacts.ts": 1
   },
   "typescript(no-unsafe-return)": {
     "scripts/doctor.mjs": 3,
-    "src/server/agent.ts": 1,
     "src/server/sources/hirify.ts": 1
   },
   "typescript(no-unsafe-type-assertion)": {
@@ -151,7 +146,7 @@
     "prototype/fake-claude.ts": 6,
     "prototype/server.ts": 1,
     "src/server/agent-setup.ts": 2,
-    "src/server/agent.ts": 31,
+    "src/server/agent.ts": 19,
     "src/server/analysis/claude.ts": 3,
     "src/server/analysis/prefilter.ts": 2,
     "src/server/analysis/title-screen.ts": 4,
@@ -161,7 +156,7 @@
     "src/server/db.ts": 1,
     "src/server/filters.ts": 1,
     "src/server/interview-review.ts": 13,
-    "src/server/interviews.ts": 8,
+    "src/server/interviews.ts": 6,
     "src/server/main.ts": 1,
     "src/server/messages.ts": 1,
     "src/server/profile.ts": 3,
@@ -220,7 +215,6 @@
     "src/web/Card.tsx": 2
   },
   "typescript(switch-exhaustiveness-check)": {
-    "src/server/agent.ts": 2,
     "src/web/Onboarding.tsx": 1
   },
   "unicorn(no-invalid-fetch-options)": {

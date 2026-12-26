@@ -561,7 +561,7 @@ export interface Conversation {
 
 export interface EditRow {
   id: number;
-  kind: AgentActionType;
+  kind: string;
   summary: string;
   vacancyId: number | null;
   vacancyTitle: string | null;

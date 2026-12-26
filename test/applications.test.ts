@@ -44,13 +44,13 @@ test('пропуск и отмена: статус соискателя, зат�
 test('BR-09: несогласие переносит системную вакансию и пишет журнал; отмена убирает запись', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
-  assert.deepEqual(app.disagree(db, id, 'no', 'нужен SAP'), { moved: true });
+  assert.notEqual(app.disagree(db, id, 'no', 'нужен SAP').statusEvent, null);
   assert.deepEqual(status(db, id), { status: 'rejected', status_owner: 'user' });
   const journal = () => db.prepare('SELECT system_verdict, correct_verdict FROM disagreements').all().map((r) => ({ ...r }));
   assert.deepEqual(journal(), [{ system_verdict: 'ok', correct_verdict: 'no' }]);
 
   // Статус уже поставил соискатель — вакансия остаётся на месте, но журнал пополняется.
-  assert.deepEqual(app.disagree(db, id, 'no', null), { moved: false });
+  assert.equal(app.disagree(db, id, 'no', null).statusEvent, null);
   assert.equal(journal().length, 2);
 
   app.undoLastStatus(db, id); // отменяет перенос из первого несогласия
@@ -145,7 +145,7 @@ test('BR-09: «не согласен» после отклика — запис�
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   app.apply(db, id, []);
-  assert.deepEqual(app.disagree(db, id, 'no', 'понял после интервью'), { moved: false });
+  assert.equal(app.disagree(db, id, 'no', 'понял после интервью').statusEvent, null);
   assert.deepEqual(status(db, id), { status: 'applied', status_owner: 'user' });
   const rows = db.prepare('SELECT system_verdict, correct_verdict, comment FROM disagreements').all().map((r) => ({ ...r }));
   assert.deepEqual(rows, [{ system_verdict: 'ok', correct_verdict: 'no', comment: 'понял после интервью' }]);

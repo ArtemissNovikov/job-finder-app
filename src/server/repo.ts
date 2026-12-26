@@ -20,6 +20,7 @@ import { sanitizeFilters } from '../shared/filters.ts';
 import { sanitizeOnboarding } from '../shared/setup.ts';
 import type { Filter } from '../shared/filters.ts';
 import { sanitizeRole, upgradeRole, withRoleIds } from '../shared/role.ts';
+import type { Role } from '../shared/role.ts';
 import { workingOn } from './tasks.ts';
 
 const now = () => new Date().toISOString();
@@ -54,20 +55,25 @@ function legacyLinkedinFilters(searches: unknown): Filter[] {
     }));
 }
 
+/** Роль из базы или журнала правок; прежний вид переводится в нынешний. */
+export function readRole(stored: unknown, legacyExtra?: unknown): Role {
+  const role = { ...DEFAULT_SETTINGS.role, ...sanitizeRole(upgradeRole(stored, legacyExtra)) };
+  return { ...role, roles: withRoleIds(role.roles, role.roles) };
+}
+
 export function getSettings(db: Db): Settings {
   const raw = getSetting<Record<string, unknown>>(db, 'settings') ?? {};
   const { linkedinSearches: legacySearches, hirifyFeedIds: legacyFeeds, ...rest } = raw;
   const stored = rest as Partial<Settings>;
   const migrate = stored.filters === undefined && (legacySearches !== undefined || legacyFeeds !== undefined) && hasVacancies(db);
   const legacyExtra = (stored.conditions as Record<string, unknown> | undefined)?.extra;
-  const role = { ...DEFAULT_SETTINGS.role, ...sanitizeRole(upgradeRole(stored.role, legacyExtra)) };
   return {
     ...DEFAULT_SETTINGS,
     ...stored,
     filters: stored.filters === undefined ? (migrate ? legacyLinkedinFilters(legacySearches) : []) : sanitizeFilters(stored.filters),
     hirifyLegacyFeeds: stored.filters === undefined ? (migrate ? ((legacyFeeds as number[] | null | undefined) ?? 'all') : null) : (stored.hirifyLegacyFeeds ?? null),
     conditions: { ...DEFAULT_SETTINGS.conditions, ...sanitizeConditions(stored.conditions) },
-    role: { ...role, roles: withRoleIds(role.roles, role.roles) },
+    role: readRole(stored.role, legacyExtra),
     onboarding: sanitizeOnboarding(stored.onboarding),
   };
 }

@@ -2,12 +2,12 @@ import type { Db } from './db.ts';
 import { transaction } from './db.ts';
 import type { Interview, InterviewOutcome, InterviewStage, VacancyStatus } from '../shared/types.ts';
 import { ACTIVE_STATUSES, AFTER_APPLY_STATUSES, INTERVIEW_STAGES, STAGE_STATUS, interviewTitle, stageLabel } from '../shared/types.ts';
-import { ActionError, setStatus, undoLastStatus } from './applications.ts';
+import { ActionError, setStatus, undoStatusEvent } from './applications.ts';
 import { parseLocal } from '../shared/time.ts';
 
 const now = () => new Date().toISOString();
-/** Начало записи в истории статусов: по ней «Отменить» узнаёт статус, поставленный интервью. */
-const NOTE = 'интервью';
+const NOTE = 'интервью: ';
+const DECLINED = `${NOTE}отказ`;
 
 interface Row {
   id: number;
@@ -112,41 +112,64 @@ export function checkInput(db: Db, input: InterviewInput): void {
 export interface Saved {
   id: number;
   before: Interview | null;
+  saved: Interview;
+  /** Событие истории, на котором держится статус этапа: своё или прежнего интервью того же этапа. */
+  statusEvent: number | null;
   statusChanged: boolean;
 }
 
 export function saveInterview(db: Db, input: InterviewInput): Saved {
+  return transaction(db, () => writeInterview(db, input));
+}
+
+function writeInterview(db: Db, input: InterviewInput): Saved {
   checkInput(db, input);
   const before = input.interviewId !== null ? getInterview(db, input.interviewId) : null;
   const at = now();
   const stageName = input.stage === 'other' ? (input.stageName?.trim() ?? null) : null;
-  const id = transaction(db, () => {
-    if (before) {
-      db.prepare('UPDATE interviews SET stage = ?, stage_name = ?, starts_at = ?, duration_min = ?, employer_tz = ?, link = ?, in_calendar = ?, outcome = NULL, updated_at = ? WHERE id = ?').run(
-        input.stage,
-        stageName,
-        input.startsAt.toISOString(),
-        input.durationMin,
-        input.employerTz,
-        input.link,
-        input.inCalendar ? 1 : 0,
-        at,
-        before.id,
-      );
-      return before.id;
-    }
-    return Number(
+  const { stage, durationMin, employerTz, link, inCalendar } = input;
+  const startsAt = input.startsAt.toISOString();
+  const id =
+    before?.id ??
+    Number(
       db
         .prepare('INSERT INTO interviews (vacancy_id, stage, stage_name, starts_at, duration_min, employer_tz, link, in_calendar, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(input.vacancyId, input.stage, stageName, input.startsAt.toISOString(), input.durationMin, input.employerTz, input.link, input.inCalendar ? 1 : 0, at, at).lastInsertRowid,
+        .run(input.vacancyId, stage, stageName, startsAt, durationMin, employerTz, link, inCalendar ? 1 : 0, at, at).lastInsertRowid,
     );
-  });
+  if (before) writeFields(db, id, { stage, stageName, startsAt, durationMin, employerTz, link, inCalendar, outcome: null });
   const { status } = db.prepare('SELECT status FROM vacancies WHERE id = ?').get(input.vacancyId) as { status: VacancyStatus };
   // IV-05: статус ставят только этапы воронки; «с менеджером» и «другое» его не трогают.
   const target = STAGE_STATUS[input.stage];
   const statusChanged = !!target && status !== target;
-  if (target && statusChanged) setStatus(db, input.vacancyId, target, `${NOTE}: ${stageLabel({ stage: input.stage, stageName }).toLowerCase()}`);
-  return { id, before, statusChanged };
+  if (target && statusChanged) setStatus(db, input.vacancyId, target, `${NOTE}${stageLabel({ stage, stageName }).toLowerCase()}`);
+  return { id, before, saved: getInterview(db, id), statusEvent: target ? stageEvent(db, input.vacancyId, target) : null, statusChanged };
+}
+
+function stageEvent(db: Db, vacancyId: number, status: VacancyStatus): number | null {
+  const event = db
+    .prepare(
+      `SELECT MAX(e.id) AS id FROM status_events e WHERE e.vacancy_id = ? AND e.status = ? AND e.note LIKE ?
+         AND NOT EXISTS (SELECT 1 FROM status_events l WHERE l.vacancy_id = e.vacancy_id AND l.id > e.id AND l.status <> e.status)`,
+    )
+    .get(vacancyId, status, `${NOTE}%`);
+  return typeof event?.id === 'number' ? event.id : null;
+}
+
+export type InterviewFields = Pick<Interview, 'stage' | 'stageName' | 'startsAt' | 'durationMin' | 'employerTz' | 'link' | 'inCalendar' | 'outcome'>;
+
+function writeFields(db: Db, id: number, f: InterviewFields): void {
+  db.prepare('UPDATE interviews SET stage = ?, stage_name = ?, starts_at = ?, duration_min = ?, employer_tz = ?, link = ?, in_calendar = ?, outcome = ?, updated_at = ? WHERE id = ?').run(
+    f.stage,
+    f.stageName,
+    f.startsAt,
+    f.durationMin,
+    f.employerTz,
+    f.link,
+    f.inCalendar ? 1 : 0,
+    f.outcome,
+    now(),
+    id,
+  );
 }
 
 /**
@@ -183,29 +206,15 @@ export function addPast(db: Db, input: { vacancyId: number; stage: InterviewStag
   );
 }
 
-export function undoSave(db: Db, saved: { id: number; vacancyId: number; before: Interview | null; statusChanged: boolean }): void {
-  transaction(db, () => {
-    if (!saved.before) {
-      db.prepare('DELETE FROM interviews WHERE id = ?').run(saved.id);
-      return;
-    }
-    const b = saved.before;
-    db.prepare('UPDATE interviews SET stage = ?, stage_name = ?, starts_at = ?, duration_min = ?, employer_tz = ?, link = ?, in_calendar = ?, outcome = ?, updated_at = ? WHERE id = ?').run(
-      b.stage,
-      b.stageName,
-      b.startsAt,
-      b.durationMin,
-      b.employerTz,
-      b.link,
-      b.inCalendar ? 1 : 0,
-      b.outcome,
-      now(),
-      saved.id,
-    );
-  });
-  if (!saved.statusChanged) return;
-  const last = db.prepare('SELECT note FROM status_events WHERE vacancy_id = ? ORDER BY id DESC LIMIT 1').get(saved.vacancyId) as { note: string | null } | undefined;
-  if (last?.note?.startsWith(NOTE)) undoLastStatus(db, saved.vacancyId);
+/** Отмена созданного: вместе с интервью каскадом пропали бы транскрипт и разбор. */
+export function removeInterview(db: Db, id: number): void {
+  if (getInterview(db, id).outcome !== null) throw new ActionError('у интервью уже отмечено «Как прошло?» — сначала снимите отметку');
+  if (db.prepare('SELECT 1 FROM interview_reviews WHERE interview_id = ?').get(id)) throw new ActionError('к интервью загружен транскрипт — отмена удалила бы и его');
+  db.prepare('DELETE FROM interviews WHERE id = ?').run(id);
+}
+
+export function changeInterview(db: Db, id: number, patch: Partial<InterviewFields>): void {
+  writeFields(db, id, { ...getInterview(db, id), ...patch });
 }
 
 export function setInCalendar(db: Db, id: number, inCalendar: boolean): void {
@@ -216,15 +225,20 @@ export function setInCalendar(db: Db, id: number, inCalendar: boolean): void {
 export function setOutcome(db: Db, id: number, outcome: InterviewOutcome): void {
   const interview = getInterview(db, id);
   if (outcome !== 'next' && outcome !== 'declined') throw new ActionError('неизвестный исход интервью');
-  db.prepare('UPDATE interviews SET outcome = ?, updated_at = ? WHERE id = ?').run(outcome, now(), id);
-  if (outcome === 'declined' && interview.status !== 'declined') setStatus(db, interview.vacancyId, 'declined', `${NOTE}: отказ`);
+  transaction(db, () => {
+    changeInterview(db, id, { outcome });
+    if (outcome === 'declined' && interview.status !== 'declined') setStatus(db, interview.vacancyId, 'declined', DECLINED);
+  });
 }
 
 export function undoOutcome(db: Db, id: number): void {
-  const interview = getInterview(db, id);
-  db.prepare('UPDATE interviews SET outcome = NULL, updated_at = ? WHERE id = ?').run(now(), id);
-  const last = db.prepare('SELECT note FROM status_events WHERE vacancy_id = ? ORDER BY id DESC LIMIT 1').get(interview.vacancyId) as { note: string | null } | undefined;
-  if (last?.note === `${NOTE}: отказ`) undoLastStatus(db, interview.vacancyId);
+  const { vacancyId } = getInterview(db, id);
+  transaction(db, () => {
+    changeInterview(db, id, { outcome: null });
+    if (interviewsOf(db, vacancyId).some((i) => i.outcome === 'declined')) return;
+    const last = db.prepare('SELECT id, note FROM status_events WHERE vacancy_id = ? ORDER BY id DESC LIMIT 1').get(vacancyId);
+    if (last?.note === DECLINED && typeof last.id === 'number') undoStatusEvent(db, vacancyId, last.id);
+  });
 }
 
 function icsDate(date: Date): string {

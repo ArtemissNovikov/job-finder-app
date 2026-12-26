@@ -3,7 +3,7 @@ import * as repo from './repo.ts';
 import { hasSecret } from './secrets.ts';
 import { HIRIFY_SECRET, HirifyError, listFeedsFull, removeFeed, saveFeed } from './sources/hirify.ts';
 import { log } from './log.ts';
-import { LEVEL_LABEL, filterTitle, levelProblem, nextFilterId, parseLevel, parsePlace, placeLabel, rolesOf, sameFilter, syncCountryFlags } from '../shared/filters.ts';
+import { LEVEL_LABEL, filterTitle, levelProblem, nextFilterId, parseLevel, parsePlace, placeLabel, resetByRoleChange, rolesOf, sameFilter, syncCountryFlags } from '../shared/filters.ts';
 import type { Filter, FilterPlace, FilterSource } from '../shared/filters.ts';
 import { linkedinGeoId } from '../shared/linkedin-places.ts';
 import type { Role, RoleRow } from '../shared/role.ts';
@@ -183,14 +183,12 @@ export function describeOps(role: Role, ops: FilterOp[]): string[] {
 const hirifyMessage = (error: unknown) => (error instanceof HirifyError ? `${error.message} (${error.code})` : error instanceof Error ? error.message : String(error));
 
 /**
- * Применить правку. Фильтр hirify меняется вместе с сохранённым поиском аккаунта: поиск не создался — строки нет
- * (ER-HIR-05); не изменился — фильтр прежний (ER-HIR-06); не удалился — строка остаётся (ER-HIR-07). Возвращает, что
- * не удалось, — остальное сделано.
+ * Правка поисков аккаунта hirify — до записи в базу. Поиск не создался — строки нет (ER-HIR-05); не изменился — фильтр
+ * прежний (ER-HIR-06); не удалился — строка остаётся (ER-HIR-07). `done` — что можно записать (`saveOps`).
  */
-export async function applyOps(db: Db, ops: FilterOp[], hirifyKey: () => Promise<string | null>): Promise<{ before: Filter[]; after: Filter[]; failed: string[] }> {
+export async function sendOps(db: Db, ops: FilterOp[], hirifyKey: () => Promise<string | null>): Promise<{ done: FilterOp[]; failed: string[] }> {
   const settings = repo.getSettings(db);
-  const before = settings.filters;
-  let filters = before;
+  const done: FilterOp[] = [];
   const failed: string[] = [];
   const key = ops.some((op) => op.kind !== 'skip' && (op.kind === 'change' ? op.after : op.filter).source === 'hirify') ? await hirifyKey() : null;
   for (const op of ops) {
@@ -210,40 +208,94 @@ export async function applyOps(db: Db, ops: FilterOp[], hirifyKey: () => Promise
           target.feed = { id: created?.id ?? null, name, criteria: target.feed?.criteria ?? {} };
         }
       }
-      if (op.kind === 'delete') filters = filters.filter((f) => f.id !== op.filter.id);
-      else if (op.kind === 'change') filters = filters.map((f) => (f.id === target.id ? target : f));
-      else filters = [...filters, target];
+      done.push(op);
     } catch (error) {
       const what = op.kind === 'delete' ? 'не удалён' : op.kind === 'change' ? 'не изменён' : 'не создан';
       failed.push(`${filterTitle(settings.role, target)} — ${what}: ${hirifyMessage(error)}`);
     }
   }
-  const after = saveFilters(db, filters).filters;
-  return { before, after, failed };
+  return { done, failed };
 }
 
-export async function restoreFilters(db: Db, before: Filter[], hirifyKey: () => Promise<string | null>): Promise<void> {
-  const current = repo.getSettings(db).filters;
-  const key = [...before, ...current].some((f) => f.source === 'hirify') ? await hirifyKey().catch(() => null) : null;
-  if (key) {
-    for (const f of current.filter((x) => x.source === 'hirify' && x.feed?.name)) {
-      const was = before.find((b) => b.id === f.id);
-      if (!was || was.feed?.name !== f.feed!.name) await removeFeed(key, f.feed!.name).catch((error) => log('warn', 'hirify: отмена — поиск не удалён', String(error)));
-    }
-    for (const b of before.filter((x) => x.source === 'hirify' && x.feed?.name && x.reset?.reason !== 'hirify_missing')) {
-      const now = current.find((f) => f.id === b.id);
-      if (!now || JSON.stringify(now.feed) !== JSON.stringify(b.feed)) await saveFeed(key, b.feed!.name, b.feed!.criteria).catch((error) => log('warn', 'hirify: отмена — поиск не возвращён', String(error)));
-    }
+/** Пока шёл запрос к hirify, фильтры могли поменять щелчком: правка ложится на то, что в базе сейчас. */
+export function saveOps(db: Db, ops: FilterOp[]): { before: Filter[]; after: Filter[] } {
+  const before = repo.getSettings(db).filters;
+  let filters = before;
+  for (const op of ops) {
+    if (op.kind === 'delete') filters = filters.filter((f) => f.id !== op.filter.id);
+    else if (op.kind === 'change') filters = filters.map((f) => (f.id === op.after.id ? { ...op.after, enabled: f.enabled } : f));
+    else if (op.kind === 'create') filters = [...filters, withFreeId(op.filter, filters)];
   }
-  repo.updateSettings(db, { filters: before });
+  return { before, after: saveFilters(db, filters).filters };
+}
+
+const withFreeId = (filter: Filter, taken: Filter[]): Filter => (taken.some((f) => f.id === filter.id) ? { ...filter, id: nextFilterId(taken) } : filter);
+
+type Undone = { before: Filter[]; after: Filter[] };
+
+/**
+ * Фильтры без одной правки: `before` — что она застала, `after` — что оставила. Созданное ею уходит, удалённое
+ * возвращается, у изменённого возвращаются её поля — кроме тех, что с тех пор поменяли щелчком.
+ */
+export function withoutEdit(filters: Filter[], { before, after }: Undone): Filter[] {
+  const kept = filters.flatMap((f): Filter[] => {
+    const was = before.find((b) => b.id === f.id);
+    const left = after.find((a) => a.id === f.id);
+    if (!left) return [f];
+    if (!was) return sameFilter(f, left) ? [] : [f];
+    const back = { ...f, ...ownFields(f, was, left) };
+    return [{ ...back, approved: back.approved && !back.reset }];
+  });
+  const deleted = before.filter((b) => !after.some((a) => a.id === b.id) && !kept.some((f) => sameFilter(f, b)));
+  return deleted.reduce((all, f) => [...all, withFreeId(f, all)], kept);
+}
+
+function ownFields(now: Filter, was: Filter, left: Filter): Partial<Filter> {
+  const own: Partial<Filter> = {};
+  const take = <K extends keyof Filter>(key: K) => {
+    if (JSON.stringify(now[key]) === JSON.stringify(left[key])) own[key] = was[key];
+  };
+  for (const key in was) if (isFilterKey(was, key)) take(key);
+  return own;
+}
+
+const isFilterKey = (filter: Filter, key: string): key is keyof Filter => Object.hasOwn(filter, key);
+
+/** Фильтры после возврата прежней роли: нетронутый с тех пор — как был до правки, остальные — по обычной правке роли (FL-05). */
+export function withoutRoleEdit(filters: Filter[], edit: Undone, roles: { now: Role; back: Role }, hasNumbers: (id: string) => boolean): Filter[] {
+  return filters.flatMap((f) => {
+    const was = edit.before.find((b) => b.id === f.id);
+    const left = edit.after.find((a) => a.id === f.id);
+    if (was && left && JSON.stringify({ ...f, enabled: left.enabled }) === JSON.stringify(left)) return [{ ...was, enabled: f.enabled }];
+    return resetByRoleChange([f], roles.now, roles.back, hasNumbers).filters;
+  });
+}
+
+/** Вернуть поиски аккаунта hirify к тому, что останется после отмены; чужие поиски не трогаются. */
+export async function returnFeeds(db: Db, edit: Undone, hirifyKey: () => Promise<string | null>): Promise<void> {
+  const current = repo.getSettings(db).filters;
+  const target = withoutEdit(current, edit);
+  const key = [...target, ...current].some((f) => f.source === 'hirify') ? await hirifyKey().catch(() => null) : null;
+  if (!key) return;
+  for (const f of current) {
+    if (f.source !== 'hirify' || !f.feed?.name) continue;
+    const { name } = f.feed;
+    if (target.find((t) => t.id === f.id)?.feed?.name !== name) await removeFeed(key, name).catch((error) => log('warn', 'hirify: отмена — поиск не удалён', String(error)));
+  }
+  for (const t of target) {
+    if (t.source !== 'hirify' || !t.feed?.name || t.reset?.reason === 'hirify_missing') continue;
+    const now = current.find((f) => f.id === t.id);
+    if (JSON.stringify(now?.feed) !== JSON.stringify(t.feed)) await saveFeed(key, t.feed.name, t.feed.criteria).catch((error) => log('warn', 'hirify: отмена — поиск не возвращён', String(error)));
+  }
 }
 
 /** Удалить фильтр щелчком (UC-17 AF-2): у фильтра hirify сначала удаляется поиск в hirify — не удалился, строка остаётся. */
 export async function deleteFilter(db: Db, id: string, hirifyKey: () => Promise<string | null>): Promise<Filter> {
   const filter = repo.getSettings(db).filters.find((f) => f.id === id);
   if (!filter) throw new Error('такого фильтра нет');
-  const { failed } = await applyOps(db, [{ kind: 'delete', filter }], hirifyKey);
+  const { done, failed } = await sendOps(db, [{ kind: 'delete', filter }], hirifyKey);
   if (failed.length) throw new Error(`удаление не прошло: ${failed[0]}`);
+  saveOps(db, done);
   return filter;
 }
 

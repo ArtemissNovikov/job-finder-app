@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { migrate, openDb } from '../src/server/db.ts';
 import * as repo from '../src/server/repo.ts';
 import * as agent from '../src/server/agent.ts';
-import { applyOps, describeOps, planFilters } from '../src/server/filters.ts';
+import { describeOps, planFilters, saveOps, sendOps } from '../src/server/filters.ts';
 import { ingest } from '../src/server/collector.ts';
 import { DEFAULT_SETTINGS } from '../src/shared/types.ts';
 import type { Settings } from '../src/shared/types.ts';
@@ -325,7 +325,8 @@ test('25 ER-HIR-05: поиск hirify не создался — строки н�
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия' },
     { source: 'hirify', role: 'Line cook', keywords: 'повар', place: '', remote: true, criteria: { remote: true } },
   ] as never[], false);
-  const { after, failed } = await applyOps(db, ops, async () => null);
+  const { done, failed } = await sendOps(db, ops, async () => null);
+  const { after } = saveOps(db, done);
   assert.deepEqual(after.map((f) => f.source), ['linkedin']);
   assert.match(failed[0], /повар · Middle, Senior · Worldwide · удалённо — не создан: ключ hirify не задан/);
 });

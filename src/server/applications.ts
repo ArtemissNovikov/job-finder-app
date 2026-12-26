@@ -36,9 +36,9 @@ function vacancy(db: Db, id: number) {
 
 /** Смена статуса соискателем: статус становится его (ST-01), смена — в истории (ST-02). */
 /** `at` — время всей операции: контакты отклика и событие статуса должны совпасть, по нему их убирает отмена. */
-function setUserStatus(db: Db, id: number, status: VacancyStatus, note: string | null = null, at = now()): void {
+function setUserStatus(db: Db, id: number, status: VacancyStatus, note: string | null = null, at = now()): number {
   db.prepare("UPDATE vacancies SET status = ?, status_owner = 'user', updated_at = ? WHERE id = ?").run(status, at, id);
-  db.prepare('INSERT INTO status_events (vacancy_id, status, actor, note, at) VALUES (?, ?, ?, ?, ?)').run(id, status, 'user', note, at);
+  return Number(db.prepare('INSERT INTO status_events (vacancy_id, status, actor, note, at) VALUES (?, ?, ?, ?, ?)').run(id, status, 'user', note, at).lastInsertRowid);
 }
 
 export function markSeen(db: Db, id: number): void {
@@ -64,19 +64,34 @@ export function skip(db: Db, id: number): void {
   transaction(db, () => setUserStatus(db, id, 'skipped'));
 }
 
-export function disagree(db: Db, id: number, correct: Verdict, comment: string | null): { moved: boolean } {
+const DISAGREED = 'не согласен';
+const WROTE = 'написали ';
+
+export interface Disagreed {
+  disagreementId: number;
+  /** Событие переезда; вакансия осталась на месте — null. */
+  statusEvent: number | null;
+}
+
+export function disagree(db: Db, id: number, correct: Verdict, comment: string | null): Disagreed {
   const v = vacancy(db, id);
   if (!(correct in VERDICT_LABEL)) throw new ActionError('неизвестный вердикт');
   const moves = v.status_owner === 'system' && RECHECK_STATUSES.includes(v.status);
-  transaction(db, () => {
-    db.prepare(
-      'INSERT INTO disagreements (vacancy_id, system_verdict, correct_verdict, comment, created_at) VALUES (?, ?, ?, ?, ?)',
-    ).run(id, v.verdict, correct, comment, now());
-    if (moves) {
-      setUserStatus(db, id, verdictStatus(correct), `не согласен: правильный вердикт — ${VERDICT_LABEL[correct]}`);
-    }
+  return transaction(db, () => {
+    const at = now();
+    const { lastInsertRowid } = db
+      .prepare('INSERT INTO disagreements (vacancy_id, system_verdict, correct_verdict, comment, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, v.verdict, correct, comment, at);
+    const statusEvent = moves ? setUserStatus(db, id, verdictStatus(correct), `${DISAGREED}: правильный вердикт — ${VERDICT_LABEL[correct]}`, at) : null;
+    return { disagreementId: Number(lastInsertRowid), statusEvent };
   });
-  return { moved: moves };
+}
+
+/** Убрать событие истории. Последнее — вместе со статусом; после него статус уже меняли — он остаётся. */
+export function undoStatusEvent(db: Db, id: number, eventId: number): void {
+  const last = db.prepare('SELECT MAX(id) AS id FROM status_events WHERE vacancy_id = ?').get(id);
+  if (last?.id === eventId) undoLastStatus(db, id);
+  else db.prepare('DELETE FROM status_events WHERE id = ? AND vacancy_id = ?').run(eventId, id);
 }
 
 export function undoLastStatus(db: Db, id: number): void {
@@ -87,18 +102,31 @@ export function undoLastStatus(db: Db, id: number): void {
   const [last, previous] = events;
   transaction(db, () => {
     db.prepare('DELETE FROM status_events WHERE id = ?').run(last.id);
-    const owner = previous.actor === 'user' ? 'user' : 'system';
+    const owner = previous.actor === 'user' || AFTER_APPLY_STATUSES.includes(previous.status) ? 'user' : 'system';
     db.prepare('UPDATE vacancies SET status = ?, status_owner = ?, updated_at = ? WHERE id = ?').run(previous.status, owner, now(), id);
-    // Отмена несогласия убирает и запись журнала (BR-09), иначе она испортит M-01, M-02.
-    if (last.note?.startsWith('не согласен')) {
-      db.prepare('DELETE FROM disagreements WHERE id = (SELECT MAX(id) FROM disagreements WHERE vacancy_id = ?)').run(id);
+    // Отмена несогласия убирает и его запись журнала (BR-09), иначе она испортит M-01, M-02. Раньше запись была старше события на миллисекунды.
+    if (last.note?.startsWith(DISAGREED)) {
+      db.prepare('DELETE FROM disagreements WHERE id = (SELECT id FROM disagreements WHERE vacancy_id = ? AND created_at <= ? ORDER BY created_at DESC, id LIMIT 1)').run(id, last.at);
     }
     // Отмена отклика убирает и то, что записал шаг «Я откликнулся» или ручной перевод в отклик: контакты, канал, время контакта.
     if (AFTER_APPLY_STATUSES.includes(last.status) && !AFTER_APPLY_STATUSES.includes(previous.status)) {
       db.prepare('DELETE FROM contacts WHERE vacancy_id = ? AND created_at >= ?').run(id, last.at);
       db.prepare('UPDATE vacancies SET channel = NULL, last_contact_at = NULL WHERE id = ?').run(id);
+    } else if (last.note?.startsWith(WROTE)) {
+      db.prepare('DELETE FROM contacts WHERE id = (SELECT MAX(id) FROM contacts WHERE vacancy_id = ? AND created_at = ?)').run(id, last.at);
+      db.prepare('UPDATE vacancies SET last_contact_at = ? WHERE id = ?').run(lastContactAt(db, id), id);
     }
   });
+}
+
+/** Время последнего «написали», а без них — самого отклика. */
+function lastContactAt(db: Db, id: number): string | null {
+  const events = db.prepare('SELECT status, note, at FROM status_events WHERE vacancy_id = ? ORDER BY id').all(id);
+  return events.reduce<string | null>((at, e) => {
+    if (!AFTER_APPLY_STATUSES.some((status) => status === e.status)) return null;
+    const wrote = typeof e.note === 'string' && e.note.startsWith(WROTE);
+    return at === null || wrote ? String(e.at) : at;
+  }, null);
 }
 
 export function normalizeContact(value: string): string {
@@ -160,7 +188,7 @@ export function addContact(db: Db, id: number, contact: NewContact): void {
     const at = now();
     insertContacts(db, id, [contact], at);
     db.prepare('UPDATE vacancies SET last_contact_at = ?, updated_at = ? WHERE id = ?').run(at, at, id);
-    const note = `написали ${contact.value.trim()}`;
+    const note = `${WROTE}${contact.value.trim()}`;
     if (v.status === 'ignored') setUserStatus(db, id, 'applied', note, at);
     else db.prepare('INSERT INTO status_events (vacancy_id, status, actor, note, at) VALUES (?, ?, ?, ?, ?)').run(id, v.status, 'user', note, at);
   });
@@ -170,15 +198,15 @@ export function addContact(db: Db, id: number, contact: NewContact): void {
  * Ручная смена статуса (ST-03): любой этап, в том числе исправление ошибки. Из статуса до отклика сразу в «Отклик»
  * или дальше — как «Я откликнулся» без контактов: иначе нет времени контакта и не идёт таймер «Игнора».
  */
-export function setStatus(db: Db, id: number, status: VacancyStatus, note: string | null = null): void {
+export function setStatus(db: Db, id: number, status: VacancyStatus, note: string | null = null): number {
   const v = vacancy(db, id);
   if (!AFTER_APPLY_STATUSES.includes(status) && status !== 'skipped' && status !== 'to_decide') {
     throw new ActionError('такой статус вручную не ставится');
   }
-  transaction(db, () => {
+  return transaction(db, () => {
     const at = now();
     if (AFTER_APPLY_STATUSES.includes(status) && !AFTER_APPLY_STATUSES.includes(v.status)) startApplication(db, id, at);
-    setUserStatus(db, id, status, note, at);
+    return setUserStatus(db, id, status, note, at);
   });
 }
 

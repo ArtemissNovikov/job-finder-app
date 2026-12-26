@@ -398,14 +398,19 @@ export function migrate(db: Db, upTo = MIGRATIONS.length): number {
   return MIGRATIONS.length;
 }
 
-export function transaction<T>(db: Db, fn: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
+type Sync<T> = T extends PromiseLike<unknown> ? never : T;
+
+/** Внутри другой транзакции — её часть: откатывается отдельно, а вместе с внешней — целиком. */
+export function transaction<T>(db: Db, fn: () => Sync<T>): Sync<T> {
+  const nested = db.isTransaction;
+  db.exec(nested ? 'SAVEPOINT nested' : 'BEGIN IMMEDIATE');
   try {
     const result = fn();
-    db.exec('COMMIT');
+    db.exec(nested ? 'RELEASE nested' : 'COMMIT');
     return result;
   } catch (error) {
-    db.exec('ROLLBACK');
+    // Полный диск SQLite откатывает сам: второй ROLLBACK скрыл бы настоящую ошибку.
+    if (db.isTransaction) db.exec(nested ? 'ROLLBACK TO nested; RELEASE nested' : 'ROLLBACK');
     throw error;
   }
 }
