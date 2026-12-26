@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { STYLE_PRESETS, styleCss } from '../shared/resume-style.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
@@ -8,6 +8,13 @@ import { HEADER_FIELDS, RESUME_LABEL, RESUME_LANGS, summaryWarnings, trimOne } f
 import type { ResumeDoc, ResumeHeader, ResumeLang, ResumeView } from '../shared/resume.ts';
 import { api } from './api.ts';
 import { MOD } from './common.tsx';
+
+declare global {
+  interface Window {
+    /** Итог подгонки печатной страницы: его забирает сервер при вёрстке PDF. */
+    __resumeDoc?: ResumeDoc | null;
+  }
+}
 
 // Резюме под вакансию (08 TP-3b, 19, ADR 0015): документ в две страницы — тот же, что уйдёт в PDF;
 // блок «Резюме» в шаге отклика и в «Ваш отклик» со всеми состояниями; форма «Шапка резюме».
@@ -142,7 +149,7 @@ export function ResumeDocument(props: {
       const pad = getComputedStyle(page1.current);
       const room = page1.current.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom);
       const top = parseFloat(getComputedStyle(measure.current).paddingTop);
-      const kids = [...measure.current.children] as HTMLElement[];
+      const kids = [...measure.current.children].filter((el) => el instanceof HTMLElement);
       let next = kids.length;
       for (let i = 0; i < kids.length; i++) {
         if (kids[i].offsetTop + kids[i].offsetHeight - top > room) {
@@ -160,7 +167,7 @@ export function ResumeDocument(props: {
   });
 
   return (
-    <div className={['resume-doc', ...css.classes].join(' ')} style={css.vars as CSSProperties}>
+    <div className={['resume-doc', ...css.classes].join(' ')} style={css.vars}>
       <div className="resume-page" ref={page1}>
         {live.slice(0, cut).map((b) => (
           <div className="r-block" key={b.key}>
@@ -207,7 +214,8 @@ function summaryOf(view: ResumeView | null): string {
     case 'error':
       return 'не собралось';
     case 'ready': {
-      const d = view.draft!;
+      const d = view.draft;
+      if (!d) return '';
       return [`${LANG_NAME[view.lang]}`, `собрано ${date(d.createdAt)}`, d.edited ? 'правлено вручную' : '', d.stale ? 'данные изменились' : ''].filter(Boolean).join(' · ');
     }
   }
@@ -250,8 +258,8 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString('ru-RU', { hour: 
 /** Ctrl+Z / Ctrl+Y (и Ctrl+Shift+Z) — по физической клавише: работает и в русской раскладке; в полях ввода — их собственная отмена. */
 function historyKey(e: KeyboardEvent): -1 | 1 | null {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
-  const target = e.target as HTMLElement | null;
-  if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return null;
+  const { target } = e;
+  if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return null;
   if (e.code === 'KeyZ') return e.shiftKey ? 1 : -1;
   if (e.code === 'KeyY') return 1;
   return null;
@@ -323,7 +331,7 @@ function ResumeEditor(props: {
       <div
         className="resume-dialog-pages"
         onClick={(e) => {
-          if (!(e.target as HTMLElement).closest('.resume-page')) onCancel();
+          if (!(e.target instanceof Element && e.target.closest('.resume-page'))) onCancel();
         }}
       >
         <ResumeDocument doc={doc} header={props.view.header} lang={props.view.lang} style={props.view.style} editable onChange={setDoc} onOverflow={setOverflow} />
@@ -378,7 +386,7 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
       props.onChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-      await load();
+      await load().catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -386,12 +394,15 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
 
   useEffect(() => {
     setEditing(null);
-    load().then((v) => {
-      if (props.autoStart && !started.current && v.status === 'none') {
-        started.current = true;
-        build();
-      }
-    });
+    load().then(
+      (v) => {
+        if (props.autoStart && !started.current && v.status === 'none') {
+          started.current = true;
+          void build();
+        }
+      },
+      (e) => setError(e instanceof Error ? e.message : String(e)),
+    );
   }, [id]);
 
   useEffect(() => {
@@ -419,7 +430,7 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
       const direction = historyKey(e);
       if (!direction) return;
       e.preventDefault();
-      step(direction);
+      void step(direction);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -429,11 +440,18 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
   // без сборки — редкий опрос, чтобы пересборка из чата появилась сама.
   useEffect(() => {
     if (busy || editing) return;
-    const timer = setInterval(load, view?.status === 'building' ? 2000 : 5000);
+    const refresh = () =>
+      load().then(
+        () => {
+          if (!view) setError(null);
+        },
+        () => undefined,
+      );
+    const timer = setInterval(() => void refresh(), view?.status === 'building' ? 2000 : 5000);
     return () => clearInterval(timer);
   }, [view?.status, busy, editing, load]);
 
-  if (!view) return <p className="muted small">Резюме…</p>;
+  if (!view) return error ? <p className="warn-text small">{error}</p> : <p className="muted small">Резюме…</p>;
 
   if (view.status === 'not_applicable') return <p className="muted small">Резюме собирается только для подходящих вакансий.</p>;
   if (view.status === 'missing') {
@@ -569,7 +587,7 @@ export function PrintResume({ vacancyId, fit }: { vacancyId: number; fit: boolea
   const finish = useCallback((final: ResumeDoc | null) => {
     if (done.current) return;
     done.current = true;
-    (window as unknown as { __resumeDoc?: ResumeDoc | null }).__resumeDoc = final;
+    window.__resumeDoc = final;
     document.body.dataset.resumeOverflow = pages.current.first || pages.current.second ? '1' : '0';
     document.body.dataset.resumeReady = '1';
   }, []);
@@ -589,7 +607,7 @@ export function PrintResume({ vacancyId, fit }: { vacancyId: number; fit: boolea
 
   useEffect(() => {
     if (!doc || done.current) return;
-    document.fonts.ready.then(() => {
+    void document.fonts.ready.then(() => {
       if (done.current) return;
       // Подгонка (RV-05): в раскладке «опыт на первой странице» — пока не поместится первая, «сплошным потоком» — вторая (19 RS-19).
       if (fit && (view?.style.layout === 'flow' ? pages.current.second : pages.current.first)) {
@@ -626,11 +644,12 @@ const HEADER_LABEL: Record<keyof ResumeHeader, string> = {
   education: 'Образование — строка в резюме (можно пусто)',
 };
 
+const EMPTY_HEADER: ResumeHeader = { name: '', city: '', email: '', phone: '', linkedin: '', telegram: '', availability: '', languages: '', education: '' };
+
 export function ResumeHeaderForm({ settings, onSaved }: { settings: Settings; onSaved: () => Promise<void> }) {
-  const empty = Object.fromEntries(HEADER_FIELDS.map((k) => [k, ''])) as unknown as ResumeHeader;
   const [edits, setEdits] = useState<Record<ResumeLang, Partial<ResumeHeader>>>({ en: {}, ru: {} });
   const [saved, setSaved] = useState(false);
-  const draft = { en: { ...empty, ...settings.resumeHeaders.en, ...edits.en }, ru: { ...empty, ...settings.resumeHeaders.ru, ...edits.ru } };
+  const draft = { en: { ...EMPTY_HEADER, ...settings.resumeHeaders.en, ...edits.en }, ru: { ...EMPTY_HEADER, ...settings.resumeHeaders.ru, ...edits.ru } };
   return (
     <div className="settings">
       <h2>Шапка резюме</h2>

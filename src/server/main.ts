@@ -1,12 +1,11 @@
 import { closeBrowser } from './resume-pdf.ts';
-import { pathToFileURL } from 'node:url';
 import { loadConfig } from './config.ts';
 import { backupOnStart, closeDb, migrate, openDb } from './db.ts';
 import type { Db } from './db.ts';
 import { initLog, log } from './log.ts';
 import { buildApp } from './app.ts';
 import { Worker } from './worker.ts';
-import { createSources } from './sources/registry.ts';
+import { createSources, loadSources } from './sources/registry.ts';
 import { cleanSystemPrompts, createClaudeAnalyzer, setCallRecorder } from './analysis/claude.ts';
 import { createPrefilter } from './analysis/prefilter.ts';
 import { createTitleScreen } from './analysis/title-screen.ts';
@@ -48,9 +47,7 @@ for (const seeded of seedProfile(db, config)) log('info', `профиль заг
 if (seedRole(db, config.rolePath)) log('info', 'роль загружена из файла');
 if (seedMessageRules(db, config.messageRulesPath)) log('info', 'правила сообщений загружены из файла');
 
-const sources = process.env.JOBFINDER_SOURCES
-  ? ((await import(pathToFileURL(process.env.JOBFINDER_SOURCES).href)) as { createSources: typeof createSources }).createSources(db)
-  : createSources(db);
+const sources = process.env.JOBFINDER_SOURCES ? await loadSources(process.env.JOBFINDER_SOURCES, db) : createSources(db);
 const worker = new Worker(db, {
   analyzer: createClaudeAnalyzer({ db, sandboxDir: config.sandboxDir, rulesPath: config.rulesPath }),
   prefilter: createPrefilter({ sandboxDir: config.sandboxDir, rulesPath: config.rulesPath }),
@@ -59,13 +56,16 @@ const worker = new Worker(db, {
 
 const titleScreen = createTitleScreen({ sandboxDir: config.sandboxDir, rulesPath: config.rulesPath });
 
-const shutdown = async () => {
+async function stop(): Promise<void> {
   log('info', 'остановка');
   worker.stop();
   await closeBrowser();
   await app.close().catch(() => undefined);
   closeDb(db);
   process.exit(0);
+}
+const shutdown = (): void => {
+  stop().catch((error) => log('error', 'остановка: сбой', error));
 };
 
 const app = buildApp({

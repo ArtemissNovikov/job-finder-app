@@ -28,7 +28,7 @@ export interface DemoVacancy {
   requirements: DemoRequirement[];
   publisher?: 'employer' | 'agency';
   /** Что с вакансией после разбора — шаги соискателя в приложении. */
-  then?:
+  followUp?:
     | { do: 'seen' }
     | { do: 'letter' }
     | { do: 'disagree'; verdict: Verdict; comment: string }
@@ -113,7 +113,7 @@ export const DEMO: DemoVacancy[] = [
       { quote: 'Опыт внедрения CRM', mandatory: true, assessment: 'covered', map: 'CRM' },
       { quote: 'Знание Salesforce будет плюсом', mandatory: false, assessment: 'near', rationale: 'Работал с другой CRM.' },
     ],
-    then: { do: 'seen' },
+    followUp: { do: 'seen' },
   },
   {
     key: 'gamma',
@@ -134,7 +134,7 @@ export const DEMO: DemoVacancy[] = [
       { quote: 'Понимание REST API и интеграций', mandatory: true, assessment: 'covered', map: 'REST API' },
       { quote: 'Английский B2', mandatory: true, assessment: 'covered', map: 'Английский' },
     ],
-    then: { do: 'letter' },
+    followUp: { do: 'letter' },
   },
   {
     key: 'cyfin',
@@ -167,7 +167,7 @@ export const DEMO: DemoVacancy[] = [
     verdict: 'ok',
     summary: '',
     requirements: [],
-    then: { do: 'error' },
+    followUp: { do: 'error' },
   },
   // --- Отсеянные ---
   {
@@ -243,7 +243,7 @@ export const DEMO: DemoVacancy[] = [
       { quote: 'Опыт системного анализа от 3 лет', mandatory: true, assessment: 'covered', map: 'Опыт бизнес' },
       { quote: 'Опыт работы с биллингом', mandatory: true, assessment: 'near', rationale: 'Биллинг — смежный с платежами.' },
     ],
-    then: { do: 'disagree', verdict: 'no', comment: 'Биллинг тут — основная работа, без него не возьмут.' },
+    followUp: { do: 'disagree', verdict: 'no', comment: 'Биллинг тут — основная работа, без него не возьмут.' },
   },
   // --- Мои отклики ---
   {
@@ -259,7 +259,7 @@ export const DEMO: DemoVacancy[] = [
       { quote: 'Опыт системного анализа от 3 лет', mandatory: true, assessment: 'covered', map: 'Опыт бизнес' },
       { quote: 'REST API', mandatory: true, assessment: 'covered', map: 'REST API' },
     ],
-    then: { do: 'apply', contact: '@iota_recruiter', daysAgo: 8 },
+    followUp: { do: 'apply', contact: '@iota_recruiter', daysAgo: 8 },
   },
   {
     key: 'kappa',
@@ -274,7 +274,7 @@ export const DEMO: DemoVacancy[] = [
       { quote: '4+ years as a BA/SA', mandatory: true, assessment: 'covered', map: 'Опыт бизнес' },
       { quote: 'Payments integrations', mandatory: true, assessment: 'covered', map: 'платёж' },
     ],
-    then: { do: 'apply', contact: 'https://www.linkedin.com/in/kappa-talent/', status: 'tech', daysAgo: 9 },
+    followUp: { do: 'apply', contact: 'https://www.linkedin.com/in/kappa-talent/', status: 'tech', daysAgo: 9 },
   },
   {
     key: 'lambda',
@@ -289,7 +289,7 @@ export const DEMO: DemoVacancy[] = [
       { quote: 'Опыт бизнес-анализа от 3 лет', mandatory: true, assessment: 'covered', map: 'Опыт бизнес' },
       { quote: 'Опыт в e-commerce', mandatory: true, assessment: 'near', rationale: 'Маркетплейсов не было, смежное — платежи интернет-магазинов.', caveat: true },
     ],
-    then: { do: 'apply', contact: 'hr@lambda.example', daysAgo: 20 },
+    followUp: { do: 'apply', contact: 'hr@lambda.example', daysAgo: 20 },
   },
   {
     key: 'mu',
@@ -301,7 +301,7 @@ export const DEMO: DemoVacancy[] = [
     verdict: 'ok',
     summary: 'Требования покрыты.',
     requirements: [{ quote: 'Опыт системного анализа от 3 лет', mandatory: true, assessment: 'covered', map: 'Опыт бизнес' }],
-    then: { do: 'apply', contact: '@mu_hr', status: 'declined', daysAgo: 15 },
+    followUp: { do: 'apply', contact: '@mu_hr', status: 'declined', daysAgo: 15 },
   },
   {
     key: 'nu',
@@ -316,7 +316,7 @@ export const DEMO: DemoVacancy[] = [
       { quote: 'Опыт бизнес-анализа от 2 лет', mandatory: true, assessment: 'covered', map: 'Опыт бизнес' },
       { quote: 'Опыт в образовательных продуктах', mandatory: true, assessment: 'near', rationale: 'Домена не было — нужна оговорка в отклике.', caveat: true },
     ],
-    then: { do: 'skip' },
+    followUp: { do: 'skip' },
   },
   {
     // 06 MR-13: вакансия на украинском — отсев по языку без анализа.

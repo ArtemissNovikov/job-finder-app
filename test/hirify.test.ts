@@ -84,7 +84,7 @@ test('DS-06, DS-07: первая проверка — самые свежие, �
   reads.length = 0;
   feed = [...feed, 111, 112];
   await runCheck(db, sources);
-  assert.deepEqual(reads.sort(), [111, 112]);
+  assert.deepEqual(reads.sort((a, b) => a - b), [111, 112]);
 
   // Ничего нового — ничего не читается.
   reads.length = 0;
@@ -103,10 +103,24 @@ test('DS-07: новых больше лимита — свежие сейчас,
   const sources = [createHirifySource(db)];
 
   await runCheck(db, sources);
-  assert.deepEqual(reads.sort(), [202, 203]);
+  assert.deepEqual(reads.sort((a, b) => a - b), [202, 203]);
   assert.equal(repo.countJobs(db).pending, 1, 'вакансия 30-дневной давности в анализ не идёт');
 
   reads.length = 0;
   await runCheck(db, sources);
   assert.deepEqual(reads, [201], 'оставшаяся новая — при следующей проверке');
+});
+
+test('ADR 0017: карточка hirify без номера пропускается и не роняет сбор', { skip: process.platform !== 'win32' }, async (t) => {
+  const db = freshDb();
+  await saveSecret(db, HIRIFY_SECRET, 'test-key');
+  repo.updateSettings(db, { filters: [{ id: 'f1', source: 'hirify', roleIds: [], keywords: 'BA', place: { kind: 'anywhere' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: null, feed: { id: 7, name: 'BA', criteria: {} } }] });
+  t.mock.method(globalThis, 'fetch', async (input: URL) => {
+    const json = (data: unknown) => new Response(JSON.stringify({ ok: true, data }));
+    if (input.pathname === '/api/agent/feeds') return json([{ id: 7, name: 'BA' }]);
+    if (input.pathname === '/api/agent/feeds/7/vacancies') return json([null, { title: 'без номера' }, { vacancy_id: '2', title: 'Повар', slug: 'cook-2' }]);
+    return json({ title: 'Повар', company: { name: 'Кафе' }, description: 'Текст' });
+  });
+  const found = await createHirifySource(db).fetch({ isKnown: () => false, isSeen: () => false, markSeen: () => {}, firstRun: false, screenTitles: async (cards) => cards, restoredCards: () => [] });
+  assert.deepEqual(found.map((p) => [p.externalId, p.title, p.company]), [['2', 'Повар', 'Кафе']]);
 });

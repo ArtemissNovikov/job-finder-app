@@ -1,3 +1,4 @@
+import { orNull, record } from '../shared/read.ts';
 import type { ReviewBrief, ReviewView } from '../shared/review.ts';
 import type { InterviewStage, TitleDroppedRow } from '../shared/types.ts';
 import type { ResumeDoc, ResumeHeader, ResumeView } from '../shared/resume.ts';
@@ -43,9 +44,10 @@ async function request<T>(method: string, path: string, body?: unknown, okStatus
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   });
   if (!response.ok && !okStatuses.includes(response.status)) {
-    const error = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(error?.error ?? `${method} ${path}: ${response.status}`);
+    const { error } = record(await response.json().catch(() => null));
+    throw new Error(orNull(error) ?? `${method} ${path}: ${response.status}`);
   }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- ответ своего сервера: форму держат общие типы src/shared/types.ts
   return (await response.json()) as T;
 }
 

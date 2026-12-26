@@ -23,12 +23,13 @@ import {
   isPositiveVerdict,
 } from '../shared/types.ts';
 import { daysSince } from '../shared/time.ts';
+import { oneOf, record } from '../shared/read.ts';
 import type { ContactInput } from './api.ts';
 import { api } from './api.ts';
 import { highlight } from './highlight.ts';
 import { linkedinSearchLinks } from './linkedin.ts';
 import type { ToastData } from './common.tsx';
-import { StatusBadge, VerdictBadge, formatTime, levelToAssessment, sourceLabel } from './common.tsx';
+import { StatusBadge, VerdictBadge, formatTime, keysOf, levelToAssessment, sourceLabel } from './common.tsx';
 import { CardInterviews, InterviewReview } from './Interviews.tsx';
 import { ResumeBlock } from './Resume.tsx';
 import type { Settings } from '../shared/types.ts';
@@ -88,11 +89,11 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
     setPicked([]);
     setReviewOf(null);
     setCard(null);
-    load(true);
+    void load(true);
   }, [id]);
 
   useEffect(() => {
-    if (card) load();
+    if (card) void load();
   }, [version]);
 
   const index = rows.findIndex((r) => r.id === id);
@@ -489,6 +490,7 @@ const PRIORITY_LABEL: Record<number, string> = {
 const CONFIDENCE_LABEL: Record<string, string> = { high: 'уверенно', medium: 'вероятно', low: 'не уверен' };
 
 function Candidate({ person: p, applied, onPick }: { person: ContactCandidate; applied: boolean; onPick: (c: ContactInput) => void }) {
+  const { linkedinUrl, email, telegram } = p;
   const pick = (type: ContactType, value: string) => onPick({ type, value, name: p.name });
   const verb = applied ? 'Написал — добавить' : 'В «Кому написали»';
   return (
@@ -534,13 +536,15 @@ function Candidate({ person: p, applied, onPick }: { person: ContactCandidate; a
         </a>
       </div>
       <div className="row-gap small">
-        {p.linkedinUrl && <button onClick={() => pick('linkedin', p.linkedinUrl!)}>{verb}: LinkedIn</button>}
-        {p.email && <button onClick={() => pick('email', p.email!)}>{verb}: почта</button>}
-        {p.telegram && <button onClick={() => pick('telegram', p.telegram!)}>{verb}: Telegram</button>}
+        {linkedinUrl && <button onClick={() => pick('linkedin', linkedinUrl)}>{verb}: LinkedIn</button>}
+        {email && <button onClick={() => pick('email', email)}>{verb}: почта</button>}
+        {telegram && <button onClick={() => pick('telegram', telegram)}>{verb}: Telegram</button>}
       </div>
     </li>
   );
 }
+
+const CONTACT_TYPES = keysOf(CONTACT_TYPE_LABEL);
 
 function ContactsEditor({ contacts, onChange }: { contacts: ContactInput[]; onChange: (c: ContactInput[]) => void }) {
   const update = (i: number, patch: Partial<ContactInput>) => onChange(contacts.map((c, j) => (j === i ? { ...c, ...patch } : c)));
@@ -548,8 +552,8 @@ function ContactsEditor({ contacts, onChange }: { contacts: ContactInput[]; onCh
     <div className="contacts-editor">
       {contacts.map((c, i) => (
         <div key={i} className="row-gap">
-          <select value={c.type} onChange={(e) => update(i, { type: e.target.value as ContactType })}>
-            {(Object.keys(CONTACT_TYPE_LABEL) as ContactType[]).map((t) => (
+          <select value={c.type} onChange={(e) => update(i, { type: oneOf(CONTACT_TYPES, e.target.value) ?? c.type })}>
+            {CONTACT_TYPES.map((t) => (
               <option key={t} value={t}>
                 {CONTACT_TYPE_LABEL[t]}
               </option>
@@ -633,7 +637,7 @@ function Messages({
   return (
     <div className="messages">
       <div className="segmented">
-        {(Object.keys(MESSAGE_FORMAT_LABEL) as MessageFormat[]).map((f) => (
+        {keysOf(MESSAGE_FORMAT_LABEL).map((f) => (
           <button key={f} className={f === format ? 'active' : ''} onClick={() => setFormat(f)}>
             {MESSAGE_FORMAT_LABEL[f]}
             {card.messages.some((m) => m.format === f) && ' ✓'}
@@ -739,7 +743,9 @@ function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyC
           <select
             value={row.status}
             onChange={async (e) => {
-              await api.setStatus(row.id, e.target.value as VacancyStatus);
+              const status = oneOf(AFTER_APPLY_STATUSES, e.target.value);
+              if (!status) return;
+              await api.setStatus(row.id, status);
               await onReload();
               onChanged();
             }}
@@ -893,16 +899,19 @@ function Analysis({ card, expanded }: { card: VacancyCard; expanded: boolean }) 
   );
 }
 
+const scalar = (value: unknown): string | number | null => (typeof value === 'string' || typeof value === 'number' ? value : null);
+
 function HintFacts({ hints }: { hints: Record<string, unknown> | null }) {
   if (!hints) return null;
   const list = (value: unknown) => (Array.isArray(value) ? value.join(', ') : typeof value === 'string' ? value : null);
   const salary = (value: unknown) => {
     if (!value || typeof value !== 'object') return null;
-    const s = value as Record<string, unknown>;
-    const from = s.from ?? s.min ?? s.salary_from;
-    const to = s.to ?? s.max ?? s.salary_to;
-    const range = [from, to].filter((x) => x !== null && x !== undefined).join('–');
-    return range ? `${range} ${s.currency ?? ''}${s.period ? ` / ${s.period}` : ''}${s.gross === true ? ', до налогов' : ''}`.trim() : JSON.stringify(value);
+    const s = record(value);
+    const from = scalar(s.from ?? s.min ?? s.salary_from);
+    const to = scalar(s.to ?? s.max ?? s.salary_to);
+    const period = scalar(s.period);
+    const range = [from, to].filter((x) => x !== null).join('–');
+    return range ? `${range} ${scalar(s.currency) ?? ''}${period ? ` / ${period}` : ''}${s.gross === true ? ', до налогов' : ''}`.trim() : JSON.stringify(value);
   };
   return (
     <dl className="facts">
@@ -984,6 +993,8 @@ function HighlightedText({ text, reasons }: { text: string; reasons: Reason[] })
   );
 }
 
+const MANUAL_STATUSES: VacancyStatus[] = ['to_decide', 'skipped', ...AFTER_APPLY_STATUSES];
+
 function History({ card, onChanged }: { card: VacancyCard; onChanged: () => void }) {
   return (
     <details className="history">
@@ -1003,19 +1014,18 @@ function History({ card, onChanged }: { card: VacancyCard; onChanged: () => void
           <select
             value=""
             onChange={async (e) => {
-              if (!e.target.value) return;
-              await api.setStatus(card.row.id, e.target.value as VacancyStatus);
+              const status = oneOf(MANUAL_STATUSES, e.target.value);
+              if (!status) return;
+              await api.setStatus(card.row.id, status);
               onChanged();
             }}
           >
             <option value="">—</option>
-            {(['to_decide', 'skipped', ...AFTER_APPLY_STATUSES] as VacancyStatus[])
-              .filter((s) => s !== card.row.status)
-              .map((s) => (
-                <option key={s} value={s}>
-                  {STATUS_LABEL[s]}
-                </option>
-              ))}
+            {MANUAL_STATUSES.filter((s) => s !== card.row.status).map((s) => (
+              <option key={s} value={s}>
+                {STATUS_LABEL[s]}
+              </option>
+            ))}
           </select>
         </label>
       )}

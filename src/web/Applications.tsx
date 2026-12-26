@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ApplicationRow, VacancyStatus } from '../shared/types.ts';
 import { AFTER_APPLY_STATUSES, CONTACT_TYPE_LABEL, STATUS_LABEL } from '../shared/types.ts';
+import { oneOf } from '../shared/read.ts';
 import { api } from './api.ts';
-import { RowTask, SortHeader, formatTime, rowStripe, sortRows, useList, useSort } from './common.tsx';
+import { RowTask, SortHeader, formatTime, keysOf, rowStripe, sortRows, useList, useSort } from './common.tsx';
 import type { SortColumn } from './common.tsx';
 
 type Filter = 'active' | 'finished' | 'skipped';
@@ -10,6 +11,9 @@ const FILTER_LABEL: Record<Filter, string> = { active: 'Активные', finis
 
 /** Воронка (08 UX-20): дальше продвинулись — выше; Игнор и Отказ — внизу. */
 const FUNNEL: VacancyStatus[] = ['offer', 'fit', 'tech', 'screen', 'reply', 'applied', 'ignored', 'declined', 'skipped', 'to_decide'];
+
+const SKIPPED_CHOICES: VacancyStatus[] = ['skipped', 'to_decide', ...AFTER_APPLY_STATUSES];
+const choicesFor = (status: VacancyStatus) => (status === 'skipped' ? SKIPPED_CHOICES : AFTER_APPLY_STATUSES);
 
 const SORT = {
   status: { value: (r) => FUNNEL.indexOf(r.status), first: 'asc' },
@@ -39,7 +43,7 @@ export function Applications(props: {
     <section>
       <div className="list-toolbar">
         <div className="segmented">
-          {(Object.keys(FILTER_LABEL) as Filter[]).map((f) => (
+          {keysOf(FILTER_LABEL).map((f) => (
             <button key={f} className={f === filter ? 'active' : ''} onClick={() => setFilter(f)}>
               {FILTER_LABEL[f]}
             </button>
@@ -96,18 +100,18 @@ export function Applications(props: {
                       <select
                         value={row.status}
                         onChange={async (e) => {
-                          await api.setStatus(row.id, e.target.value as VacancyStatus);
+                          const status = oneOf(choicesFor(row.status), e.target.value);
+                          if (!status) return;
+                          await api.setStatus(row.id, status);
                           setReload((n) => n + 1);
                           props.onChanged();
                         }}
                       >
-                        {(row.status === 'skipped' ? (['skipped', 'to_decide', ...AFTER_APPLY_STATUSES] as VacancyStatus[]) : AFTER_APPLY_STATUSES).map(
-                          (s) => (
-                            <option key={s} value={s}>
-                              {s === 'to_decide' ? 'Вернуть во «Входящие»' : STATUS_LABEL[s]}
-                            </option>
-                          ),
-                        )}
+                        {choicesFor(row.status).map((s) => (
+                          <option key={s} value={s}>
+                            {s === 'to_decide' ? 'Вернуть во «Входящие»' : STATUS_LABEL[s]}
+                          </option>
+                        ))}
                       </select>
                     </td>
                     <td className="small">

@@ -31,7 +31,7 @@ export function readCardsInPage(): JobCard[] {
   const seen = new Set<string>();
   const clean = (l: string) => l.replace(/\s*\(Verified job\)$/, '').trim();
   for (const el of document.querySelectorAll<HTMLElement>('[componentkey^="job-card-component-ref-"]')) {
-    const id = el.getAttribute('componentkey')!.replace('job-card-component-ref-', '');
+    const id = (el.getAttribute('componentkey') ?? '').replace('job-card-component-ref-', '');
     if (seen.has(id) || !/^\d+$/.test(id)) continue;
     seen.add(id);
     const lines = el.innerText.split('\n').map((l) => l.trim()).filter((l) => l && l !== '·');
@@ -68,11 +68,12 @@ export function readJobInPage(): { description: string; header: string[] } {
   return { description, header };
 }
 
+const UNIT_MS: Record<string, number> = { minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000 };
+
 export function parseAgo(text: string | null, now = Date.now()): string | null {
   const m = text && /(\d+)\s*(minute|hour|day|week|month)s?\s+ago/i.exec(text);
   if (!m) return null;
-  const unit = { minute: 60_000, hour: 3_600_000, day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000 }[m[2].toLowerCase() as 'day'];
-  return new Date(now - Number(m[1]) * unit).toISOString();
+  return new Date(now - Number(m[1]) * UNIT_MS[m[2].toLowerCase()]).toISOString();
 }
 
 export function hintsFromHeader(header: string[], card: JobCard): Record<string, unknown> {

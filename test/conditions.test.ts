@@ -158,8 +158,7 @@ test('06 CN-02: условия меняет только агент — пред
   const { db, deps, prompts } = agentSetup([
     { reply: 'Сразу?', actions: [action('do', 'conditions_set', { anyFormat: { add: ['Польша'] } }), action('do', 'settings', { patch: { conditions: { ...DEFAULT_CONDITIONS, languages: ['ru'] } } })] },
   ]);
-  type Conv = { conversation: { messages: { proposals: { detail: string }[]; applied: { editId: number | null; summary: string }[]; errors: string[] }[] } };
-  let conv = (await agent.sendMessage(deps, null, 'Готов работать в Польше в любом формате')) as Conv;
+  let conv = await agent.sendMessage(deps, null, 'Готов работать в Польше в любом формате');
   assert.ok(prompts[0].includes('<conditions>'), 'агент видит условия');
   let last = conv.conversation.messages.at(-1)!;
   assert.equal(last.proposals.length, 1, '«сразу» стало предложением');
@@ -167,7 +166,7 @@ test('06 CN-02: условия меняет только агент — пред
   assert.deepEqual(repo.getSettings(db).conditions.languages, ['ru', 'en'], 'settings условия не меняет');
   assert.ok(!repo.getSettings(db).conditions.anyFormat.includes('PL'), 'предложение ничего не меняет');
 
-  conv = (await agent.sendMessage(deps, null, 'да')) as Conv;
+  conv = await agent.sendMessage(deps, null, 'да');
   last = conv.conversation.messages.at(-1)!;
   assert.ok(repo.getSettings(db).conditions.anyFormat.includes('PL'));
   await agent.undoEdit(deps, last.applied[0].editId!);
@@ -218,8 +217,7 @@ test('06 LR-03, 25 UC-11…UC-13: агент называет страны и р
     { reply: 'Добавить?', actions: [action('propose', 'region_edit', { region: 'страны Залива', country: 'Ирак', op: 'add' })] },
   ]);
   repo.updateSettings(db, { conditions: { ...EMPTY_CONDITIONS, languages: ['ru', 'en'] } });
-  type Conv = { conversation: { messages: { proposals: { detail: string }[]; applied: { editId: number | null }[]; errors: string[] }[] } };
-  let conv = (await agent.sendMessage(deps, null, 'ЕС и Сербия, без Франции; удалённо — Португалия и Залив')) as Conv;
+  let conv = await agent.sendMessage(deps, null, 'ЕС и Сербия, без Франции; удалённо — Португалия и Залив');
   assert.match(conv.conversation.messages.at(-1)!.proposals[0].detail, /в любом формате: — → ЕС \(25 из 27\), Сербия/);
   await agent.sendMessage(deps, null, 'да');
   let c = repo.getSettings(db).conditions;
@@ -228,12 +226,12 @@ test('06 LR-03, 25 UC-11…UC-13: агент называет страны и р
   assert.deepEqual(c.remoteOnly.length, 7, 'Португалия и шесть стран Залива');
   assert.deepEqual(c.regions, [{ region: 'gcc', list: 'remoteOnly' }, { region: 'eu', list: 'anyFormat' }]);
 
-  conv = (await agent.sendMessage(deps, null, 'и Атлантида')) as Conv;
+  conv = await agent.sendMessage(deps, null, 'и Атлантида');
   assert.match(conv.conversation.messages.at(-1)!.errors[0], /не знаю такой страны или региона: Атлантида/);
 
-  conv = (await agent.sendMessage(deps, null, 'почему в Заливе нет Ирака?')) as Conv;
+  conv = await agent.sendMessage(deps, null, 'почему в Заливе нет Ирака?');
   assert.match(conv.conversation.messages.at(-1)!.proposals[0].detail, /Регион «Страны Персидского залива» · \+ Ирак/);
-  conv = (await agent.sendMessage(deps, null, 'да')) as Conv;
+  conv = await agent.sendMessage(deps, null, 'да');
   c = repo.getSettings(db).conditions;
   assert.deepEqual(c.regionEdits, [{ region: 'gcc', country: 'IQ', op: 'add' }]);
   assert.ok(c.remoteOnly.includes('IQ'), 'добавленная в регион страна появилась в списке, где стоит его метка');

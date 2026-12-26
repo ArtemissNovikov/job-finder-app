@@ -9,11 +9,11 @@ import * as repo from '../src/server/repo.ts';
 import * as app from '../src/server/applications.ts';
 import * as interviews from '../src/server/interviews.ts';
 import { buildApp } from '../src/server/app.ts';
-import type { Worker } from '../src/server/worker.ts';
 import { RECHECK_STATUSES, VERDICTS, contactCompany, isPositiveVerdict, toVerdict, verdictOf, verdictStatus } from '../src/shared/types.ts';
 import type { AppState } from '../src/shared/types.ts';
 import { countOf, plural } from '../src/shared/text.ts';
 import { daysSince, ddmm, isoDate } from '../src/shared/time.ts';
+import { idleWorker } from './support.ts';
 
 // Правила, которые раньше были переписаны в нескольких местах, — теперь одни на сервер и интерфейс.
 
@@ -41,7 +41,14 @@ test('склонение по числу, дни, даты в поясе сои�
   // 22:30 UTC — в Москве уже следующий день.
   const late = new Date('2026-11-21T22:30:00Z');
   assert.deepEqual([isoDate(late, 'Europe/Moscow'), ddmm(late, 'Europe/Moscow'), isoDate(late, 'Europe/London')], ['2026-11-22', '22.11', '2026-11-21']);
-  const card = (company: string | null, agencyClient: string | null) => ({ row: { company }, details: { facts: { agencyClient } } }) as never;
+  const db = openDb(':memory:');
+  migrate(db);
+  const { row } = app.getCard(db, vacancy(db, 1, 'Acme'));
+  const facts = { language: null, roleType: null, grade: null, teamLeadRequired: null, workFormat: null, country: null, remoteRestriction: null, relocation: null, salary: null, publisher: null, contact: null };
+  const card = (company: string | null, agencyClient: string | null) => ({
+    row: { ...row, company },
+    details: { summary: null, facts: { ...facts, agencyClient }, mapProposals: [], model: null, effort: null, durationMs: null },
+  });
   assert.equal(contactCompany(card('Acme', 'Клиент')), 'Acme');
   assert.equal(contactCompany(card(null, 'Клиент')), 'Клиент');
 });
@@ -77,7 +84,7 @@ test('08 TP-5b: число «Календаря» — те же интервью
   const dir = mkdtempSync(join(tmpdir(), 'jf-counts-'));
   const server = buildApp({
     db,
-    worker: { wake: () => undefined } as unknown as Worker,
+    worker: idleWorker(db),
     sources: [],
     webDir: dir,
     proximityMapPath: join(dir, 'map.md'),
@@ -92,7 +99,7 @@ test('08 TP-5b: число «Календаря» — те же интервью
     onShutdown: () => undefined,
   });
   try {
-    const state = (await server.inject({ method: 'GET', url: '/api/state' })).json() as AppState;
+    const state = (await server.inject({ method: 'GET', url: '/api/state' })).json<AppState>();
     const list = interviews.upcoming(db);
     assert.deepEqual([state.counts.interviews, state.counts.interviewsPending], [list.next.length, list.pending.length]);
     assert.deepEqual([state.counts.interviews, state.counts.interviewsPending], [2, 1]);

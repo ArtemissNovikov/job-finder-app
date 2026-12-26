@@ -3,11 +3,12 @@
 import { readFileSync } from 'node:fs';
 import { ALL_DEMO, demoResume } from './data.ts';
 import { parseBank } from '../src/server/resume-bank.ts';
+import { isRecord, orNull, readable, record, strings, text } from '../src/shared/read.ts';
 import { demoReview, SLOW_MARK } from './transcript.ts';
 
 const args = process.argv.slice(2);
-const schema = JSON.parse(args[args.indexOf('--json-schema') + 1] ?? '{}') as { properties?: Record<string, unknown> };
-const has = (key: string) => !!schema.properties && key in schema.properties;
+const { properties } = record(JSON.parse(args[args.indexOf('--json-schema') + 1] ?? '{}'));
+const has = (key: string) => key in record(properties);
 
 let prompt = '';
 process.stdin.setEncoding('utf8');
@@ -27,15 +28,18 @@ if (has('requirements') && has('map_proposals')) {
   // Анализ (ADR 0004): номер записи карты — по слову из демо-данных в тексте карты в промпте.
   // Вердикта в ответе нет — приложение считает его по оценкам требований (06 MR-01).
   const demo = ALL_DEMO.find((d) => d.title === title);
-  if (demo?.then?.do === 'error') {
+  if (demo?.followUp?.do === 'error') {
     // Ошибка анализа (S-10): после трёх попыток вакансия во «Входящих» без вердикта.
     process.stdout.write(JSON.stringify({ is_error: true, result: 'демо: ошибка анализа' }));
     process.exit(0);
   }
   const mapLine = (word?: string) => {
     if (!word) return null;
-    const line = prompt.split('\n').find((l) => /^- \[\d+\]/.test(l) && l.toLowerCase().includes(word.toLowerCase()));
-    return line ? Number(/\[(\d+)\]/.exec(line)![1]) : null;
+    for (const line of prompt.split('\n')) {
+      const entry = /^- \[(\d+)\]/.exec(line);
+      if (entry && line.toLowerCase().includes(word.toLowerCase())) return Number(entry[1]);
+    }
+    return null;
   };
   output = {
     summary: demo?.summary ?? 'Демо-разбор.',
@@ -99,23 +103,27 @@ if (has('requirements') && has('map_proposals')) {
   const self = !/Ответь на последнюю реплику соискателя/.test(prompt);
   const confirmed = /приложение его уже записало/.test(prompt);
   const act = (op: string, type: string, params: unknown, proposal: number | null = null) => ({ op, type, proposal, summary: type, params_json: JSON.stringify(params) });
-  const role = JSON.parse(/<role>\s*(\{[\s\S]*?\})\s*<\/role>/.exec(system)?.[1] ?? '{}') as { roles?: { id: string; name: string; aliases: string[]; grades: Record<string, string> }[]; foreignProfessions?: string[]; memoRules?: string[] };
+  const role = record(JSON.parse(/<role>\s*(\{[\s\S]*?\})\s*<\/role>/.exec(system)?.[1] ?? '{}'));
+  const roles = readable(role.roles, (row) => (isRecord(row) ? row : null));
   const nums = (text: string) => [...text.matchAll(/\d+/g)].map((m) => Number(m[0]));
   const ADJACENT = { name: 'Product Owner', aliases: ['владелец продукта'], grades: { intern: 'не подходит', junior: 'подходит', middle: 'подходит', senior: 'не подходит', lead: 'не подходит' } };
   if (step === 'Роль') {
     if (confirmed) {
       output = { reply: 'По резюме вы могли бы претендовать ещё на одну роль. Какие добавить?\n1. Product Owner, до Middle — вели бэклог платёжного сервиса\nНазовите номера или скажите «не надо».', actions: [] };
-    } else if (self && !role.roles?.length) {
+    } else if (self && !roles.length) {
       output = { reply: 'По резюме предлагаю такую роль и грейды — строка появится в таблице после вашего «да». Какие грейды вы рассматриваете и какие похожие профессии не ваши? (демо макета: предложение одно и то же для любого резюме)', actions: [act('propose', 'role_set', { name: 'Бизнес- и системный аналитик', roles: [DEMO_ROLE_ROW], foreignProfessions: ['data analyst', 'devops-инженер'] })] };
     } else if (self) {
       output = { reply: 'Резюме заменено. Сверьте таблицу ролей с новым текстом: если роли и грейды те же — ничего менять не нужно.', actions: [] };
     } else if (/бер[уё]|первую|^1\b|добав/.test(said)) {
-      output = { reply: 'Добавил Product Owner до Middle — строка в таблице выше. Грейды можно включать и выключать галочками. Если всё верно — нажмите «Роль готова, дальше».', actions: [act('do', 'role_set', { roles: [...(role.roles ?? []), ADJACENT] })] };
+      output = { reply: 'Добавил Product Owner до Middle — строка в таблице выше. Грейды можно включать и выключать галочками. Если всё верно — нажмите «Роль готова, дальше».', actions: [act('do', 'role_set', { roles: [...roles, ADJACENT] })] };
     } else {
       output = { reply: 'Хорошо. Грейды включаются галочками в таблице; названия и условия правлю я с ваших слов. Если всё верно — нажмите «Роль готова, дальше».', actions: [] };
     }
   } else if (step === 'Опыт: что делали') {
-    const records = (/<records>\n([\s\S]*?)\n<\/records>/.exec(system)?.[1] ?? '').split('\n').map((l) => /^(\d+)\. \[[^\]]+\] (.+?)(?: — .*)?$/.exec(l)).filter(Boolean).map((m) => ({ n: Number(m![1]), subject: m![2] }));
+    const records = (/<records>\n([\s\S]*?)\n<\/records>/.exec(system)?.[1] ?? '').split('\n').flatMap((l) => {
+      const m = /^(\d+)\. \[[^\]]+\] (.+?)(?: — .*)?$/.exec(l);
+      return m ? [{ n: Number(m[1]), subject: m[2] }] : [];
+    });
     if (self && !records.length) {
       output = {
         reply: 'Это всё, что я нашёл в резюме. Всё верно? Шестое есть только в списке навыков: делали сами или только видели? (демо макета)',
@@ -132,9 +140,9 @@ if (has('requirements') && has('map_proposals')) {
     } else if (self) {
       output = { reply: 'Резюме заменено. Сверьте список: если чего-то не хватает или что-то лишнее — скажите по номерам.', actions: [] };
     } else {
-      const drop = /убер|удал|только видел/.test(said) ? nums(said).map((n) => records.find((r) => r.n === n)).filter(Boolean) : [];
+      const drop = /убер|удал|только видел/.test(said) ? nums(said).flatMap((n) => records.find((r) => r.n === n) ?? []) : [];
       const named = /шест|kafka/.test(said) && /видел|убер/.test(said) ? records.filter((r) => r.subject === 'Kafka') : [];
-      const gone = [...new Map([...drop, ...named].map((r) => [r!.subject, r!])).values()];
+      const gone = [...new Map([...drop, ...named].map((r) => [r.subject, r])).values()];
       output = gone.length
         ? { reply: `Убрал: ${gone.map((r) => r.subject).join(', ')}. Если список верен — нажмите «Список верен, дальше».`, actions: gone.map((r) => act('do', 'map_delete', { subject: r.subject })) }
         : { reply: 'Хорошо. Если список верен — нажмите «Список верен, дальше».', actions: [] };
@@ -166,23 +174,25 @@ if (has('requirements') && has('map_proposals')) {
         reply: 'Записал. «ЕС» развернул в страны, Францию убрал, Португалию записал в «Только удалённо» вместе со странами Залива. Гемблинг записал в особые правила. Удалёнка без привязки к стране подходит всегда. Что-то поправить? (демо макета: запись одна и та же для любого ответа)',
         actions: [
           act('do', 'conditions_set', { languages: ['ru', 'en'], anyFormat: { add: ['ЕС', 'Сербия'], remove: ['Франция'] }, remoteOnly: { add: ['Португалия', 'страны Залива'] } }),
-          act('do', 'role_set', { memoRules: [...(role.memoRules ?? []).filter((r) => !/гемблинг/.test(r)), 'гемблинг — не подходит'] }),
+          act('do', 'role_set', { memoRules: [...strings(role.memoRules).filter((r) => !/гемблинг/.test(r)), 'гемблинг — не подходит'] }),
         ],
       };
     }
   } else {
     // «Источники»: фильтры строит приложение из роли, грейдов и стран — на сайте источника человек ничего не настраивает.
     const connected = /LinkedIn: вход выполнен/.test(system);
-    const filters = JSON.parse(/<filters>\n(\[[\s\S]*?\])\n<\/filters>/.exec(system)?.[1] ?? '[]') as { id: string; title: string; state: string; numbers?: { found: number; kept: number } }[];
-    const first = role.roles?.[0]?.name ?? 'Бизнес- и системный аналитик';
+    const filters = readable(JSON.parse(/<filters>\n(\[[\s\S]*?\])\n<\/filters>/.exec(system)?.[1] ?? '[]'), (row) =>
+      isRecord(row) ? { id: text(row.id), title: text(row.title), state: text(row.state), numbers: isRecord(row.numbers) ? { found: Number(row.numbers.found), kept: Number(row.numbers.kept) } : null } : null,
+    );
+    const first = orNull(roles.at(0)?.name) ?? 'Бизнес- и системный аналитик';
     if (!connected) {
       output = { reply: 'Последний шаг — источники. Фильтр — это один поиск в источнике; по подходящим фильтрам приложение потом и будет искать вакансии. Подключите источник: войдите в LinkedIn или введите ключ hirify в таблице — и я предложу фильтры по вашим ролям, грейдам и странам.', actions: [] };
     } else if (confirmed) {
       output = { reply: 'Строки — в таблице, пока «не проверен». Нажмите «Проверить фильтры»: посмотрим, сколько вакансий по ним приходит.', actions: [] };
     } else if (/Проверка фильтров закончилась/.test(prompt)) {
-      const checked = filters.filter((f) => f.numbers);
-      const wide = checked.find((f) => f.numbers!.kept * 3 < f.numbers!.found);
-      output = { reply: `Проверил: ${checked.map((f) => `«${f.title}» — взято ${f.numbers!.kept} из ${f.numbers!.found}`).join('; ')}.${wide ? ` В «${wide.title}» много лишнего — можно сузить слова.` : ''} Что устраивает — отметьте «Подходит» или скажите мне.`, actions: [] };
+      const checked = filters.flatMap(({ title, numbers }) => (numbers ? [{ title, ...numbers }] : []));
+      const wide = checked.find((f) => f.kept * 3 < f.found);
+      output = { reply: `Проверил: ${checked.map((f) => `«${f.title}» — взято ${f.kept} из ${f.found}`).join('; ')}.${wide ? ` В «${wide.title}» много лишнего — можно сузить слова.` : ''} Что устраивает — отметьте «Подходит» или скажите мне.`, actions: [] };
     } else if (!filters.length && (self || /фильтр|предлож/.test(said))) {
       output = {
         reply: 'Вход в LinkedIn выполнен. По вашим ролям, грейдам и странам предлагаю такие фильтры:\n1. business analyst · Serbia — Сербия у вас «В любом формате»\n2. business analyst · European Union — один фильтр на весь ЕС вместо фильтра на каждую страну: быстрее проверять; вакансии из Франции попадут в выдачу, их отсеет оценка. Могу и по странам — скажите\n3. business analyst · Portugal · удалённо — Португалия у вас «Только удалённо»\n4. system analyst · Worldwide · удалённо\nСоздать все четыре? Можно поправить словами.',
@@ -210,16 +220,16 @@ if (has('requirements') && has('map_proposals')) {
   const replicas = lines.filter((l) => l.startsWith('[соискатель] ')).map((l) => l.slice(13));
   const said = (replicas.at(-1) ?? '').toLowerCase();
   const talk = replicas.join(' ').toLowerCase();
-  const role = JSON.parse(/<role>\s*(\{[\s\S]*?\})\s*<\/role>/.exec(system)?.[1] ?? '{}') as { memoRules?: string[] };
+  const memoRules = strings(record(JSON.parse(/<role>\s*(\{[\s\S]*?\})\s*<\/role>/.exec(system)?.[1] ?? '{}')).memoRules);
   const country = ['Польша', 'Литва', 'Латвия', 'Болгария', 'Сербия', 'Турция', 'Кипр', 'Армения'].find((c) => said.includes(c.toLowerCase().slice(0, 5)));
   const inVacancy = /<vacancy id="(\d+)">/.test(prompt);
-  const resumeRules = JSON.parse(/<resume_rules>\s*(\[[\s\S]*?\])\s*<\/resume_rules>/.exec(system)?.[1] ?? '[]') as string[];
+  const resumeRules = strings(JSON.parse(/<resume_rules>\s*(\[[\s\S]*?\])\s*<\/resume_rules>/.exec(system)?.[1] ?? '[]'));
   const propose = (type: string, summary: string, params: unknown) => ({ op: 'propose', type, proposal: null, summary, params_json: JSON.stringify(params) });
   if (/оформлени|как в (моём|моем) резюме|классическ|компакт|шрифт|заголовк/.test(said)) {
     // 19 RS-19: оформление — предложением; параметры — из описания резюме соискателя или «Классическое».
-    const design = JSON.parse(/<resume_design>\s*(\{[\s\S]*?\})\s*<\/resume_design>/.exec(system)?.[1] ?? 'null') as { style?: Record<string, unknown> } | null;
-    const own = /как в (моём|моем) резюме|моё|мое|как у меня/.test(said) && design?.style;
-    const params = own ? design!.style! : /классическ/.test(said) ? { preset: 'classic' } : /компакт/.test(said) ? { preset: 'compact' } : /шрифт/.test(said) ? { fontSize: 13.5 } : { accentColor: '#1f4e79' };
+    const design = record(JSON.parse(/<resume_design>\s*(\{[\s\S]*?\})\s*<\/resume_design>/.exec(system)?.[1] ?? '{}'));
+    const own = /как в (моём|моем) резюме|моё|мое|как у меня/.test(said) && isRecord(design.style);
+    const params = own ? design.style : /классическ/.test(said) ? { preset: 'classic' } : /компакт/.test(said) ? { preset: 'compact' } : /шрифт/.test(said) ? { fontSize: 13.5 } : { accentColor: '#1f4e79' };
     output = { reply: own ? 'Предлагаю собирать резюме в оформлении вашего файла — проверьте.' : 'Предлагаю так — проверьте.', actions: [propose('resume_style_set', 'Оформление', params)] };
   } else if (/^правил[оа] резюме[:\s]/.test(said.trim())) {
     // 19 RS-18: правило резюме — предложение, применяется после «Да».
@@ -238,7 +248,7 @@ if (has('requirements') && has('map_proposals')) {
   } else if (country && /не подходит/.test(said)) {
     // Две правки сразу: «Да» у каждой и «Да, всё» (ADR 0012, «„Да“ — без модели»).
     const what = /([^;.,]+) не подходит/.exec(said)?.[1]?.trim() ?? 'это';
-    output = { reply: 'Две правки — проверьте каждую.', actions: [propose('conditions_set', 'Условия', { anyFormat: { add: [country] } }), propose('role_set', 'Роль', { memoRules: [...(role.memoRules ?? []), `${what} — не подходит`] })] };
+    output = { reply: 'Две правки — проверьте каждую.', actions: [propose('conditions_set', 'Условия', { anyFormat: { add: [country] } }), propose('role_set', 'Роль', { memoRules: [...memoRules, `${what} — не подходит`] })] };
   } else if (country && /удал[её]нно|формат|не работа|стран/.test(said)) {
     // 06 CN-02: правка «Моих условий» — предложение, применяется после «Да».
     const remove = /убер|удали|исключ|не работа/.test(said);
@@ -251,7 +261,7 @@ if (has('requirements') && has('map_proposals')) {
     output = {
       reply: `Записываю в особые правила: «${what} — не подходит» — проверьте.${current ? ' Вердикт этой вакансии отметил как «Не подходит».' : ''}`,
       actions: [
-        { op: 'propose', type: 'role_set', proposal: null, summary: 'Роль', params_json: JSON.stringify({ memoRules: [...(role.memoRules ?? []), `${what} — не подходит`] }) },
+        { op: 'propose', type: 'role_set', proposal: null, summary: 'Роль', params_json: JSON.stringify({ memoRules: [...memoRules, `${what} — не подходит`] }) },
         ...(current ? [{ op: 'do', type: 'disagree', proposal: null, summary: 'Несогласие', params_json: JSON.stringify({ verdict: 'no', comment: `условие соискателя: ${what}` }) }] : []),
       ],
     };
@@ -266,7 +276,7 @@ if (has('requirements') && has('map_proposals')) {
     } else if (!minutes) {
       output = { reply: 'Сколько длится интервью? В сообщении не сказано.', actions: [] };
     } else {
-      const time = /(\d{1,2})[:.](\d{2})/.exec(talk) ?? /в (\d{1,2})/.exec(talk);
+      const time = /(\d{1,2})[:.](\d{2})/.exec(talk);
       const hour = time ? Number(time[1]) : 12;
       const min = time && time[2] ? time[2] : '00';
       const day = new Date(Date.now() + 2 * 86_400_000);

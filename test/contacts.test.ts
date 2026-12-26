@@ -12,10 +12,11 @@ import {
 } from '../src/server/contacts.ts';
 import { buildArgs } from '../src/server/analysis/claude.ts';
 import { companyBase, linkedinSearchLinks } from '../src/web/linkedin.ts';
+import { byText } from './support.ts';
 
 type RawPerson = Parameters<typeof validatePeople>[0][number];
 
-const person = (overrides: Record<string, unknown> = {}): RawPerson => ({
+const person = (overrides: RawPerson = {}): RawPerson => ({
   name: 'Анна Смирнова',
   role: 'IT Recruiter',
   priority: 2,
@@ -28,7 +29,7 @@ const person = (overrides: Record<string, unknown> = {}): RawPerson => ({
   source_url: 'https://www.google.com/search?q=acme+recruiter',
   confidence: 'medium',
   ...overrides,
-}) as RawPerson;
+});
 
 test('CR-09: без ссылки на источник человек отбрасывается, список — по приоритету BR-10', () => {
   const { people, dropped } = validatePeople([
@@ -97,12 +98,12 @@ test('CR-10: «Искать ещё» дополняет список — пре�
   assert.equal(cached.notes, 'второй');
   assert.equal(cached.companyLinkedinUrl, 'https://www.linkedin.com/company/acme', 'страница компании не теряется');
   assert.deepEqual(
-    cached.people.map((p) => [p.name, p.role, p.email]).sort(),
+    cached.people.map((p) => [p.name, p.role, p.email]).sort(byText),
     [
       ['Oleg K.', 'Senior IT Recruiter', null],
       ['Мария', 'IT Recruiter', null],
       ['Анна Смирнова', 'IT Recruiter', 'anna@acme.example'],
-    ].sort(),
+    ].sort(byText),
   );
 });
 

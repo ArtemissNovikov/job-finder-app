@@ -9,6 +9,7 @@ import { migrate, openDb } from '../src/server/db.ts';
 import * as repo from '../src/server/repo.ts';
 import * as agent from '../src/server/agent.ts';
 import { describeOps, planFilters, saveOps, sendOps } from '../src/server/filters.ts';
+import type { FilterInput, FilterOp } from '../src/server/filters.ts';
 import { ingest } from '../src/server/collector.ts';
 import { DEFAULT_SETTINGS } from '../src/shared/types.ts';
 import type { Settings } from '../src/shared/types.ts';
@@ -32,7 +33,11 @@ const ROLE = roleOf([
 ]);
 const LISTS = changeLists(DEFAULT_CONDITIONS, { anyFormat: { add: ['Сербия', 'ЕС'] }, remoteOnly: { add: ['Португалия'] } }).lists;
 const settingsOf = (filters: Filter[] = []): Settings => ({ ...DEFAULT_SETTINGS, role: ROLE, conditions: { ...DEFAULT_CONDITIONS, ...LISTS }, filters });
-const created = (s: Settings, inputs: unknown[], working = false) => planFilters(s, inputs as never[], working);
+const created = (s: Settings, inputs: FilterInput[], working = false) => planFilters(s, inputs, working);
+const createdFilter = (op: FilterOp): Filter => {
+  assert.ok(op.kind === 'create', 'фильтр создан');
+  return op.filter;
+};
 
 test('05 DS-09: фильтр LinkedIn строит приложение — роль, слова, место и формат; грейды — из роли; название строки', () => {
   const ops = created(settingsOf(), [
@@ -50,7 +55,7 @@ test('05 DS-09: фильтр LinkedIn строит приложение — ро
   assert.deepEqual([serbia.approved, serbia.enabled], [false, false], 'до конца настройки фильтр не отмечен и выключен');
   assert.deepEqual(created(settingsOf(), [{ source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия' }], true).map((o) => o.kind === 'create' && [o.filter.approved, o.filter.enabled]), [[true, true]], 'в работающем приложении — сразу включён');
   // Запрос к LinkedIn — из фильтра: слова, номер места, «удалённо».
-  assert.match(searchUrl({ keywords: world.keywords, geoId: world.geoId!, remote: world.remote }, 'r86400', 0), /keywords=sous%20chef&geoId=92000000&f_TPR=r86400&sortBy=DD&f_WT=2$/);
+  assert.match(searchUrl({ keywords: world.keywords, geoId: world.geoId, remote: world.remote }, 'r86400', 0), /keywords=sous%20chef&geoId=92000000&f_TPR=r86400&sortBy=DD&f_WT=2$/);
 });
 
 test('05 DS-09: уровень LinkedIn — Entry-level только роли с Intern или Junior; общий фильтр без уровня', () => {
@@ -120,9 +125,9 @@ test('05 DS-09: фильтр относится к нескольким роля
   assert.match(notes[2], /роли «Барista» нет в таблице ролей/);
   assert.match(notes[3], /нет в таблице ролей/);
   assert.equal(notes[4], '+ LinkedIn: cook · Junior · Serbia · Entry-level', 'Junior подходит одной из ролей — уровень можно');
-  const both = (ops[0] as { filter: Filter }).filter;
+  const both = createdFilter(ops[0]);
   assert.deepEqual(both.roleIds, [cook.id, chef.id], 'роли — в порядке таблицы, найдены по названию и «как ещё называют»');
-  assert.equal(levelHint(ROLE, both, [both, (ops[4] as { filter: Filter }).filter]), null);
+  assert.equal(levelHint(ROLE, both, [both, createdFilter(ops[4])]), null);
   assert.match(levelHint(ROLE, both, [both])!, /ролям «Line cook», «Sous chef» подходит младший грейд/);
   // Правка любой из ролей сбрасывает фильтр; удалённая роль из него убирается, фильтр остаётся за второй.
   const checked = () => true;
@@ -143,7 +148,7 @@ test('05 DS-09: фильтр относится к нескольким роля
 
 test('25 UC-14 AF-5, AF-6, EF-2 и риск 1: слова не из таблицы ролей, повтор, незнакомое место, место без номера', () => {
   const first = created(settingsOf(), [{ source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия' }]);
-  const s = settingsOf([(first[0] as { filter: Filter }).filter]);
+  const s = settingsOf([createdFilter(first[0])]);
   const ops = created(s, [
     { source: 'linkedin', role: 'Барista', keywords: 'barista', place: 'Сербия' },
     { source: 'linkedin', role: 'Line cook', keywords: 'Line Cook', place: 'Serbia' },
@@ -157,20 +162,20 @@ test('25 UC-14 AF-5, AF-6, EF-2 и риск 1: слова не из таблиц
   assert.match(notes[2], /не знаю места «Атлантида»/);
   assert.match(notes[3], /^\+ LinkedIn: line cook · Middle, Senior · North Korea \(номер места LinkedIn ещё не собран/);
   assert.match(notes[4], /у поиска hirify нет условий/);
-  const northKorea = (ops[3] as { filter: Filter }).filter;
+  const northKorea = createdFilter(ops[3]);
   assert.equal(northKorea.geoId, null);
   assert.equal(filterBlocked(northKorea, { linkedin: true, hirify: true }), 'номер места ещё не собран');
   assert.equal(filterBlocked({ ...northKorea, geoId: '1' }, { linkedin: false, hirify: true }), 'нет входа в LinkedIn');
 });
 
 test('25 FL-05: «!» по стране — по состоянию; отметка снимается один раз, поставленная заново остаётся', () => {
-  const base = (created(settingsOf(), [
+  const base = created(settingsOf(), [
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия', remote: false },
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Португалия', remote: false },
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Португалия', remote: true },
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Грузия', remote: false },
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'ЕС', remote: false },
-  ]) as { filter: Filter }[]).map((o) => ({ ...o.filter, approved: true }));
+  ]).map((o) => ({ ...createdFilter(o), approved: true }));
   assert.deepEqual(base.map((f) => countryMismatch(f, LISTS)), [null, 'Португалия у вас «Только удалённо», а фильтр не удалённый', null, 'Грузия — нет в ваших странах', null]);
   let { filters, unapproved } = syncCountryFlags(base, LISTS);
   assert.deepEqual(unapproved.map((f) => f.id), [base[1].id, base[3].id]);
@@ -190,11 +195,11 @@ test('25 FL-05: «!» по стране — по состоянию; отмет�
 });
 
 test('25 FL-05: правка роли или грейда сбрасывает фильтры этой роли; чужие профессии и другая роль — нет; удалённая роль', () => {
-  const made = (created(settingsOf(), [
+  const made = created(settingsOf(), [
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия' },
     { source: 'linkedin', role: 'Sous chef', keywords: 'sous chef', place: 'Сербия' },
     { source: 'linkedin', role: 'Line cook', keywords: 'cook', place: 'ЕС' },
-  ]) as { filter: Filter }[]).map((o) => o.filter);
+  ]).map(createdFilter);
   const filters = [{ ...made[0], approved: true }, { ...made[1], approved: true }, made[2]];
   const checked = (id: string) => id === made[2].id;
   const grade: Role = { ...ROLE, roles: ROLE.roles.map((r) => (r.name === 'Line cook' ? { ...r, grades: { ...r.grades, junior: { fits: true, condition: '' } } } : r)) };
@@ -243,7 +248,6 @@ function agentSetup(replies: unknown[]) {
   return { db, deps, prompts };
 }
 const action = (op: string, type: string, params: unknown, proposal: number | null = null) => ({ op, type, proposal, summary: type, params_json: JSON.stringify(params) });
-type Conv = { conversation: { messages: { proposals: { detail: string }[]; applied: { editId: number | null; summary: string }[]; errors: string[] }[] } };
 
 test('25 UC-14, UC-18: фильтры создаёт и меняет агент после «да»; правка роли агентом сбрасывает её фильтры; всё отменяется', async () => {
   const { db, deps, prompts } = agentSetup([
@@ -255,25 +259,25 @@ test('25 UC-14, UC-18: фильтры создаёт и меняет агент 
     { reply: 'Отмечаю.', actions: [action('do', 'filter_approve', { ids: ['f1'], approved: true })] },
     { reply: 'Добавляю грейд.', actions: [action('propose', 'role_set', { roles: [{ id: ROLE.roles[0].id, name: 'Line cook', aliases: ['cook'], grades: { intern: false, junior: true, middle: true, senior: true, lead: false } }, { ...ROLE.roles[1] }] })] },
   ]);
-  let conv = (await agent.sendMessage(deps, null, 'какие фильтры LinkedIn нужны?')) as Conv;
+  let conv = await agent.sendMessage(deps, null, 'какие фильтры LinkedIn нужны?');
   assert.match(prompts[0], /<filters>\nфильтров нет\n<\/filters>/);
   assert.match(prompts[0], /никогда не проси у него ссылку или адрес поиска/);
   assert.match(prompts[0], /LinkedIn — регионы одним фильтром: ЕС, EMEA/);
   assert.match(conv.conversation.messages.at(-1)!.proposals[0].detail, /Фильтры · \+ LinkedIn: line cook · Middle, Senior · Serbia \| \+ LinkedIn: line cook · Middle, Senior · Georgia/);
   assert.deepEqual(repo.getSettings(db).filters, [], 'предложение ничего не создаёт');
-  conv = (await agent.sendMessage(deps, null, 'да')) as Conv;
+  conv = await agent.sendMessage(deps, null, 'да');
   let filters = repo.getSettings(db).filters;
   assert.deepEqual(filters.map((f) => [f.id, f.roleIds[0], f.approved, f.enabled, f.countryFlagged]), [['f1', ROLE.roles[0].id, false, false, false], ['f2', ROLE.roles[0].id, false, false, true]], 'Грузии нет в списках — у фильтра сразу «!»');
 
   await agent.sendMessage(deps, null, 'первый — просто cook, второй убери');
   assert.match(prompts[1], /"id":"f2".*"notes":\["! Грузия — нет в ваших странах"/);
-  conv = (await agent.sendMessage(deps, null, 'да')) as Conv;
+  conv = await agent.sendMessage(deps, null, 'да');
   const changed = conv.conversation.messages.at(-1)!.applied[0].editId!;
   filters = repo.getSettings(db).filters;
   assert.deepEqual(filters.map((f) => [f.id, f.keywords]), [['f1', 'cook']], 'изменённый фильтр — та же строка; удалённого нет');
 
   // Отметить можно только проверенный фильтр: чисел нет — отказ; есть — отметка ставится сразу, без «да».
-  conv = (await agent.sendMessage(deps, null, 'первый подходит')) as Conv;
+  conv = await agent.sendMessage(deps, null, 'первый подходит');
   assert.match(conv.conversation.messages.at(-1)!.errors[0], /ещё не проверены/);
   repo.updateSettings(db, { filters: filters.map((f) => ({ ...f, approved: true })) });
 
@@ -323,7 +327,7 @@ test('25 ER-HIR-05: поиск hirify не создался — строки н�
   const ops = planFilters(repo.getSettings(db), [
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия' },
     { source: 'hirify', role: 'Line cook', keywords: 'повар', place: '', remote: true, criteria: { remote: true } },
-  ] as never[], false);
+  ], false);
   const { done, failed } = await sendOps(db, ops, async () => null);
   const { after } = saveOps(db, done);
   assert.deepEqual(after.map((f) => f.source), ['linkedin']);

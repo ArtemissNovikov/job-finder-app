@@ -8,6 +8,7 @@ import type { Filter, FilterPlace, FilterSource } from '../shared/filters.ts';
 import { linkedinGeoId } from '../shared/linkedin-places.ts';
 import type { Role, RoleRow } from '../shared/role.ts';
 import type { Settings } from '../shared/types.ts';
+import { isRecord } from '../shared/read.ts';
 
 export function connectedSources(db: Db): Record<FilterSource, boolean> {
   return { linkedin: repo.getSettings(db).linkedinLoggedIn, hirify: hasSecret(db, HIRIFY_SECRET) };
@@ -113,7 +114,7 @@ export function planFilters(settings: Settings, inputs: FilterInput[], working: 
       }
       roleIds = settings.role.roles.filter((r) => rows.includes(r)).map((r) => r.id);
     }
-    let place = existing?.place ?? ({ kind: 'anywhere' } as FilterPlace);
+    let place: FilterPlace = existing?.place ?? { kind: 'anywhere' };
     if (input.place !== undefined || !existing) {
       const parsed = parsePlace(input.place);
       if (!parsed) {
@@ -123,7 +124,7 @@ export function planFilters(settings: Settings, inputs: FilterInput[], working: 
       place = parsed;
     }
     const remote = typeof input.remote === 'boolean' ? input.remote : (existing?.remote ?? false);
-    const criteria = input.criteria && typeof input.criteria === 'object' ? (input.criteria as Record<string, unknown>) : (existing?.feed?.criteria ?? null);
+    const criteria = isRecord(input.criteria) ? input.criteria : (existing?.feed?.criteria ?? null);
     if (source === 'hirify' && !criteria) {
       ops.push({ kind: 'skip', note: `«${keywords}»: у поиска hirify нет условий (criteria)` });
       continue;

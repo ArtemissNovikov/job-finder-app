@@ -3,7 +3,7 @@ import type { InterviewFields } from '../../interviews.ts';
 import * as repo from '../../repo.ts';
 import { numberOrNull, oneOf, orNull, record } from '../../../shared/read.ts';
 import { dayTimeRu, hhmm, isTimeZone, parseLocal, zoneLabel } from '../../../shared/time.ts';
-import { INTERVIEW_STAGES, STAGE_STATUS, STATUS_LABEL, stageLabel } from '../../../shared/types.ts';
+import { INTERVIEW_OUTCOMES, INTERVIEW_STAGES, STAGE_STATUS, STATUS_LABEL, stageLabel } from '../../../shared/types.ts';
 import { ActionFailure, defineAction, messageOf, optStr, str } from '../action.ts';
 import type { Context, Params } from '../action.ts';
 import { ownFields, undoStatus } from '../undo.ts';
@@ -59,7 +59,7 @@ function storedFields(value: unknown): InterviewFields | null {
     employerTz: i.employerTz,
     link: orNull(i.link),
     inCalendar: i.inCalendar === true,
-    outcome: oneOf(['next', 'declined'], i.outcome),
+    outcome: oneOf(INTERVIEW_OUTCOMES, i.outcome),
   };
 }
 

@@ -151,8 +151,7 @@ test('RL-02: роль меняет только агент — предложе�
       return { kind: 'ok', stdout: JSON.stringify({ structured_output: replies.shift() }) };
     },
   };
-  type Conv = { conversation: { messages: { proposals: { detail: string }[]; applied: { editId: number | null }[] }[] } };
-  let conv = (await agent.sendMessage(deps, null, 'Ищу ещё Delivery Manager, джунов тоже беру')) as Conv;
+  let conv = await agent.sendMessage(deps, null, 'Ищу ещё Delivery Manager, джунов тоже беру');
   assert.ok(prompts[0].includes('<role>'), 'агент видит роль');
   assert.match(prompts[0], /"lead":"не подходит, если обязательно управление людьми"/, 'ячейки агент видит словами');
   assert.doesNotMatch(/<role>[\s\S]*<\/role>/.exec(prompts[0])![0], /targetTitles|stopTitles/, 'прежних списков названий агент не видит');
@@ -165,7 +164,7 @@ test('RL-02: роль меняет только агент — предложе�
   assert.doesNotMatch(last.proposals[0].detail, /Product Owner/, 'неизменённая строка в предложении не показывается (RL-02)');
   assert.deepEqual(repo.getSettings(db).role, ROLE, 'предложение ничего не меняет');
 
-  conv = (await agent.sendMessage(deps, null, 'да')) as Conv;
+  conv = await agent.sendMessage(deps, null, 'да');
   last = conv.conversation.messages.at(-1)!;
   const saved = repo.getSettings(db).role;
   assert.deepEqual(saved.roles.map((r) => r.name), ['Бизнес- и системный аналитик', 'Product Owner', 'Delivery Manager']);
@@ -223,14 +222,13 @@ test('16 MS-02: правила сообщений меняет только аг
       return { kind: 'ok', stdout: JSON.stringify({ structured_output: replies.shift() }) };
     },
   };
-  type Conv = { conversation: { messages: { proposals: { detail: string }[]; applied: { editId: number | null }[] }[] } };
-  let conv = (await agent.sendMessage(deps, null, 'Не упоминай трекеры задач в письмах')) as Conv;
+  let conv = await agent.sendMessage(deps, null, 'Не упоминай трекеры задач в письмах');
   assert.ok(prompts[0].includes('<message_rules>'), 'агент видит правила сообщений');
   let last = conv.conversation.messages.at(-1)!;
   assert.equal(last.proposals[0].detail, 'Правила сообщений · + «Не упоминать трекеры задач»', '«сразу» стало предложением');
   assert.equal(repo.getSettings(db).messageRules.length, 1, 'предложение ничего не меняет');
 
-  conv = (await agent.sendMessage(deps, null, 'да')) as Conv;
+  conv = await agent.sendMessage(deps, null, 'да');
   last = conv.conversation.messages.at(-1)!;
   assert.equal(repo.getSettings(db).messageRules.length, 2);
   await agent.undoEdit(deps, last.applied[0].editId!);

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { cleanEnv, cleanSystemPrompts, quoteInVacancy, readStructured, runClaude } from '../src/server/analysis/claude.ts';
 import { createPrefilter } from '../src/server/analysis/prefilter.ts';
+import { record } from '../src/shared/read.ts';
 import { DEFAULT_SETTINGS } from '../src/shared/types.ts';
 
 // Вызов `claude -p` (07): признак лимита, проверка цитаты, файл системной инструкции.
@@ -48,7 +49,7 @@ process.stdin.on('end', () => process.stdout.write(JSON.stringify({ is_error: fa
     const runs = await Promise.all([call('первая инструкция'), call('вторая инструкция')]);
     const seen = runs.map((r) => {
       const read = r.kind === 'ok' ? readStructured(r.stdout) : r;
-      return read.kind === 'ok' ? (read.output as { system: string }).system : read.kind;
+      return read.kind === 'ok' ? record(read.output).system : read.kind;
     });
     assert.deepEqual(seen, ['первая инструкция', 'вторая инструкция'], 'параллельные вызовы не путают инструкции');
   } finally {

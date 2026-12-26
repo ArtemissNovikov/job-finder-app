@@ -1,6 +1,5 @@
 import { configPaths } from '../config.ts';
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 import type { BrowserContext, Page } from '@playwright/test';
 import type { Db } from '../db.ts';
 import type { LinkedinState } from '../../shared/types.ts';
@@ -102,7 +101,7 @@ export function createLinkedinSource(db: Db): LinkedinSource {
       if (busy) throw new Error('сбор LinkedIn уже идёт');
       const settings = getSettings(db);
       const on = settings.filters.filter((f) => f.source === 'linkedin' && f.enabled);
-      const searches: LinkedinSearchQuery[] = on.filter((f) => f.geoId).map((f) => ({ label: filterTitle(settings.role, f), keywords: f.keywords, geoId: f.geoId!, remote: f.remote, level: f.level }));
+      const searches: LinkedinSearchQuery[] = on.flatMap((f) => (f.geoId ? [{ label: filterTitle(settings.role, f), keywords: f.keywords, geoId: f.geoId, remote: f.remote, level: f.level }] : []));
       if (on.length > searches.length) log('info', `LinkedIn: фильтров без номера места — ${on.length - searches.length}, по ним сбор не идёт`);
       if (searches.length === 0) throw new Error(on.length ? 'у включённых фильтров LinkedIn ещё не собран номер места' : 'нет включённых фильтров LinkedIn — попросите агента добавить фильтр');
       const last = lastSourceSuccessAt(db, 'linkedin');

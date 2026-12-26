@@ -207,7 +207,7 @@ export function demoReview(transcript: string, stories: string[]) {
     if (q.mine === true || a.mine === false || !q.text.includes('?')) continue;
     if (q.text.length < 25 || /вопросы ко мне|есть ли у вас вопросы|удобно\?/i.test(q.text)) continue;
     const grade = a.text.length > 220 ? 'strong' : a.text.length > 110 ? 'ok' : 'weak';
-    const sentence = (q.text.match(/[^.!?]+\?/g) ?? [q.text]).at(-1)!.trim().replace(/\?$/, '');
+    const sentence = (q.text.match(/[^.!?]+\?/g)?.at(-1) ?? q.text).trim().replace(/\?$/, '');
     questions.push({
       question: sentence.length > 90 ? `${sentence.slice(0, 90)}…` : sentence,
       q_turn: q.n,

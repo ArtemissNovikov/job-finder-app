@@ -9,6 +9,7 @@ import type { TitleScreen } from '../src/server/analysis/title-screen.ts';
 import type { FilterPreview, SourceModule } from '../src/server/sources/types.ts';
 import { DEFAULT_ROLE, sanitizeRole, withRoleIds } from '../src/shared/role.ts';
 import type { Filter } from '../src/shared/filters.ts';
+import { byText } from './support.ts';
 
 const role = (() => {
   const r = { ...DEFAULT_ROLE, ...sanitizeRole({ roles: [{ name: 'Line cook', grades: { intern: false, junior: false, middle: true, senior: true, lead: true } }], foreignProfessions: ['pastry chef'] }) };
@@ -73,7 +74,7 @@ test('25 UC-16: проверка — числа по каждому фильтр
   assert.equal(check.numbers('ok'), null);
   // В базу проверка ничего не пишет.
   for (const table of ['vacancies', 'publications', 'source_seen', 'title_decisions', 'jobs']) {
-    assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n, 0, table);
+    assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n, 0, table);
   }
   assert.deepEqual(check.pending(), [], 'проверенные заново не проверяются');
   assert.equal(check.start(() => undefined), false);
@@ -84,7 +85,7 @@ test('25 ER-CHK-01, ER-CHK-02, ER-MOD-07: сбой одного источник
   repo.updateSettings(db, { filters: [filter('a', 'linkedin'), filter('b', 'linkedin'), filter('c', 'linkedin'), filter('h', 'hirify'), filter('e', 'hirify')] });
   let summary = await run();
   assert.deepEqual(summary.checked.map((f) => f.id).sort(), ['a', 'h']);
-  assert.deepEqual(summary.failed.map((x) => [x.filter.id, x.reason]).sort(), [['b', 'linkedin просит войти заново'], ['c', 'linkedin просит войти заново'], ['e', 'hirify не ответил']]);
+  assert.deepEqual(summary.failed.map((x) => [x.filter.id, x.reason]).sort(byText), [['b', 'linkedin просит войти заново'], ['c', 'linkedin просит войти заново'], ['e', 'hirify не ответил']]);
   assert.deepEqual(Object.keys(check.state().rows).sort(), ['a', 'h']);
   assert.equal(check.state().errors.b, 'linkedin просит войти заново');
   assert.equal(check.state().running, false, 'запрет правок снят после сбоя (ER-CHK-04)');

@@ -6,6 +6,7 @@ import type { ReviewBrief, ReviewNote, ReviewView, Turn } from '../shared/review
 import { GRADE_LABEL, dateFromName, decodeText } from '../shared/review.ts';
 import { zonedParts } from '../shared/time.ts';
 import { countOf } from '../shared/text.ts';
+import { oneOf } from '../shared/read.ts';
 import { api } from './api.ts';
 import { CalendarActions, when } from './Calendar.tsx';
 
@@ -90,7 +91,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
     setOver(false);
     const file = e.dataTransfer.files[0];
     if (!file || state === 'running') return;
-    run(async () => {
+    void run(async () => {
       const read = await readFile(file);
       await api.uploadTranscript(i.id, read.fileName, read.text);
     });
@@ -193,11 +194,11 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
           </div>
         </>
       )}
-      {state === 'ready' && (
+      {state === 'ready' && brief && (
         <>
           <div className="small">
-            {countOf(brief!.questions, 'вопрос', 'вопроса', 'вопросов')} ·{' '}
-            {brief!.weak ? <span className="grade-text weak">{countOf(brief!.weak, 'слабый ответ', 'слабых ответа', 'слабых ответов')}</span> : 'слабых ответов нет'}
+            {countOf(brief.questions, 'вопрос', 'вопроса', 'вопросов')} ·{' '}
+            {brief.weak ? <span className="grade-text weak">{countOf(brief.weak, 'слабый ответ', 'слабых ответа', 'слабых ответов')}</span> : 'слабых ответов нет'}
             <span className="muted">{loose}</span>
           </div>
           <div className="row-gap small">
@@ -284,7 +285,7 @@ function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number
       <div className="row-gap small">
         <label>
           Этап{' '}
-          <select value={stage} onChange={(e) => setStage(e.target.value as InterviewStage)}>
+          <select value={stage} onChange={(e) => setStage(oneOf(INTERVIEW_STAGES, e.target.value) ?? stage)}>
             {INTERVIEW_STAGES.map((s) => (
               <option key={s} value={s}>
                 {INTERVIEW_STAGE_LABEL[s]}
@@ -339,7 +340,7 @@ export function CardInterviews({ card, settings, version, onChanged, onOpenRevie
   shown.current = vacancyId;
   const load = () => api.reviews(vacancyId).then((list) => shown.current === vacancyId && setBriefs(list), () => undefined);
   useEffect(() => {
-    load();
+    void load();
   }, [vacancyId, version, card.interviews.length]);
   useEffect(() => setProblem(null), [vacancyId]);
 
@@ -398,7 +399,7 @@ function jump(id: string): void {
   el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   el.classList.remove('flash');
   // Перезапуск анимации подсветки.
-  void el.offsetWidth;
+  el.getBoundingClientRect();
   el.classList.add('flash');
 }
 
@@ -425,7 +426,7 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
       (e) => shown.current === i.id && setError(e instanceof Error ? e.message : String(e)),
     );
   useEffect(() => {
-    load();
+    void load();
   }, [i.id, version]);
 
   const title = interviewTitle(i);
@@ -452,7 +453,7 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-    load();
+    void load();
     onChanged();
   };
 
@@ -461,16 +462,16 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
       <section className="review-notes">
         <h3>{heading}</h3>
         <ul>
-          {list.map((note, k) => (
+          {list.map(({ text, turn }, k) => (
             <li key={k}>
-              {note.text}{' '}
-              {note.turn && (
-                <button className="link small" onClick={() => toTurn(note.turn!)}>
+              {text}{' '}
+              {turn && (
+                <button className="link small" onClick={() => toTurn(turn)}>
                   ↓ к месту
                 </button>
               )}{' '}
               {agent && (
-                <button className="link small" onClick={() => onChat(`Из интервью (${title}) — в профиль: ${note.text} `)}>
+                <button className="link small" onClick={() => onChat(`Из интервью (${title}) — в профиль: ${text} `)}>
                   Агенту
                 </button>
               )}
@@ -526,6 +527,7 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
       );
       questions.forEach((q, k) => {
         if (q.aTo !== t.n) return;
+        const { qTurn } = q;
         out.push(
           <div key={`q-${k}`} id={`remark-${k + 1}`} className={`remark ${q.grade}`}>
             <div className="remark-head">
@@ -554,8 +556,8 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
               <button className="link" onClick={() => onChat(`Не согласен с замечанием к вопросу ${k + 1} «${q.question}» (${title}): `)}>
                 Не согласен
               </button>
-              {q.qTurn && (
-                <button className="link" onClick={() => toTurn(q.qTurn!)}>
+              {qTurn && (
+                <button className="link" onClick={() => toTurn(qTurn)}>
                   ↑ к вопросу
                 </button>
               )}

@@ -12,6 +12,7 @@ import type { SourceModule, TitleCard } from '../src/server/sources/types.ts';
 import { planReads, toTitleCard } from '../src/server/sources/hirify.ts';
 import { DEFAULT_ROLE, sanitizeRole, withRole } from '../src/shared/role.ts';
 import type { Role } from '../src/shared/role.ts';
+import { byText } from './support.ts';
 
 const RULES = readFileSync(join(import.meta.dirname, '..', 'rules', 'vacancy.md'), 'utf8');
 const ROLE: Role = { ...DEFAULT_ROLE, ...sanitizeRole(JSON.parse(readFileSync(join(import.meta.dirname, '..', 'prototype', 'profile', 'role.json'), 'utf8'))) };
@@ -83,7 +84,7 @@ test('06 TR-04, TR-08, TR-09: один вызов на новые карточк
   assert.equal(dropped, 2);
   assert.deepEqual([repo.isSeen(db, 'linkedin', '1'), repo.isSeen(db, 'linkedin', '2'), repo.isSeen(db, 'linkedin', '3')], [false, true, true]);
   assert.deepEqual(
-    repo.listTitleDropped(db).map((r) => [r.externalId, r.title, r.company, r.url, r.decision, r.role, r.grade]).sort(),
+    repo.listTitleDropped(db).map((r) => [r.externalId, r.title, r.company, r.url, r.decision, r.role, r.grade]).sort(byText),
     [
       ['2', 'Data Analyst', 'Co 2', 'https://example.com/2', 'drop_role', null, null],
       ['3', 'Junior Business Analyst', 'Co 3', 'https://example.com/3', 'drop_grade', 'Бизнес- и системный аналитик', 'Junior'],

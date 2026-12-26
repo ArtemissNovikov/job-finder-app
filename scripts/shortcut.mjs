@@ -10,12 +10,16 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-/** Строка в одинарных кавычках для sh. */
+/** Строка в одинарных кавычках для sh.
+ * @param {string} s */
 export const shQuote = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
-/** Строка в двойных кавычках для AppleScript. */
+/** Строка в двойных кавычках для AppleScript.
+ * @param {string} s */
 export const asQuote = (s) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
-/** AppleScript приложения: запустить лаунчер; вывод — в никуда, иначе Finder ждёт его. */
+/** AppleScript приложения: запустить лаунчер; вывод — в никуда, иначе Finder ждёт его.
+ * @param {string} node
+ * @param {string} launcher */
 export function appleScript(node, launcher) {
   return `do shell script ${asQuote(`${shQuote(node)} ${shQuote(launcher)} > /dev/null 2>&1`)}`;
 }

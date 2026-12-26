@@ -1,4 +1,5 @@
 import type { Filter } from '../../shared/filters.ts';
+import type { LinkedinState } from '../../shared/types.ts';
 
 // Интерфейс модуля источника (NFR-13, C-08): каждый источник — отдельный модуль,
 // новый подключается добавлением в реестр, без правки сборщика.
@@ -47,6 +48,9 @@ export interface SourceModule {
   fetch(context: FetchContext): Promise<RawPublication[]>;
   prefilter?: boolean;
   needsLogin?(): boolean;
+  /** Вход в окне приложения — у LinkedIn. */
+  state?(): LinkedinState;
+  openLoginWindow?(onLoggedIn: () => void): Promise<void>;
   probe?(): Promise<string>;
   /**
    * Проверка фильтров (25 UC-16): выдача каждого фильтра карточками — без страниц вакансий, без «виденных». По каждому

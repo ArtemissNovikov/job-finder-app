@@ -29,7 +29,7 @@ function analyzed(db: ReturnType<typeof freshDb>, n: number, verdict: Verdict, c
 }
 
 const status = (db: ReturnType<typeof freshDb>, id: number) =>
-  ({ ...(db.prepare('SELECT status, status_owner FROM vacancies WHERE id = ?').get(id) as { status: string; status_owner: string }) });
+  ({ ...db.prepare('SELECT status, status_owner FROM vacancies WHERE id = ?').get(id) });
 
 test('пропуск и отмена: статус соискателя, затем возврат к системному (ST-01)', () => {
   const db = freshDb();

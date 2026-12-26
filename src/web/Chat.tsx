@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { AgentProposal, ChatMessage, Conversation, VacancyStatus, Verdict } from '../shared/types.ts';
 import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
-import { disagreeText } from './common.tsx';
+import { oneOf } from '../shared/read.ts';
+import { RESUME_LANGS } from '../shared/resume.ts';
+import { disagreeText, keysOf } from './common.tsx';
 import { ACTIVE_STATUSES, isPositiveVerdict } from '../shared/types.ts';
 import { ProposalList, awaitingOf } from './Proposals.tsx';
 import { api } from './api.ts';
@@ -139,7 +141,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       const ms = Date.now() - started;
       setElapsed(ms);
       setLevels((list) => [...list.slice(-(WAVE_BARS - 1)), r.level()]);
-      if (ms >= MAX_RECORD_MS) stopRecording();
+      if (ms >= MAX_RECORD_MS) void stopRecording();
     }, 80);
   };
 
@@ -261,7 +263,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                send();
+                void send();
               }
             }}
           />
@@ -307,6 +309,7 @@ interface MessageProps {
 function Message({ message: m, awaiting, busy, onYes, onUndo, onRecheck }: MessageProps) {
   if (m.role === 'user') return <div className="msg user">{m.text}</div>;
   if (m.role === 'app') return <div className="msg app warn-text small">{m.text}</div>;
+  const { recheck } = m;
   return (
     <div className="msg agent">
       <div className="msg-text">{m.text}</div>
@@ -316,14 +319,14 @@ function Message({ message: m, awaiting, busy, onYes, onUndo, onRecheck }: Messa
           <ProposalList proposals={m.proposals} awaiting={awaiting} busy={busy} onYes={onYes} />
         </div>
       )}
-      {m.applied.map((a, i) => (
-        <div key={i} className={a.undone ? 'applied undone' : 'applied'}>
-          {a.undone ? 'Отменено: ' : '✓ Применено: '}
-          {a.summary}
-          {a.editId !== null && !a.undone && (
+      {m.applied.map(({ editId, summary, undone }, i) => (
+        <div key={i} className={undone ? 'applied undone' : 'applied'}>
+          {undone ? 'Отменено: ' : '✓ Применено: '}
+          {summary}
+          {editId !== null && !undone && (
             <>
               {' · '}
-              <button className="link" onClick={() => onUndo(a.editId!)}>
+              <button className="link" onClick={() => onUndo(editId)}>
                 Отменить
               </button>
             </>
@@ -335,11 +338,11 @@ function Message({ message: m, awaiting, busy, onYes, onUndo, onRecheck }: Messa
           Не выполнено: {e}
         </div>
       ))}
-      {m.recheck && (
+      {recheck && (
         <div className="recheck small">
-          {m.recheck.text}.{' '}
-          <button className="link" onClick={() => onRecheck(m.recheck!.vacancyIds)}>
-            Перепроверить ({m.recheck.vacancyIds.length})
+          {recheck.text}.{' '}
+          <button className="link" onClick={() => onRecheck(recheck.vacancyIds)}>
+            Перепроверить ({recheck.vacancyIds.length})
           </button>
         </div>
       )}
@@ -364,7 +367,7 @@ function ResumeContactsForm({ upload, busy, onSend, onCancel }: { upload: Resume
       <div className="small">
         <b>{upload.fileName}</b> — {upload.chars} символов. Контакты из резюме пойдут в шапку резюме, а агенту текст уйдёт без них. Проверьте, что нашлось, и допишите, если чего-то нет:
       </div>
-      {(Object.keys(CONTACT_LABEL) as (keyof ResumeContacts)[]).map((key) => (
+      {keysOf(CONTACT_LABEL).map((key) => (
         <label key={key} className="small">
           {CONTACT_LABEL[key]}
           <input value={contacts[key]} placeholder="не нашлось" onChange={(e) => setContacts({ ...contacts, [key]: e.target.value })} />
@@ -372,7 +375,7 @@ function ResumeContactsForm({ upload, busy, onSend, onCancel }: { upload: Resume
       ))}
       <label className="small">
         Язык резюме
-        <select value={lang} onChange={(e) => setLang(e.target.value as 'en' | 'ru')}>
+        <select value={lang} onChange={(e) => setLang(oneOf(RESUME_LANGS, e.target.value) ?? lang)}>
           <option value="en">английский</option>
           <option value="ru">русский</option>
         </select>
@@ -411,7 +414,7 @@ function HistoryMeter({ conversation, onClear }: { conversation: Conversation; o
 const WAVE_BARS = 60;
 
 function Wave({ levels }: { levels: number[] }) {
-  const bars = [...Array(Math.max(0, WAVE_BARS - levels.length)).fill(0), ...levels];
+  const bars = [...Array.from({ length: Math.max(0, WAVE_BARS - levels.length) }, () => 0), ...levels];
   return (
     <div className="wave" aria-label="Громкость записи">
       {bars.map((v, i) => (

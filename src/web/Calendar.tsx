@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Interview, Settings } from '../shared/types.ts';
 import { interviewTitle, stageLabel } from '../shared/types.ts';
 import { TIME_ZONES, dayMonthRu, dayTimeRu, hhmm, zoneLabel, zonedParts, zonedToUtc } from '../shared/time.ts';
+import { oneOf } from '../shared/read.ts';
 import { api } from './api.ts';
 import type { ToastData } from './common.tsx';
 
@@ -9,6 +10,7 @@ const DAY_MS = 86_400_000;
 const GRID_FROM = 9;
 const GRID_TO = 20;
 const HOUR_PX = 44;
+const SLOT_LANGS = ['en', 'ru'] as const;
 const WEEKDAYS = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 const WEEKDAYS_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -154,7 +156,7 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
       (e) => setError(String(e)),
     );
   useEffect(() => {
-    load();
+    void load();
   }, [version]);
 
   const all = data?.interviews ?? [];
@@ -181,13 +183,13 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
     try {
       await api.interviewOutcome(i.id, value);
       onChanged();
-      load();
+      void load();
       onToast({
         text: value === 'declined' ? `${i.company ?? i.title}: отказ` : `${i.company ?? i.title}: интервью прошло`,
         undo: async () => {
           await api.undoInterviewOutcome(i.id);
           onChanged();
-          load();
+          void load();
         },
       });
     } catch (e) {
@@ -288,7 +290,7 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
                 </option>
               ))}
             </select>
-            <select value={lang} onChange={(e) => (setLang(e.target.value as 'en' | 'ru'), setCopied(false))}>
+            <select value={lang} onChange={(e) => (setLang(oneOf(SLOT_LANGS, e.target.value) ?? lang), setCopied(false))}>
               <option value="en">English</option>
               <option value="ru">Русский</option>
             </select>

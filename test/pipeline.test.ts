@@ -10,6 +10,7 @@ import type { Analyzer, AnalysisOutcome } from '../src/server/analysis/types.ts'
 import type { SourceModule } from '../src/server/sources/types.ts';
 import { buildArgs, buildSystemPrompt, extractMemo, parseCliOutput, parseResetTime } from '../src/server/analysis/claude.ts';
 import { depthFor } from '../src/server/messages.ts';
+import { isRecord, readable, text } from '../src/shared/read.ts';
 import { refusalKind } from '../src/shared/types.ts';
 import { parseUsage } from '../src/server/usage.ts';
 import { importProximityMap, listProximityMap, renderProximityMap } from '../src/server/profile.ts';
@@ -34,14 +35,14 @@ const LONG = 'Требования: опыт бизнес-анализа от т
 
 /** Анализатор, отдающий заранее заданные исходы по очереди. */
 function scripted(outcomes: AnalysisOutcome[]): Analyzer & { calls: number } {
-  const analyzer = {
+  const analyzer: Analyzer & { calls: number } = {
     name: 'scripted',
     calls: 0,
     async analyze() {
       analyzer.calls++;
       return outcomes.shift() ?? { kind: 'ok', verdict: 'ok', reasons: [], model: null };
     },
-  } as Analyzer & { calls: number };
+  };
   return analyzer;
 }
 
@@ -414,7 +415,7 @@ test('миграция 17: четыре вердикта → три; уровн�
   const db = openDb(':memory:');
   migrate(db, 16);
   for (const [i, text] of ['a', 'b', 'c', 'd'].entries()) ingest(db, 'demo', vacancy(String(i), `${text} ${LONG}`, `Co${i}`));
-  const ids = (db.prepare('SELECT id FROM vacancies ORDER BY id').all() as { id: number }[]).map((r) => r.id);
+  const ids = db.prepare('SELECT id FROM vacancies ORDER BY id').all().map((r) => r.id);
   const at = new Date().toISOString();
   const old = ['match', 'weak_gap', 'strong_gap', 'stop'];
   const reasons = [
@@ -429,10 +430,10 @@ test('миграция 17: четыре вердикта → три; уровн�
   });
   db.prepare('INSERT INTO disagreements (vacancy_id, system_verdict, correct_verdict, comment, created_at) VALUES (?, ?, ?, NULL, ?)').run(ids[0], 'match', 'strong_gap', at);
   migrate(db);
-  assert.deepEqual((db.prepare('SELECT verdict FROM vacancies ORDER BY id').all() as { verdict: string }[]).map((r) => r.verdict), ['ok', 'caveats', 'no', 'no']);
-  assert.deepEqual((db.prepare('SELECT verdict FROM analyses ORDER BY vacancy_id').all() as { verdict: string }[]).map((r) => r.verdict), ['ok', 'caveats', 'no', 'no']);
+  assert.deepEqual(db.prepare('SELECT verdict FROM vacancies ORDER BY id').all().map((r) => r.verdict), ['ok', 'caveats', 'no', 'no']);
+  assert.deepEqual(db.prepare('SELECT verdict FROM analyses ORDER BY vacancy_id').all().map((r) => r.verdict), ['ok', 'caveats', 'no', 'no']);
   assert.deepEqual({ ...db.prepare('SELECT system_verdict, correct_verdict FROM disagreements').get() }, { system_verdict: 'ok', correct_verdict: 'no' });
-  const migrated = JSON.parse((db.prepare('SELECT reasons_json FROM analyses LIMIT 1').get() as { reasons_json: string }).reasons_json) as { level: string; assessment: string; quote: string }[];
+  const migrated = readable(JSON.parse(text(db.prepare('SELECT reasons_json FROM analyses LIMIT 1').get()?.reasons_json)), (r) => (isRecord(r) ? r : null));
   assert.deepEqual(migrated.map((r) => [r.level, r.assessment]), [['refusal', 'condition'], ['refusal', 'far'], ['caveat', 'near'], ['covered', 'covered']]);
   assert.equal(migrated[2].quote, 'level: stop', 'текст цитаты миграция не трогает');
 });
@@ -489,11 +490,11 @@ test('ADR 0004, пересмотр: в промпт уходит только п
   const rules = readFileSync(new URL('../rules/vacancy.md', import.meta.url), 'utf8');
   const memo = extractMemo(rules);
   assert.ok(memo, 'памятка найдена между маркерами');
-  assert.match(memo!, /^Оцени, подходит ли вакансия соискателю/);
-  assert.ok(memo!.length < rules.length, 'в промпт уходит блок памятки, а не файл целиком');
-  assert.doesNotMatch(memo!, /TR-01|SR-0|LR-0/, 'правил фильтров в памятке нет');
+  assert.match(memo, /^Оцени, подходит ли вакансия соискателю/);
+  assert.ok(memo.length < rules.length, 'в промпт уходит блок памятки, а не файл целиком');
+  assert.doesNotMatch(memo, /TR-01|SR-0|LR-0/, 'правил фильтров в памятке нет');
   assert.equal(extractMemo('без маркеров'), null);
-  const prompt = buildSystemPrompt(memo!, '- Kafka [инструмент] — есть', null);
+  const prompt = buildSystemPrompt(memo, '- Kafka [инструмент] — есть', null);
   assert.match(prompt, /<memo>[\s\S]*<\/memo>/);
   assert.doesNotMatch(prompt, /<rules>|<resume>/);
 });

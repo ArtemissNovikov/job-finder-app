@@ -8,13 +8,12 @@ import { tmpdir } from 'node:os';
 import { configPaths, findWhisper, platformDirs } from '../src/server/config.ts';
 import { KEYCHAIN_SERVICE, keychainAddScript, keychainValue } from '../src/server/secrets.ts';
 import { sanitizeSettings } from '../src/server/settings.ts';
-// @ts-expect-error — скрипт на JavaScript без объявлений типов
 import { appleScript, shQuote } from '../scripts/shortcut.mjs';
 
 test('20, срез 8: папки по системе — на Mac всё в ~/Library/Application Support, вход LinkedIn — не в папке приложения', () => {
   const home = '/Users/demo';
   assert.deepEqual(platformDirs({}, 'darwin', home), { data: join(home, 'Library', 'Application Support', 'JobFinder'), local: join(home, 'Library', 'Application Support', 'JobFinder') });
-  assert.deepEqual(platformDirs({ APPDATA: 'C:\A', LOCALAPPDATA: 'C:\L' }, 'win32', home), { data: join('C:\A', 'JobFinder'), local: join('C:\L', 'JobFinder') });
+  assert.deepEqual(platformDirs({ APPDATA: 'C:\\A', LOCALAPPDATA: 'C:\\L' }, 'win32', home), { data: join('C:\\A', 'JobFinder'), local: join('C:\\L', 'JobFinder') });
   assert.equal(platformDirs({ XDG_DATA_HOME: '/x' }, 'linux', home).data, join('/x', 'JobFinder'));
   const mac = configPaths({ PATH: '' }, 'darwin');
   assert.ok(mac.linkedinProfileDir.endsWith(join('Library', 'Application Support', 'JobFinder', 'linkedin-profile')));

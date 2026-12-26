@@ -8,7 +8,7 @@ import { parseCliOutput } from '../src/server/analysis/claude.ts';
 test('макет: вердикт демо-вакансии сходится с оценками её требований (06 MR-01)', () => {
   for (const demo of ALL_DEMO) {
     // Отсеянные до анализа — по языку текста или дешёвой моделью — требований не имеют.
-    if (demo.then?.do === 'error' || demo.requirements.length === 0) continue;
+    if (demo.followUp?.do === 'error' || demo.requirements.length === 0) continue;
     const out = parseCliOutput(
       JSON.stringify({
         is_error: false,

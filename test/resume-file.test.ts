@@ -176,7 +176,7 @@ test('25 UC-06: замена резюме — вписанное руками о
   assert.equal(repo.getSettings(db).resumeFile!.fileName, 'cv.txt', 'до кнопки шага действует прежнее резюме');
   assert.ok(repo.getSettings(db).profileText.includes('payments'));
 
-  resumeUpload.confirm(db, second.id, { ...second.found, telegram: second.manual.telegram! }, 'en');
+  resumeUpload.confirm(db, second.id, { ...second.found, telegram: second.manual.telegram }, 'en');
   s = repo.getSettings(db);
   assert.equal(s.resumeHeaders.en!.telegram, '@my_own_nick');
   assert.equal(s.resumeFile!.fileName, 'cv-2.txt');

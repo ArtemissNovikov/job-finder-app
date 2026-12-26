@@ -8,7 +8,7 @@ import { ingest } from '../src/server/collector.ts';
 import * as repo from '../src/server/repo.ts';
 import * as resume from '../src/server/resume.ts';
 import { buildApp, isLocalHost, isLocalOrigin } from '../src/server/app.ts';
-import type { Worker } from '../src/server/worker.ts';
+import { idleWorker } from './support.ts';
 
 // 11 NFR-02: сервер отвечает только запросам к своему адресу и со своих страниц (CSRF, DNS rebinding).
 
@@ -33,7 +33,7 @@ function localApp(onShutdown: () => void = () => undefined) {
   repo.updateSettings(db, { onboarding: { ...repo.getSettings(db).onboarding, done: true } });
   const app = buildApp({
     db,
-    worker: { wake: () => undefined, resume: () => undefined } as unknown as Worker,
+    worker: idleWorker(db),
     sources: [],
     webDir: dir,
     proximityMapPath: join(dir, 'map.md'),
@@ -52,7 +52,9 @@ function localApp(onShutdown: () => void = () => undefined) {
 
 test('NFR-02: запрос с чужого сайта или чужого имени хоста — 403, своё — как обычно', async () => {
   let shutdowns = 0;
-  const { app } = localApp(() => void shutdowns++);
+  const { app } = localApp(() => {
+    shutdowns++;
+  });
   try {
     const post = (headers: Record<string, string>) => app.inject({ method: 'POST', url: '/api/worker/resume', headers });
     assert.equal((await post({ host: '127.0.0.1:47821' })).statusCode, 200, 'без Origin — свой запрос');
@@ -103,6 +105,35 @@ test('08 RV-08: строка вместо содержимого резюме н
     assert.deepEqual(resume.getView(db, job.vacancyId), before);
     assert.equal((await put({ doc: { ...doc, summary: 'v2' } })).statusCode, 200);
     assert.equal(resume.getView(db, job.vacancyId).draft?.doc.summary, 'v2');
+  } finally {
+    await app.close();
+  }
+});
+
+test('ADR 0017: запрос не того вида — понятный отказ, а не сбой', async () => {
+  const { app, db } = localApp();
+  try {
+    ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title: 'Повар', company: 'Кафе', description: 'Кухня и смены.', publishedAt: null });
+    const [job] = repo.claimJobs(db, 1);
+    repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+    const send = (method: 'POST' | 'PUT', url: string, payload: object) => app.inject({ method, url, headers: { host: '127.0.0.1:47821' }, payload });
+    assert.equal((await send('POST', '/api/vacancies/1/apply', { contacts: [{ type: 'pager', value: '123', name: 5 }] })).statusCode, 200);
+    assert.deepEqual(repo.contactsOf(db, 1).map((c) => [c.type, c.value, c.name]), [['other', '123', null]]);
+    const refused: ['POST' | 'PUT', string, object, RegExp][] = [
+      ['POST', '/api/vacancies/1/apply', { contacts: 'строка' }, /contacts — не список/],
+      ['POST', '/api/vacancies/1/messages', { format: 'constructor' }, /неизвестный формат сообщения/],
+      ['PUT', '/api/vacancies/1/status', { status: 'готово' }, /такой статус вручную не ставится/],
+      ['POST', '/api/vacancies/1/interviews/past', { stage: 'other', stageName: 7, date: '2026-12-01', time: '10:00' }, /назовите этап/],
+      ['POST', '/api/agent/settings', { text: 5 }, /пустая реплика/],
+      ['POST', '/api/onboarding/countries', { op: 'restore', list: 'нигде', country: 'RS' }, /неизвестное действие со страной/],
+      ['PUT', '/api/sources/hirify/key', { key: ['ключ'] }, /пустой ключ/],
+    ];
+    for (const [method, url, payload, reason] of refused) {
+      const reply = await send(method, url, payload);
+      assert.equal(reply.statusCode, 400, `${url}: ${reply.body}`);
+      assert.match(reply.body, reason);
+    }
+    assert.deepEqual((await send('POST', '/api/recheck', { vacancyIds: 'все' })).json(), { queued: 0 });
   } finally {
     await app.close();
   }

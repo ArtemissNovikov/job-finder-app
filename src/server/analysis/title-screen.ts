@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { oneOf, record } from '../../shared/read.ts';
 import { withRole } from '../../shared/role.ts';
 import type { Settings } from '../../shared/types.ts';
 import { readStructured, runClaude } from './claude.ts';
@@ -59,14 +60,14 @@ export function extractTitlePrompt(rules: string): string | null {
 
 /** Ответ модели — в решения по порядку карточек. Нет решения по карточке или оно не из списка — «берём» (TR-06). */
 export function readTitleVerdicts(output: unknown, count: number): TitleVerdict[] | null {
-  const items = (output as { items?: unknown } | null)?.items;
+  const { items } = record(output);
   if (!Array.isArray(items)) return null;
   const verdicts: TitleVerdict[] = Array.from({ length: count }, () => ({ decision: 'keep', role: null, grade: null }));
   for (const item of items) {
-    const o = (item ?? {}) as Record<string, unknown>;
+    const o = record(item);
     const n = typeof o.n === 'number' ? o.n : NaN;
     if (!Number.isInteger(n) || n < 1 || n > count) continue;
-    const decision = (TITLE_DECISIONS as readonly string[]).includes(String(o.decision)) ? (o.decision as TitleDecision) : 'keep';
+    const decision = oneOf(TITLE_DECISIONS, o.decision) ?? 'keep';
     const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
     verdicts[n - 1] = { decision, role: text(o.role), grade: text(o.grade) };
   }
@@ -81,7 +82,7 @@ export function createTitleScreen(options: { sandboxDir: string; rulesPath: stri
       try {
         rules = readFileSync(rulesPath, 'utf8');
       } catch (error) {
-        return { kind: 'error', message: `не прочитаны правила rules/vacancy.md: ${(error as Error).message}` };
+        return { kind: 'error', message: `не прочитаны правила rules/vacancy.md: ${error instanceof Error ? error.message : String(error)}` };
       }
       const instruction = extractTitlePrompt(rules);
       if (!instruction) return { kind: 'error', message: 'в rules/vacancy.md не найдена инструкция отбора по названию (06 TR-11)' };

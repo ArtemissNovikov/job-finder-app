@@ -3,6 +3,7 @@ import type { RawPublication, SourceModule, TitleCard } from './types.ts';
 import { getSettings } from '../repo.ts';
 import { readSecret } from '../secrets.ts';
 import { log } from '../log.ts';
+import { isRecord, numberOrNull, orNull, readable, record, text } from '../../shared/read.ts';
 
 // Источник hirify.me (12, П-3): REST API по личному ключу (Plus).
 // Берём вакансии из сохранённых поисков соискателя; полный текст читаем только для новых —
@@ -29,57 +30,48 @@ export class HirifyError extends Error {
   }
 }
 
-interface Envelope<T> {
-  ok: boolean;
-  data: T;
-  meta?: { page?: number; per_page?: number; total?: number; last_page?: number };
-  error?: { code: string; message: string; retry_after?: number | null };
+/** Ответ hirify: что в `data`, разбирает тот, кто спросил. */
+interface Answer {
+  data: unknown;
+  lastPage: number | null;
 }
 
-export async function hirifyGet<T>(apiKey: string, path: string, query: Record<string, string | number> = {}): Promise<Envelope<T>> {
-  return hirifyRequest<T>(apiKey, 'GET', path, query);
+export async function hirifyGet(apiKey: string, path: string, query: Record<string, string | number> = {}): Promise<Answer> {
+  const url = new URL(path, BASE_URL);
+  for (const [k, v] of Object.entries(query)) url.searchParams.set(k, String(v));
+  return ask(apiKey, url, { method: 'GET' });
 }
+
+const hirifyPost = (apiKey: string, path: string, body?: unknown): Promise<Answer> =>
+  ask(apiKey, new URL(path, BASE_URL), { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 
 /** Показ контакта вакансии (`reveal`): тратит один из 100 показов в день; используется только по CR-12. */
 export async function hirifyReveal(apiKey: string, vacancyId: string): Promise<unknown> {
-  const { data } = await hirifyRequest<unknown>(apiKey, 'POST', `/api/agent/vacancies/${vacancyId}/reveal`);
+  const { data } = await hirifyPost(apiKey, `/api/agent/vacancies/${vacancyId}/reveal`);
   return data;
 }
 
-async function hirifyRequest<T>(
-  apiKey: string,
-  method: 'GET' | 'POST' | 'PATCH',
-  path: string,
-  query: Record<string, string | number> = {},
-  body?: unknown,
-): Promise<Envelope<T>> {
-  const url = new URL(path, BASE_URL);
-  for (const [k, v] of Object.entries(query)) url.searchParams.set(k, String(v));
+async function ask(apiKey: string, url: URL, init: { method: string; body?: string }): Promise<Answer> {
   const response = await fetch(url, {
-    method,
+    ...init,
     headers: {
       authorization: `Bearer ${apiKey}`,
       accept: 'application/json',
-      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(20_000),
   });
-  let payload: Envelope<T> | null = null;
-  try {
-    payload = (await response.json()) as Envelope<T>;
-  } catch {
-  }
-  if (!response.ok || !payload?.ok) {
-    const error = payload?.error;
+  const payload = record(await response.json().catch(() => null));
+  if (!response.ok || !payload.ok) {
+    const error = record(payload.error);
     throw new HirifyError(
-      error?.message ?? `hirify ответил ${response.status}`,
-      error?.code ?? 'http_error',
+      orNull(error.message) ?? `hirify ответил ${response.status}`,
+      orNull(error.code) ?? 'http_error',
       response.status,
-      error?.retry_after ?? null,
+      numberOrNull(error.retry_after),
     );
   }
-  return payload;
+  return { data: payload.data, lastPage: numberOrNull(record(payload.meta).last_page) };
 }
 
 export interface HirifyFeed {
@@ -90,16 +82,12 @@ export interface HirifyFeed {
 
 /** Форма элемента списка поисков в OpenAPI не описана — читаем осторожно. */
 export function toFeed(raw: Record<string, unknown>): HirifyFeed {
+  const id = Number(raw.id ?? raw.feed_id);
   return {
-    id: Number(raw.id ?? raw.feed_id),
-    name: String(raw.name ?? raw.title ?? `Поиск ${raw.id ?? raw.feed_id}`),
+    id,
+    name: orNull(raw.name) ?? orNull(raw.title) ?? `Поиск ${id}`,
     active: raw.is_active === undefined ? true : Boolean(raw.is_active),
   };
-}
-
-export async function listFeeds(apiKey: string): Promise<HirifyFeed[]> {
-  const { data } = await hirifyGet<Record<string, unknown>[]>(apiKey, '/api/agent/feeds');
-  return (Array.isArray(data) ? data : []).map(toFeed).filter((f) => Number.isFinite(f.id));
 }
 
 export interface HirifyFeedFull extends HirifyFeed {
@@ -107,10 +95,11 @@ export interface HirifyFeedFull extends HirifyFeed {
 }
 
 export async function listFeedsFull(apiKey: string): Promise<HirifyFeedFull[]> {
-  const { data } = await hirifyGet<Record<string, unknown>[]>(apiKey, '/api/agent/feeds');
-  return (Array.isArray(data) ? data : [])
-    .map((raw) => ({ ...toFeed(raw), criteria: (raw.criteria ?? raw.filters ?? {}) as Record<string, unknown> }))
-    .filter((f) => Number.isFinite(f.id));
+  const { data } = await hirifyGet(apiKey, '/api/agent/feeds');
+  return readable(data, (raw) => {
+    const feed = record(raw);
+    return { ...toFeed(feed), criteria: record(feed.criteria ?? feed.filters) };
+  }).filter((f) => Number.isFinite(f.id));
 }
 
 /**
@@ -118,29 +107,49 @@ export async function listFeedsFull(apiKey: string): Promise<HirifyFeedFull[]> {
  * PATCH /feeds/{id} фильтры не меняет — только название и включение (openapi, 2026-11-04).
  */
 export async function saveFeed(apiKey: string, name: string, filters: Record<string, unknown>): Promise<void> {
-  await hirifyRequest(apiKey, 'POST', '/api/agent/setup/saved-search', {}, { name, state: 'present', filters });
-}
-
-export async function patchFeed(apiKey: string, feedId: number, patch: { name?: string; is_active?: boolean }): Promise<void> {
-  await hirifyRequest(apiKey, 'PATCH', `/api/agent/feeds/${feedId}`, {}, patch);
+  await hirifyPost(apiKey, '/api/agent/setup/saved-search', { name, state: 'present', filters });
 }
 
 export async function removeFeed(apiKey: string, name: string): Promise<void> {
-  await hirifyRequest(apiKey, 'POST', '/api/agent/setup/saved-search', {}, { name, state: 'absent' });
+  await hirifyPost(apiKey, '/api/agent/setup/saved-search', { name, state: 'absent' });
 }
 
 export async function filterGuide(apiKey: string): Promise<string> {
-  const { data } = await hirifyGet<unknown>(apiKey, '/api/agent/filters/guide');
+  const { data } = await hirifyGet(apiKey, '/api/agent/filters/guide');
   if (typeof data === 'string') return data;
-  const obj = data as Record<string, unknown> | null;
-  const text = obj && (obj.guide ?? obj.text ?? obj.content);
-  return typeof text === 'string' ? text : JSON.stringify(data);
+  const answer = record(data);
+  return orNull(answer.guide ?? answer.text ?? answer.content) ?? JSON.stringify(data);
 }
 
 export interface FeedCard {
   vacancy_id: number;
   title: string;
   slug: string;
+}
+
+/** Без номера карточку не прочитать и не запомнить; остального может не быть — оно есть и в полной вакансии. */
+function toFeedCard(raw: unknown): FeedCard | null {
+  const card = record(raw);
+  const id = numberOrNull(card.vacancy_id) ?? Number(orNull(card.vacancy_id) || NaN);
+  return Number.isInteger(id) ? { vacancy_id: id, title: text(card.title), slug: text(card.slug) } : null;
+}
+
+async function feedPage(apiKey: string, feedId: number, page: number, perPage: number): Promise<{ cards: FeedCard[]; last: boolean }> {
+  const { data, lastPage } = await hirifyGet(apiKey, `/api/agent/feeds/${feedId}/vacancies`, { page, per_page: perPage });
+  if (!Array.isArray(data)) throw new Error('hirify вернул не список вакансий');
+  const cards = readable(data, toFeedCard);
+  if (cards.length < data.length) log('warn', `hirify: поиск ${feedId} — карточек без номера: ${data.length - cards.length}`);
+  return { cards, last: data.length < perPage || (lastPage !== null && page >= lastPage) };
+}
+
+/** Карточки поиска — в `cards`. `true` — страниц в поиске больше, чем читаем. */
+async function readFeed(apiKey: string, feedId: number, cards: Map<number, FeedCard>): Promise<boolean> {
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const got = await feedPage(apiKey, feedId, page, PER_PAGE);
+    for (const card of got.cards) cards.set(card.vacancy_id, card);
+    if (got.last) return false;
+  }
+  return true;
 }
 
 const cardUrl = (card: FeedCard) => `https://hirify.me/vacancy/${card.slug}`;
@@ -175,13 +184,8 @@ export function toPublication(card: FeedCard, full: Record<string, unknown>): Ra
     }
     return null;
   };
-  const company = full.company;
-  const companyName =
-    typeof company === 'string'
-      ? company
-      : company && typeof company === 'object'
-        ? ((company as Record<string, unknown>).name as string | undefined) ?? null
-        : pick('company_name');
+  const { company } = full;
+  const companyName = typeof company === 'string' ? company : isRecord(company) ? orNull(company.name) : pick('company_name');
   return {
     externalId: String(card.vacancy_id),
     url: pick('url', 'source_url', 'public_url', 'link') ?? cardUrl(card),
@@ -194,10 +198,7 @@ export function toPublication(card: FeedCard, full: Record<string, unknown>): Ra
 }
 
 export function hintsOf(full: Record<string, unknown>): Record<string, unknown> {
-  const names = (value: unknown) =>
-    Array.isArray(value)
-      ? value.map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>).name_en ?? (item as Record<string, unknown>).code : item))
-      : value;
+  const names = (value: unknown): unknown => (Array.isArray(value) ? value.map((item: unknown) => (isRecord(item) ? item.name_en ?? item.code : item)) : value);
   const hints: Record<string, unknown> = {
     remote_type: full.remote_type,
     work_format: full.work_format,
@@ -221,9 +222,9 @@ async function selectedFeeds(db: Db): Promise<{ apiKey: string; feeds: HirifyFee
   const apiKey = await readSecret(db, HIRIFY_SECRET);
   if (!apiKey) throw new Error('не задан ключ API — Настройки → hirify');
   const { syncHirify } = await import('../filters.ts');
-  const feeds = (await syncHirify(db, apiKey))
-    .filter((f) => f.source === 'hirify' && f.enabled && f.feed?.id != null && f.reset?.reason !== 'hirify_missing')
-    .map((f) => ({ id: f.feed!.id!, name: f.feed!.name, active: true }));
+  const feeds = (await syncHirify(db, apiKey)).flatMap((f) =>
+    f.source === 'hirify' && f.enabled && f.feed?.id != null && f.reset?.reason !== 'hirify_missing' ? [{ id: f.feed.id, name: f.feed.name, active: true }] : [],
+  );
   if (feeds.length === 0) throw new Error('нет включённых фильтров hirify — Настройки → Источники');
   return { apiKey, feeds };
 }
@@ -235,8 +236,8 @@ export function createHirifySource(db: Db): SourceModule {
     // 05 DS-05: одна карточка из первого выбранного поиска — лимит чтения вакансий не тратится.
     async probe() {
       const { apiKey, feeds } = await selectedFeeds(db);
-      const { data } = await hirifyGet<FeedCard[]>(apiKey, `/api/agent/feeds/${feeds[0].id}/vacancies`, { page: 1, per_page: 1 });
-      return data.length ? `доступ есть · поиск «${feeds[0].name}» отдаёт вакансии` : `доступ есть · в поиске «${feeds[0].name}» сейчас пусто`;
+      const { cards } = await feedPage(apiKey, feeds[0].id, 1, 1);
+      return cards.length ? `доступ есть · поиск «${feeds[0].name}» отдаёт вакансии` : `доступ есть · в поиске «${feeds[0].name}» сейчас пусто`;
     },
     // 25 UC-16: выдача фильтров карточками — полные тексты не читаются, лимит открытий не тратится.
     async preview(filters, emit) {
@@ -249,14 +250,7 @@ export function createHirifySource(db: Db): SourceModule {
         }
         try {
           const cards = new Map<number, FeedCard>();
-          let truncated = false;
-          for (let page = 1; page <= MAX_PAGES; page++) {
-            const { data, meta } = await hirifyGet<FeedCard[]>(apiKey, `/api/agent/feeds/${f.feed.id}/vacancies`, { page, per_page: PER_PAGE });
-            for (const card of data) cards.set(card.vacancy_id, card);
-            const last = data.length < PER_PAGE || (meta?.last_page !== undefined && page >= meta.last_page);
-            if (last) break;
-            truncated = page === MAX_PAGES;
-          }
+          const truncated = await readFeed(apiKey, f.feed.id, cards);
           emit(f.id, { cards: [...cards.values()].map(toTitleCard), truncated });
         } catch (error) {
           // ER-HIR-03: ключ перестал подходить — источник останавливается целиком; прочее — сбой этого фильтра.
@@ -270,16 +264,7 @@ export function createHirifySource(db: Db): SourceModule {
       const settings = getSettings(db);
 
       const cards = new Map<number, FeedCard>();
-      for (const feed of feeds) {
-        for (let page = 1; page <= MAX_PAGES; page++) {
-          const { data, meta } = await hirifyGet<FeedCard[]>(apiKey, `/api/agent/feeds/${feed.id}/vacancies`, {
-            page,
-            per_page: PER_PAGE,
-          });
-          for (const card of data) cards.set(card.vacancy_id, card);
-          if (data.length < PER_PAGE || (meta?.last_page !== undefined && page >= meta.last_page)) break;
-        }
-      }
+      for (const feed of feeds) await readFeed(apiKey, feed.id, cards);
 
       // D-0 и DS-06 до чтения: известные и уже виденные не открываем — не тратим лимит.
       // DS-07: свежие первыми — ID hirify растут со временем.
@@ -298,17 +283,18 @@ export function createHirifySource(db: Db): SourceModule {
       }
 
       const publications: RawPublication[] = [];
-      let stopped: HirifyError | null = null;
+      const refusals: HirifyError[] = [];
       const queue = [...toRead];
       const readOne = async () => {
-        for (let card = queue.shift(); card && !stopped; card = queue.shift()) {
+        for (let card = queue.shift(); card && !refusals.length; card = queue.shift()) {
           try {
-            const { data } = await hirifyGet<Record<string, unknown>>(apiKey, `/api/agent/vacancies/${card.vacancy_id}`);
+            const { data } = await hirifyGet(apiKey, `/api/agent/vacancies/${card.vacancy_id}`);
+            if (!isRecord(data)) throw new Error('в ответе нет вакансии');
             publications.push(toPublication(card, data));
           } catch (error) {
             if (error instanceof HirifyError && ['quota_exhausted', 'rate_limited', 'reasonable_rate_limit_exceeded',
               'unauthenticated', 'access_restricted', 'action_required'].includes(error.code)) {
-              stopped = error;
+              refusals.push(error);
             } else {
               log('warn', `hirify: не удалось прочитать вакансию ${card.vacancy_id}`, String(error));
             }
@@ -317,8 +303,9 @@ export function createHirifySource(db: Db): SourceModule {
       };
       await Promise.all(Array.from({ length: READ_CONCURRENCY }, readOne));
 
-      if (stopped && publications.length === 0) throw stopped;
-      if (stopped) log('warn', `hirify: чтение остановлено (${(stopped as HirifyError).code}), сохранено ${publications.length}`);
+      const refusal = refusals.at(-1);
+      if (refusal && publications.length === 0) throw refusal;
+      if (refusal) log('warn', `hirify: чтение остановлено (${refusal.code}), сохранено ${publications.length}`);
       return publications;
     },
   };

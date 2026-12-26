@@ -8,7 +8,7 @@ import { GRADES, GRADE_LABEL } from '../shared/role.ts';
 import { FILTER_SOURCES, SOURCE_LABEL } from '../shared/filters.ts';
 import type { FilterSource } from '../shared/filters.ts';
 import { MAP_SECTIONS, MARK_LABEL, STEP_BUTTON, STEP_HINT, STEP_TITLE, WELCOME, hasAgent } from '../shared/setup.ts';
-import type { FilterRow, OnbStep, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
+import type { FilterRow, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import type { AgentProposal, ChatMessage } from '../shared/types.ts';
 import { ProposalList, awaitingOf } from './Proposals.tsx';
 
@@ -24,6 +24,9 @@ const CONTACT_FIELDS: { key: keyof ResumeContacts; label: string }[] = [
   { key: 'telegram', label: 'Telegram' },
 ];
 
+/** Действие отвечает новым видом экрана или коротким подтверждением — тогда экран перечитывается. */
+type Act = (action: () => Promise<OnboardingView | { started: boolean } | void>) => Promise<boolean>;
+
 export function Onboarding({ onDone }: { onDone: () => void }) {
   const [view, setView] = useState<OnboardingView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,20 +34,20 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 
   const load = useCallback(() => api.onboarding().then(setView, (e) => setError(e instanceof Error ? e.message : String(e))), []);
   useEffect(() => {
-    load();
-    const timer = window.setInterval(load, 1500);
+    void load();
+    const timer = window.setInterval(() => void load(), 1500);
     return () => window.clearInterval(timer);
   }, [load]);
   useEffect(() => {
     if (view?.passed) onDone();
   }, [view?.passed, onDone]);
 
-  const act = useCallback(async (action: () => Promise<OnboardingView | unknown>) => {
+  const act = useCallback<Act>(async (action) => {
     setBusy(true);
     setError(null);
     try {
       const next = await action();
-      if (next && typeof next === 'object' && 'steps' in next) setView(next as OnboardingView);
+      if (next && 'steps' in next) setView(next);
       else await load();
       return true;
     } catch (e) {
@@ -58,7 +61,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   if (!view) return <main className="onb-loading">{error ? <p className="warn-text">{error}</p> : <p className="muted">Загрузка…</p>}</main>;
   const step = view.openStep;
   const locked = busy || view.check.running;
-  const info = view.steps.find((s) => s.id === step)!;
+  const canClose = view.steps.find((s) => s.id === step)?.canClose ?? false;
 
   return (
     <div className="onb">
@@ -126,7 +129,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             <StepChat view={view} busy={locked} act={act} setError={setError} />
             <footer className="onb-foot">
               <span className="muted small">{footNote(view)}</span>
-              <button type="button" className={info.canClose && (step !== 'sources' || allDecided(view)) ? 'primary' : undefined} disabled={!info.canClose || locked} onClick={() => act(() => api.onbClose(step))}>
+              <button type="button" className={canClose && (step !== 'sources' || allDecided(view)) ? 'primary' : undefined} disabled={!canClose || locked} onClick={() => act(() => api.onbClose(step))}>
                 {STEP_BUTTON[step]}
               </button>
             </footer>
@@ -140,8 +143,8 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
 const allDecided = (view: OnboardingView) => view.filters.every((f) => f.state === 'approved');
 
 function footNote(view: OnboardingView): string {
-  const info = view.steps.find((s) => s.id === view.openStep)!;
-  if (info.blocker) return info.blocker;
+  const blocker = view.steps.find((s) => s.id === view.openStep)?.blocker;
+  if (blocker) return blocker;
   switch (view.openStep) {
     case 'role':
       return 'Грейды — галочками; роли, названия и условия правит агент с ваших слов';
@@ -158,12 +161,10 @@ function footNote(view: OnboardingView): string {
       const rest = view.filters.length - ok;
       return `Подходит ${ok} из ${view.filters.length}.${rest ? ` Остальные ${rest} останутся выключенными.` : ''} По подходящим начнётся поиск вакансий, откроются «Входящие».`;
     }
-    default:
+    case 'resume':
       return '';
   }
 }
-
-type Act = (action: () => Promise<OnboardingView | unknown>) => Promise<boolean>;
 
 function ResumeStep({ view, busy, act, setError }: { view: OnboardingView; busy: boolean; act: Act; setError: (e: string | null) => void }) {
   const [upload, setUpload] = useState<ResumeUploadBrief | null>(null);
@@ -231,7 +232,7 @@ function ResumeStep({ view, busy, act, setError }: { view: OnboardingView; busy:
         onDrop={(e) => {
           e.preventDefault();
           setOver(false);
-          pick(e.dataTransfer.files?.[0]);
+          void pick(e.dataTransfer.files?.[0]);
         }}
       >
         {reading ? (
@@ -479,7 +480,7 @@ function SourcesObject({ view, busy, act }: { view: OnboardingView; busy: boolea
                       className="onb-key"
                       onSubmit={(e) => {
                         e.preventDefault();
-                        act(async () => {
+                        void act(async () => {
                           await api.saveHirifyKey(key);
                           setKey('');
                           setKeyOpen(false);
@@ -687,7 +688,7 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
-              send();
+              void send();
             }
           }}
         />

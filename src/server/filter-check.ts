@@ -57,6 +57,7 @@ export interface FilterCheck {
   clear(): void;
 }
 
+const SOURCES: FilterSource[] = ['linkedin', 'hirify'];
 const versionOf = (f: Filter) => JSON.stringify([f.source, f.keywords, f.place, f.remote, f.level, f.geoId, f.feed?.criteria ?? null]);
 const numbersOf = (r: Result): FilterNumbers => ({
   found: r.cards.length,
@@ -109,7 +110,7 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
     };
     // ER-CHK-01: источники проверяются независимо — сбой одного не мешает другому.
     await Promise.all(
-      (['linkedin', 'hirify'] as FilterSource[]).map(async (sourceId) => {
+      SOURCES.map(async (sourceId) => {
         const own = todo.filter((f) => f.source === sourceId);
         if (!own.length) return;
         const source = sources.find((s) => s.id === sourceId);
@@ -183,7 +184,8 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
           checking = new Set();
           sync();
           onDone(summary);
-        });
+        })
+        .catch((error) => log('error', 'проверка фильтров: сбой после проверки', error));
       return true;
     },
     rescreen(onDone) {
@@ -213,7 +215,8 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
           running = false;
           checking = new Set();
           onDone(ok);
-        });
+        })
+        .catch((error) => log('error', 'повторный отбор по названию: сбой после отбора', error));
       return true;
     },
   };

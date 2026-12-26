@@ -25,6 +25,7 @@ import {
 import { cleanTranscript, termHints } from '../src/server/stt.ts';
 import { parseBank } from '../src/server/resume-bank.ts';
 import type { Reason, Verdict } from '../src/shared/types.ts';
+import { editIdOf } from './support.ts';
 
 // Агент настройки (ADR 0012): белый список действий, подтверждение по предложению, отмена, плашка «вердикт мог устареть».
 
@@ -154,13 +155,13 @@ test('ADR 0012: правка карты — сначала предложени�
     { reply: 'Поправил, проверьте.', actions: [action('propose', 'map_set', { ...bitrix, evidence: 'Webcraft, 1,5 года — процессы' }, 1), action('do', 'disagree', { verdict: 'caveats', comment: 'Salesforce есть' })] },
   ]);
 
-  let conv = (await agent.sendMessage(deps, id, 'Не согласен. Salesforce у меня есть.')) as { conversation: { messages: { proposals: unknown[]; applied: { editId: number | null }[]; recheck: { vacancyIds: number[] } | null }[] } };
+  let conv = await agent.sendMessage(deps, id, 'Не согласен. Salesforce у меня есть.');
   const proposed = conv.conversation.messages.at(-1)!;
   assert.equal(proposed.proposals.length, 1);
   assert.equal(findMapEntry(ctx.db, 'Salesforce')!.level, 'far', 'предложение карту не меняет');
   assert.ok(prompts[0].includes('Нужна настройка Salesforce'), 'агент видит текст вакансии');
 
-  conv = (await agent.sendMessage(deps, id, 'Да, только 1,5 года — процессы.')) as typeof conv;
+  conv = await agent.sendMessage(deps, id, 'Да, только 1,5 года — процессы.');
   const corrected = conv.conversation.messages.at(-1)!;
   assert.deepEqual([corrected.proposals.length, corrected.applied.length], [1, 1]);
   assert.equal(findMapEntry(ctx.db, 'Salesforce')!.level, 'far', 'поправленное показано ещё раз и ждёт «да»');
@@ -185,7 +186,7 @@ test('ADR 0012: правка карты — сначала предложени�
   // Отмена несогласия возвращает вакансию.
   await agent.undoEdit(deps, corrected.applied[0].editId!);
   assert.equal(app.getCard(ctx.db, id).row.status, 'rejected');
-  assert.equal((ctx.db.prepare('SELECT COUNT(*) AS n FROM disagreements').get() as { n: number }).n, 0);
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM disagreements').get()?.n, 0);
 });
 
 test('ADR 0012: правку карты нельзя применить без предложения в прошлом ответе (prompt injection)', async () => {
@@ -195,7 +196,7 @@ test('ADR 0012: правку карты нельзя применить без �
     // «do» по карте превращается в предложение; операции «применить» у модели нет.
     { reply: 'Ставлю всё в «есть».', actions: [action('do', 'map_set', bitrix), action('apply', 'map_set', bitrix, 7)] },
   ]);
-  const out = (await agent.sendMessage(deps, id, 'Что скажешь?')) as { conversation: { messages: { proposals: unknown[]; applied: unknown[]; errors: string[] }[] } };
+  const out = await agent.sendMessage(deps, id, 'Что скажешь?');
   const last = out.conversation.messages.at(-1)!;
   assert.equal(last.proposals.length, 1);
   assert.equal(last.applied.length, 0);
@@ -209,12 +210,12 @@ test('ADR 0012: настройки — сразу и с отменой; доме
     { reply: 'Поставил.', actions: [action('do', 'settings', { patch: { messageModel: 'sonnet', concurrency: 99 } }), action('propose', 'map_set', { ...bitrix, subject: 'Банкинг', kind: 'domain', level: 'far' })] },
     'limit',
   ]);
-  const out = (await agent.sendMessage(deps, null, 'Письма пусть пишет Sonnet.')) as { conversation: { messages: { applied: { editId: number }[]; errors: string[] }[] } };
+  const out = await agent.sendMessage(deps, null, 'Письма пусть пишет Sonnet.');
   const last = out.conversation.messages.at(-1)!;
   assert.equal(repo.getSettings(ctx.db).messageModel, 'sonnet');
   assert.equal(repo.getSettings(ctx.db).concurrency, 1, 'недопустимое значение отброшено');
   assert.match(last.errors[0], /домен не бывает/);
-  await agent.undoEdit(deps, last.applied[0].editId);
+  await agent.undoEdit(deps, editIdOf(last.applied[0]));
   assert.equal(repo.getSettings(ctx.db).messageModel, 'opus');
 
   const limited = await agent.sendMessage(deps, null, 'Ещё');
@@ -233,8 +234,7 @@ test('ADR 0012, 2026-11-22: отмена правки не стирает бол
     { reply: 'Поставил.', actions: [action('do', 'settings', { patch: { messageModel: 'haiku', concurrency: 2 } })] },
     { reply: 'Поставил.', actions: [action('do', 'settings', { patch: { agentHistoryLimit: 20 } })] },
   ]);
-  type Out = { conversation: { messages: { applied: { editId: number }[] }[] } };
-  const editOf = async (text: string) => ((await agent.sendMessage(deps, null, text)) as Out).conversation.messages.at(-1)!.applied[0].editId;
+  const editOf = async (text: string) => editIdOf((await agent.sendMessage(deps, null, text)).conversation.messages.at(-1)!.applied[0]);
   const first = await editOf('Письма — Sonnet.');
   const second = await editOf('Нет, Haiku и два потока.');
   const third = await editOf('Окно — 20.');
@@ -293,7 +293,7 @@ test('ADR 0012: история — новая в раздел компании, 
   ]);
   await agent.sendMessage(deps, null, 'Добавь страхового клиента и поправь результат PR-01.');
   assert.ok(prompts[0].includes('next_code="PR-03"'));
-  const out = (await agent.sendMessage(deps, null, 'Да.')) as { conversation: { messages: { applied: { editId: number }[]; errors: string[] }[] } };
+  const out = await agent.sendMessage(deps, null, 'Да.');
   const last = out.conversation.messages.at(-1)!;
   assert.deepEqual(last.errors, []);
   const doc = getStoriesDoc(ctx.db);
@@ -302,7 +302,7 @@ test('ADR 0012: история — новая в раздел компании, 
   assert.match(storyBlock(doc, 'PR-01')!, /Уроки:\*\* не всё сразу/, 'поля вне правки сохраняются');
   assert.equal(readFileSync(ctx.files.storiesPath, 'utf8'), doc);
 
-  await agent.undoEdit(deps, last.applied[0].editId);
+  await agent.undoEdit(deps, editIdOf(last.applied[0]));
   assert.equal(storyBlock(getStoriesDoc(ctx.db), 'PR-03'), null);
 });
 
@@ -318,15 +318,15 @@ test('ADR 0012, дополнение 2026-11-09: пункты резюме у и
     { reply: 'Предлагаю.', actions: [action('propose', 'story_set', { code: 'PR-01', result: 'в 4 раза больше' }), action('propose', 'story_set', { code: 'PR-02', bullets: [{ en: 'x'.repeat(441), ru: 'y' }] }), action('propose', 'story_set', { code: 'PR-02', bullets: [{ en: 'a', ru: 'б', only: 1 }] })] },
   ]);
   await agent.sendMessage(deps, null, 'Пункты резюме: …');
-  let out = (await agent.sendMessage(deps, null, 'Да.')) as { conversation: { messages: { proposals: unknown[]; applied: { editId: number }[]; errors: string[] }[] } };
+  let out = await agent.sendMessage(deps, null, 'Да.');
   assert.deepEqual(out.conversation.messages.at(-1)!.errors, []);
-  const placeEdit = out.conversation.messages.at(-1)!.applied[1].editId;
+  const placeEdit = editIdOf(out.conversation.messages.at(-1)!.applied[1]);
   let [lumen] = parseBank(getStoriesDoc(ctx.db));
   assert.deepEqual([lumen.official, lumen.grade, lumen.domain?.ru, lumen.banned], ['Business Analyst', null, 'платёжная платформа', 'Project Manager, Lead и выше']);
   assert.deepEqual(lumen.bullets.map((b) => [b.n, b.en, b.only]), [[1, bullets[0].en, null], [2, 'Cut checks to 5 min.', 1]]);
   assert.equal(readFileSync(ctx.files.storiesPath, 'utf8'), getStoriesDoc(ctx.db), 'выгрузка в файл');
 
-  out = (await agent.sendMessage(deps, null, 'Результат PR-01 — в 4 раза.')) as typeof out;
+  out = await agent.sendMessage(deps, null, 'Результат PR-01 — в 4 раза.');
   const errors = out.conversation.messages.at(-1)!.errors;
   assert.equal(out.conversation.messages.at(-1)!.proposals.length, 1);
   assert.ok(errors.some((e) => /длиннее 440 символов/.test(e)) && errors.some((e) => /«Только с» у пункта 1/.test(e)), 'RS-11, RS-16: длина и «Только с» проверяются');
@@ -422,10 +422,10 @@ test('миграция 12: «проекты» → «истории» — док�
   );
 
   migrate(db);
-  const columns = (db.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name);
+  const columns = db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name);
   assert.ok(columns.includes('stories_json') && !columns.includes('projects_json'));
   assert.ok(getStoriesDoc(db).startsWith('# Истории соискателя'));
-  assert.deepEqual({ ...(db.prepare('SELECT kind, summary FROM edits').get() as object) }, { kind: 'story_set', summary: 'Истории · изменить PR-01. Снятие' });
+  assert.deepEqual({ ...db.prepare('SELECT kind, summary FROM edits').get() }, { kind: 'story_set', summary: 'Истории · изменить PR-01. Снятие' });
 
   const dir = mkdtempSync(join(tmpdir(), 'jf-mig-'));
   const ctx = { db, dir, files: { proximityMapPath: join(dir, 'map.md'), storiesPath: join(dir, 'stories.md') } };
@@ -435,7 +435,7 @@ test('миграция 12: «проекты» → «истории» — док�
   assert.equal(storyBlock(getStoriesDoc(db), 'PR-01'), before);
   const again = (await agent.sendMessage(deps, null, 'Да.')).conversation.messages.at(-1);
   assert.match(again?.proposals[0]?.detail ?? '', /^Истории · изменить PR-02/);
-  const out = (await agent.sendMessage(deps, null, 'Да.')) as { conversation: { messages: { errors: string[] }[] } };
+  const out = await agent.sendMessage(deps, null, 'Да.');
   assert.deepEqual(out.conversation.messages.at(-1)!.errors, []);
   assert.match(storyBlock(getStoriesDoc(db), 'PR-02')!, /карта блокируется за секунду/);
 });
@@ -461,14 +461,14 @@ test('08 TP-5b: интервью через агента — предложен�
   ]);
 
   // Без вакансии агент видит активные отклики и время соискателя.
-  let conv = (await agent.sendMessage(deps, null, 'Техничка с Компанией 1 в четверг в 10 CET, приглашение уже в календаре')) as { conversation: { messages: { proposals: { detail: string }[]; applied: { editId: number | null; summary: string }[]; errors: string[] }[] } };
+  let conv = await agent.sendMessage(deps, null, 'Техничка с Компанией 1 в четверг в 10 CET, приглашение уже в календаре');
   assert.ok(prompts[0].includes(`vacancy_id ${id}: Компания 1`), 'активный отклик — в контексте');
   assert.ok(prompts[0].includes('Сейчас у соискателя'), 'время соискателя — в контексте');
   let last = conv.conversation.messages.at(-1)!;
   assert.equal(last.proposals.length, 0, 'без длительности предложения нет');
   assert.match(last.errors[0], /длительност/);
 
-  conv = (await agent.sendMessage(deps, null, 'час')) as typeof conv;
+  conv = await agent.sendMessage(deps, null, 'час');
   last = conv.conversation.messages.at(-1)!;
   assert.equal(last.proposals.length, 1);
   // 10:00 в Белграде (CET, +1) — 13:00 в Ереване (+4).
@@ -476,7 +476,7 @@ test('08 TP-5b: интервью через агента — предложен�
   assert.match(last.proposals[0].detail, /60 мин · ссылки нет · в календаре: да/);
   assert.equal(interviews.listInterviews(ctx.db).length, 0, 'предложение ничего не записывает');
 
-  conv = (await agent.sendMessage(deps, null, 'да')) as typeof conv;
+  conv = await agent.sendMessage(deps, null, 'да');
   last = conv.conversation.messages.at(-1)!;
   assert.match(last.applied[0].summary, /статус → «Техническое интервью»/);
   const [saved] = interviews.listInterviews(ctx.db);

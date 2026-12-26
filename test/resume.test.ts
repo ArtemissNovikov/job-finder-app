@@ -9,9 +9,11 @@ import * as repo from '../src/server/repo.ts';
 import * as resume from '../src/server/resume.ts';
 import * as agent from '../src/server/agent.ts';
 import type { Verdict } from '../src/shared/types.ts';
+import { record, strings } from '../src/shared/read.ts';
 import { readResumeDoc, summaryWarnings, trimOne } from '../src/shared/resume.ts';
 import { setStoriesDoc } from '../src/server/profile.ts';
 import { applyBank, experienceBlock, monthsOf, parseBank, titleAllowed } from '../src/server/resume-bank.ts';
+import { editIdOf } from './support.ts';
 
 // Резюме под вакансию (08 TP-3b): одно резюме на языке вакансии (RV-03), правка и «Отменить изменения» (RV-08, RV-09),
 // «могло устареть» (RV-12); пересборка через «Агента» — resume_build (ADR 0012).
@@ -105,7 +107,7 @@ test('08 RV-03: язык — язык вакансии; другой язык з
   const view = resume.getView(db, id);
   assert.equal(view.lang, 'ru');
   assert.equal(view.history.total, 1, 'английские версии удалены вместе с историей');
-  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM resumes WHERE vacancy_id = ?').get(id) as { n: number }).n, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM resumes WHERE vacancy_id = ?').get(id)?.n, 1);
 });
 
 test('08 RV-08, RV-09: история версий — сборки и правки, назад и вперёд, новая правка обрезает «будущее», последние 10', () => {
@@ -189,8 +191,7 @@ test('ADR 0012: «Агент» пересобирает резюме сразу 
     wake: () => undefined,
     run: async (options) => {
       prompts.push(`${options.systemPrompt!}\n${options.prompt}`);
-      const schema = options.schema as { properties?: Record<string, unknown> };
-      if (schema.properties && 'places' in schema.properties) {
+      if ('places' in record(record(options.schema).properties)) {
         return { kind: 'ok', stdout: JSON.stringify({ structured_output: body('rebuilt with Kafka first') }) };
       }
       return {
@@ -202,7 +203,7 @@ test('ADR 0012: «Агент» пересобирает резюме сразу 
     },
   };
   writeFileSync(deps.storiesPath, '', 'utf8');
-  const out = (await agent.sendMessage(deps, id, 'Подними Kafka выше')) as { conversation: { messages: { applied: { summary: string }[]; errors: string[] }[] } };
+  const out = await agent.sendMessage(deps, id, 'Подними Kafka выше');
   const last = out.conversation.messages.at(-1)!;
   assert.match(last.applied[0].summary, /пересобрать: «подними Kafka выше» — собирается/);
   assert.ok(prompts[0].includes('<resume>') && prompts[0].includes('Сводка: first'), 'агент видит текущее резюме');
@@ -210,7 +211,7 @@ test('ADR 0012: «Агент» пересобирает резюме сразу 
   assert.equal(resume.getView(db, id).draft?.doc.summary, 'rebuilt with Kafka first');
   assert.ok(prompts.some((p) => p.includes('<wish>\nподними Kafka выше')), 'пожелание дошло до сборщика');
 
-  const global = (await agent.sendMessage(deps, null, 'Подними Kafka выше')) as typeof out;
+  const global = await agent.sendMessage(deps, null, 'Подними Kafka выше');
   assert.match(global.conversation.messages.at(-1)!.errors[0], /только в разговоре о вакансии/);
 });
 
@@ -368,7 +369,7 @@ test('08 RV-04: сборщик получает стаж по местам, св
       db,
       sandboxDir: mkdtempSync(join(tmpdir(), 'jf-res-exp-')),
       run: async (options) => {
-        seen = { prompt: options.prompt, required: (options.schema as { required: string[] }).required };
+        seen = { prompt: options.prompt, required: strings(record(options.schema).required) };
         return { kind: 'ok', stdout: JSON.stringify({ structured_output: body('Business Analyst with 1+ year …') }) };
       },
     },
@@ -407,22 +408,20 @@ test('19 RS-18: правила резюме — через «Агента» по
     run: async (options) => {
       const system = options.systemPrompt!;
       systems.push(system);
-      const schema = options.schema as { properties?: Record<string, unknown> };
-      if (schema.properties && 'places' in schema.properties) return { kind: 'ok', stdout: JSON.stringify({ structured_output: body('rebuilt') }) };
+      if ('places' in record(record(options.schema).properties)) return { kind: 'ok', stdout: JSON.stringify({ structured_output: body('rebuilt') }) };
       return { kind: 'ok', stdout: JSON.stringify({ structured_output: replies.shift() }) };
     },
   };
-  type Out = { conversation: { messages: { proposals: { detail: string }[]; applied: { editId: number }[]; errors: string[] }[] } };
-  let out = (await agent.sendMessage(deps, null, 'Правила резюме: сводку начинай с роли')) as Out;
+  let out = await agent.sendMessage(deps, null, 'Правила резюме: сводку начинай с роли');
   assert.match(out.conversation.messages.at(-1)!.proposals[0].detail, /Правила резюме · \+ «Сводку начинай с роли и стажа в ней»/);
   assert.ok(systems[0].includes('<resume_rules>\n[]'), 'агент видит текущие правила');
   assert.deepEqual(repo.getSettings(db).resumeRules, [], 'предложение ничего не меняет');
-  out = (await agent.sendMessage(deps, null, 'Да.')) as Out;
-  const editId = out.conversation.messages.at(-1)!.applied[0].editId;
+  out = await agent.sendMessage(deps, null, 'Да.');
+  const editId = editIdOf(out.conversation.messages.at(-1)!.applied[0]);
   assert.deepEqual(repo.getSettings(db).resumeRules, ['Сводку начинай с роли и стажа в ней'], 'пустые строки отброшены');
   assert.equal(resume.getView(db, id).draft?.stale, true, 'RV-12: правила изменились — «могло устареть»');
 
-  out = (await agent.sendMessage(deps, null, 'Ещё раз то же')) as Out;
+  out = await agent.sendMessage(deps, null, 'Ещё раз то же');
   assert.match(out.conversation.messages.at(-1)!.errors[0], /ничего не меняется/);
 
   const built = await resume.buildResume({ db, sandboxDir: dir, run: deps.run }, id);

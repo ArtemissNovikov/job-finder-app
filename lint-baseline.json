@@ -1,171 +1,40 @@
 {
   "disable-without-reason": {},
-  "eslint(no-control-regex)": {
-    "prototype/fake-claude.ts": 1
-  },
+  "eslint(no-control-regex)": {},
   "eslint(no-unused-vars)": {
-    "src/server/app.ts": 1,
-    "src/server/sources/linkedin.ts": 1,
-    "src/web/App.tsx": 1,
-    "src/web/Onboarding.tsx": 1,
-    "test/resume-style.test.ts": 1
+    "src/web/App.tsx": 1
   },
-  "eslint(no-useless-escape)": {
-    "test/platform.test.ts": 4
-  },
+  "eslint(no-useless-escape)": {},
   "import(no-cycle)": {},
-  "typescript(no-base-to-string)": {
-    "src/server/sources/hirify.ts": 1,
-    "src/web/Card.tsx": 3
-  },
+  "typescript(no-base-to-string)": {},
   "typescript(no-floating-promises)": {
-    "src/server/filter-check.ts": 2,
-    "src/server/worker.ts": 1,
-    "src/web/App.tsx": 8,
-    "src/web/Calendar.tsx": 3,
-    "src/web/Card.tsx": 2,
-    "src/web/Chat.tsx": 2,
-    "src/web/Interviews.tsx": 4,
-    "src/web/Onboarding.tsx": 4,
-    "src/web/Resume.tsx": 4,
-    "src/web/common.tsx": 1
+    "src/web/App.tsx": 8
   },
-  "typescript(no-meaningless-void-operator)": {
-    "src/web/Interviews.tsx": 1,
-    "test/app-access.test.ts": 1,
-    "test/setup.test.ts": 1
-  },
+  "typescript(no-meaningless-void-operator)": {},
   "typescript(no-misused-promises)": {
-    "src/server/main.ts": 3,
-    "src/web/App.tsx": 1,
-    "src/web/Onboarding.tsx": 1,
-    "src/web/Resume.tsx": 1
+    "src/web/App.tsx": 1
   },
-  "typescript(no-misused-spread)": {
-    "src/web/voice.ts": 1,
-    "test/interview-review.test.ts": 1
-  },
+  "typescript(no-misused-spread)": {},
   "typescript(no-non-null-assertion)": {
-    "prototype/fake-claude.ts": 11,
-    "prototype/server.ts": 9,
-    "prototype/transcript.ts": 1,
-    "src/server/analysis/claude.ts": 2,
-    "src/server/app.ts": 3,
-    "src/server/sources/hirify.ts": 3,
-    "src/server/sources/linkedin-page.ts": 1,
-    "src/server/sources/linkedin.ts": 1,
-    "src/server/worker.ts": 2,
-    "src/web/App.tsx": 7,
-    "src/web/Card.tsx": 3,
-    "src/web/Chat.tsx": 2,
-    "src/web/Interviews.tsx": 5,
-    "src/web/Onboarding.tsx": 2,
-    "src/web/Resume.tsx": 1,
-    "src/web/common.tsx": 1,
-    "src/web/main.tsx": 1
+    "src/web/App.tsx": 7
   },
-  "typescript(no-redundant-type-constituents)": {
-    "src/web/Onboarding.tsx": 2
-  },
+  "typescript(no-redundant-type-constituents)": {},
   "typescript(no-unnecessary-type-assertion)": {
-    "prototype/fake-claude.ts": 1,
-    "prototype/server.ts": 1,
-    "src/server/app.ts": 1,
-    "src/server/filters.ts": 1,
-    "src/web/App.tsx": 3,
-    "src/web/Resume.tsx": 1,
-    "test/agent.test.ts": 3,
-    "test/conditions.test.ts": 4,
-    "test/contacts.test.ts": 1,
-    "test/filters.test.ts": 4,
-    "test/linkedin.test.ts": 2,
-    "test/pipeline.test.ts": 4,
-    "test/resume-file.test.ts": 1,
-    "test/resume-style.test.ts": 2,
-    "test/role.test.ts": 2,
-    "test/shared-rules.test.ts": 1,
-    "test/sources-probe.test.ts": 2
+    "src/web/App.tsx": 3
   },
-  "typescript(no-unsafe-argument)": {
-    "scripts/doctor.mjs": 3
-  },
-  "typescript(no-unsafe-assignment)": {
-    "scripts/doctor.mjs": 30,
-    "scripts/shortcut.mjs": 6,
-    "src/server/analysis/claude.ts": 1,
-    "src/server/app.ts": 3,
-    "src/web/Chat.tsx": 1
-  },
-  "typescript(no-unsafe-call)": {
-    "scripts/doctor.mjs": 29,
-    "scripts/shortcut.mjs": 21
-  },
-  "typescript(no-unsafe-member-access)": {
-    "scripts/doctor.mjs": 50,
-    "scripts/shortcut.mjs": 13
-  },
-  "typescript(no-unsafe-return)": {
-    "scripts/doctor.mjs": 3,
-    "src/server/sources/hirify.ts": 1
-  },
+  "typescript(no-unsafe-argument)": {},
+  "typescript(no-unsafe-assignment)": {},
+  "typescript(no-unsafe-call)": {},
+  "typescript(no-unsafe-member-access)": {},
+  "typescript(no-unsafe-return)": {},
   "typescript(no-unsafe-type-assertion)": {
-    "e2e/fake-claude.ts": 1,
-    "prototype/fake-claude.ts": 6,
-    "prototype/server.ts": 1,
-    "src/server/analysis/claude.ts": 3,
-    "src/server/analysis/prefilter.ts": 2,
-    "src/server/analysis/title-screen.ts": 4,
-    "src/server/app.ts": 10,
-    "src/server/filters.ts": 1,
-    "src/server/main.ts": 1,
-    "src/server/sources/hirify.ts": 7,
-    "src/server/sources/linkedin-page.ts": 1,
-    "src/server/usage.ts": 1,
-    "src/web/App.tsx": 1,
-    "src/web/Applications.tsx": 2,
-    "src/web/Calendar.tsx": 1,
-    "src/web/Card.tsx": 6,
-    "src/web/Chat.tsx": 2,
-    "src/web/Interviews.tsx": 1,
-    "src/web/Onboarding.tsx": 1,
-    "src/web/Resume.tsx": 5,
-    "src/web/api.ts": 2,
-    "src/web/common.tsx": 1,
-    "test/agent.test.ts": 8,
-    "test/app-access.test.ts": 1,
-    "test/applications.test.ts": 1,
-    "test/claude-call.test.ts": 1,
-    "test/filter-check.test.ts": 1,
-    "test/filters.test.ts": 8,
-    "test/interview-review.test.ts": 5,
-    "test/pipeline.test.ts": 5,
-    "test/resume.test.ts": 5,
-    "test/setup.test.ts": 3,
-    "test/shared-rules.test.ts": 2,
-    "test/sources-probe.test.ts": 1
+    "src/web/App.tsx": 1
   },
-  "typescript(require-array-sort-compare)": {
-    "test/contacts.test.ts": 2,
-    "test/filter-check.test.ts": 1,
-    "test/hirify.test.ts": 2,
-    "test/title-screen.test.ts": 1
-  },
-  "typescript(restrict-template-expressions)": {
-    "src/server/app.ts": 1,
-    "src/server/sources/hirify.ts": 1,
-    "src/web/Card.tsx": 2
-  },
-  "typescript(switch-exhaustiveness-check)": {
-    "src/web/Onboarding.tsx": 1
-  },
-  "unicorn(no-invalid-fetch-options)": {
-    "src/server/sources/hirify.ts": 1
-  },
-  "unicorn(no-thenable)": {
-    "prototype/data.ts": 9
-  },
-  "unicorn(no-useless-fallback-in-spread)": {
-    "src/server/app.ts": 2
-  },
+  "typescript(require-array-sort-compare)": {},
+  "typescript(restrict-template-expressions)": {},
+  "typescript(switch-exhaustiveness-check)": {},
+  "unicorn(no-invalid-fetch-options)": {},
+  "unicorn(no-thenable)": {},
+  "unicorn(no-useless-fallback-in-spread)": {},
   "unused-directive": {}
 }

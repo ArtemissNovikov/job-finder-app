@@ -3,8 +3,16 @@ import type { ReactNode } from 'react';
 import type { Reason, TaskKind, VacancyRow, VacancyStatus, Verdict } from '../shared/types.ts';
 import { STATUS_LABEL, VERDICT_LABEL } from '../shared/types.ts';
 import { daysSince } from '../shared/time.ts';
+import { oneOf, record } from '../shared/read.ts';
 
 export const MOD = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
+
+/** Ключи таблицы подписей в порядке записи — с их типом, а не `string`. */
+export function keysOf<K extends string>(table: Record<K, unknown>): K[] {
+  const keys: K[] = [];
+  for (const key in table) keys.push(key);
+  return keys;
+}
 
 export function VerdictBadge({ verdict, error }: { verdict: Verdict | null; error: string | null }) {
   if (!verdict) {
@@ -110,7 +118,7 @@ export function useList<T>(load: () => Promise<T[]>, version: string): T[] | nul
   const [rows, setRows] = useState<T[] | null>(null);
   useEffect(() => {
     let alive = true;
-    load().then((data) => alive && setRows(data));
+    load().then((data) => alive && setRows(data), () => undefined);
     return () => {
       alive = false;
     };
@@ -130,14 +138,15 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
     return () => clearTimeout(timer);
   }, [toast, onClose]);
   if (!toast) return null;
+  const { undo } = toast;
   return (
     <div className="toast">
       <span>{toast.text}</span>
-      {toast.undo && (
+      {undo && (
         <button
           className="quiet"
           onClick={async () => {
-            await toast.undo!();
+            await undo();
             onClose();
           }}
         >
@@ -165,8 +174,10 @@ export interface SortColumn<R> {
 export function useSort<K extends string>(storageKey: string, columns: Record<K, unknown>) {
   const [sort, setSort] = useState<SortState<K> | null>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as SortState<K> | null;
-      return saved && saved.key in columns && (saved.dir === 'asc' || saved.dir === 'desc') ? saved : null;
+      const saved = record(JSON.parse(localStorage.getItem(storageKey) ?? 'null'));
+      const key = oneOf(keysOf(columns), saved.key);
+      const dir = oneOf<SortDir>(['asc', 'desc'], saved.dir);
+      return key && dir ? { key, dir } : null;
     } catch {
       return null;
     }
@@ -219,7 +230,7 @@ export function SortHeader<K extends string>(props: {
 }
 
 export class TabGuard extends Component<{ children: ReactNode }, { error: Error | null }> {
-  state = { error: null as Error | null };
+  state: { error: Error | null } = { error: null };
   static getDerivedStateFromError(error: Error) {
     return { error };
   }

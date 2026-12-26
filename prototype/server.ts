@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import * as interviews from '../src/server/interviews.ts';
 import { zonedParts, zonedToUtc } from '../src/shared/time.ts';
+import type { ContactType } from '../src/shared/types.ts';
 
 const dataDir = mkdtempSync(join(tmpdir(), 'jobfinder-prototype-'));
 process.env.JOBFINDER_DATA_DIR = dataDir;
@@ -60,7 +61,12 @@ repo.updateSettings(db, {
 });
 
 // 1. Сбор: вакансии, отсеянная по названию, копия.
-const idOf = new Map<string, number>();
+const ids = new Map<string, number>();
+const idOf = (key: string): number => {
+  const id = ids.get(key);
+  if (id === undefined) throw new Error(`макет: вакансии «${key}» нет в базе`);
+  return id;
+};
 for (const d of [...DEMO].reverse()) ingest(db, d.source, toRaw(d));
 // Отсеянные по названию — не вакансии: только решения отбора и отметка «виденная» (06 TR-08, TR-09).
 for (const source of ['hirify', 'linkedin'] as const) {
@@ -73,8 +79,8 @@ for (const source of ['hirify', 'linkedin'] as const) {
   repo.markSeen(db, source, dropped.map((r) => r.key));
 }
 for (const d of DEMO) {
-  const pub = db.prepare('SELECT vacancy_id AS id FROM publications WHERE source_id = ? AND external_id = ?').get(d.source, d.key) as { id: number };
-  idOf.set(d.key, pub.id);
+  const id = db.prepare('SELECT vacancy_id AS id FROM publications WHERE source_id = ? AND external_id = ?').get(d.source, d.key)?.id;
+  if (typeof id === 'number') ids.set(d.key, id);
   if (d.copyIn) ingest(db, d.copyIn, toRaw(d, `${d.key}-copy`));
 }
 
@@ -93,10 +99,10 @@ for (let i = 0; i < 40 && (repo.countJobs(db).pending > 0 || worker.inFlight > 0
 
 // 3. Шаги соискателя.
 const daysBack = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
-const contactType = (v: string) => (v.startsWith('@') ? 'telegram' : v.startsWith('http') ? 'linkedin' : 'email') as 'telegram' | 'linkedin' | 'email';
+const contactType = (v: string): ContactType => (v.startsWith('@') ? 'telegram' : v.startsWith('http') ? 'linkedin' : 'email');
 for (const d of DEMO) {
-  const id = idOf.get(d.key)!;
-  const step = d.then;
+  const id = idOf(d.key);
+  const step = d.followUp;
   if (!step) continue;
   if (step.do === 'seen') applications.markSeen(db, id);
   if (step.do === 'skip') applications.skip(db, id);
@@ -120,7 +126,7 @@ for (const d of DEMO) {
     const p = zonedParts(new Date(Date.now() + days * 86_400_000), tz);
     return zonedToUtc(p.year, p.month, p.day, hour, 0, tz);
   };
-  const kappa = idOf.get('kappa')!;
+  const kappa = idOf('kappa');
   interviews.saveInterview(db, { interviewId: null, vacancyId: kappa, stage: 'screen', startsAt: dayAt(-7, 12), durationMin: 30, employerTz: tz, link: null, inCalendar: false });
   interviews.saveInterview(db, { interviewId: null, vacancyId: kappa, stage: 'tech', startsAt: dayAt(2, 13), durationMin: 60, employerTz: 'Europe/Belgrade', link: 'https://zoom.us/j/000000 (демо)', inCalendar: true });
 }
@@ -145,17 +151,17 @@ for (const d of DEMO) {
   const doc = (title: string) => resume.withFixed(demoResume(title, 'en', bank), 'en', repo.getSettings(db));
   const at = new Date().toISOString();
   // Nordpay — готово, две версии: стрелки ← → (08 RV-09).
-  const nordpay = idOf.get('nordpay')!;
+  const nordpay = idOf('nordpay');
   resume.saveDraft(db, nordpay, 'en', doc('Business Systems Analyst (Payments)'));
   resume.saveDraft(db, nordpay, 'en', doc('Senior Business Analyst (Payments)'));
   // Cyfin — правлено вручную, в сводке штамп (19 RS-06 — предупреждение), данные изменились после сборки.
-  const cyfin = idOf.get('cyfin')!;
+  const cyfin = idOf('cyfin');
   resume.saveDraft(db, cyfin, 'en', doc('System Analyst'));
   resume.editDraft(db, cyfin, { ...doc('System Analyst'), summary: 'Results-driven System Analyst with 6+ years in integration-heavy fintech and e-commerce products. (правлено вручную)' });
   db.prepare("UPDATE resumes SET data_hash = 'old' WHERE vacancy_id = ?").run(cyfin);
   // Гамма (русская вакансия) — ошибка сборки.
   db.prepare("INSERT INTO resumes (vacancy_id, lang, kind, error, created_at, updated_at) VALUES (?, 'ru', 'error', ?, ?, ?)")
-    .run(idOf.get('gamma')!, 'лимит Claude, повторите после 18:40', at, at);
+    .run(idOf('gamma'), 'лимит Claude, повторите после 18:40', at, at);
 }
 // Разбор интервью по транскрипту (08 TP-5c, «Состояния строки интервью»): по интервью на состояние.
 let slowReview = 0;
@@ -166,7 +172,7 @@ let slowReview = 0;
   const tz = 'Asia/Yerevan';
   const past = (vacancy: string, stage: 'screen' | 'tech' | 'fit' | 'manager' | 'other', days: number, stageName: string | null = null) => {
     const p = zonedParts(new Date(Date.now() - days * 86_400_000), tz);
-    return interviews.addPast(db, { vacancyId: idOf.get(vacancy)!, stage, stageName, startsAt: zonedToUtc(p.year, p.month, p.day, 12, 0, tz), employerTz: tz });
+    return interviews.addPast(db, { vacancyId: idOf(vacancy), stage, stageName, startsAt: zonedToUtc(p.year, p.month, p.day, 12, 0, tz), employerTz: tz });
   };
   const names = { me: 'Alex Demin', them: 'Мария Соколова' };
   const ready = (interviewId: number, raw: unknown, text: string) => {
@@ -180,7 +186,8 @@ let slowReview = 0;
     db.prepare('UPDATE interview_reviews SET error = ?, error_kind = ? WHERE interview_id = ?').run(error, kind, interviewId);
 
   // Kappa Games: разбор готов (первичное); готов, говорящие не разделены (с менеджером); устарел (свой этап); техническое — впереди.
-  const kappaScreen = (interviews.interviewsOf(db, idOf.get('kappa')!).find((i) => i.stage === 'screen'))!.id;
+  const kappaScreen = interviews.interviewsOf(db, idOf('kappa')).find((i) => i.stage === 'screen')?.id;
+  if (kappaScreen === undefined) throw new Error('макет: у Kappa нет первичного интервью');
   review.upload(db, kappaScreen, 'kappa-screen-fireflies.txt', t.asText(t.SCREEN, names));
   ready(kappaScreen, t.SCREEN_REVIEW, t.asText(t.SCREEN, names));
   const kappaManager = past('kappa', 'manager', 5);
@@ -207,7 +214,7 @@ let slowReview = 0;
   fail(lambdaManager, 'Claude не ответил за 600 с', 'error');
 }
 // Часть отсеянных уже просмотрена (08 BR-06).
-applications.markRejectedSeen(db, [idOf.get('mes')!], true);
+applications.markRejectedSeen(db, [idOf('mes')], true);
 
 // 4. Последняя проверка: hirify собрал, LinkedIn ждёт входа (08 UX-23).
 const run = repo.startCheckRun(db);

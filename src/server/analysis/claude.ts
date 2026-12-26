@@ -1,11 +1,12 @@
 import { extractConditionsBlock, withConditions } from '../../shared/conditions.ts';
+import { isRecord, listOf, numberOrNull, oneOf, orNull, readable, record, text } from '../../shared/read.ts';
 import { withRole } from '../../shared/role.ts';
 import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { Assessment, MapProposal, Reason, ReasonLevel, VacancyFacts } from '../../shared/types.ts';
-import { verdictOf } from '../../shared/types.ts';
+import { ASSESSMENTS, verdictOf } from '../../shared/types.ts';
 import type { Analyzer, AnalysisInput, AnalysisOutcome, AnalysisVersions, CallError } from './types.ts';
 import type { Db } from '../db.ts';
 import { hashText, listProximityMap, renderProximityMap } from '../profile.ts';
@@ -20,7 +21,6 @@ import type { CallKind, CallRecord } from '../repo.ts';
 // соискателя и карта близости. Ответ — по схеме ниже: короткие цитаты, номер записи карты, обоснование только
 // у непокрытых. Вердикта в ответе нет: его считает приложение по оценкам (06 MR-01, пересмотр 2026-11-29).
 
-const ASSESSMENTS = ['covered', 'near', 'far', 'other_profession', 'condition'] as const;
 
 const nullableString = { type: ['string', 'null'] };
 
@@ -160,16 +160,37 @@ export function parseResetTime(message: string, now = new Date()): Date | null {
   return reset;
 }
 
-interface RawRequirement {
+interface Requirement {
   quote: string;
   mandatory: boolean;
   assessment: Assessment;
-  map_entry: number | null;
+  mapEntry: number | null;
   rationale: string;
-  needs_caveat: boolean;
+  needsCaveat: boolean;
 }
 
-function levelOf(r: RawRequirement): ReasonLevel {
+function readRequirement(value: unknown): Requirement | null {
+  const r = record(value);
+  const assessment = oneOf(ASSESSMENTS, r.assessment);
+  return (
+    assessment && {
+      quote: text(r.quote),
+      mandatory: Boolean(r.mandatory),
+      assessment,
+      mapEntry: numberOrNull(r.map_entry),
+      rationale: text(r.rationale).trim(),
+      needsCaveat: Boolean(r.needs_caveat),
+    }
+  );
+}
+
+function readMapProposal(value: unknown): MapProposal | null {
+  const p = record(value);
+  const subject = orNull(p.subject);
+  return subject === null ? null : { subject, kind: text(p.kind), level: text(p.level), evidence: text(p.evidence) };
+}
+
+function levelOf(r: Requirement): ReasonLevel {
   if (r.assessment === 'covered') return 'covered';
   if (r.assessment === 'condition') return 'refusal';
   if (!r.mandatory) return 'caveat';
@@ -218,12 +239,13 @@ export function runClaude(options: {
   images?: { mediaType: string; base64: string }[];
   label?: { kind: CallKind; vacancyId?: number | null };
 }): Promise<RunResult> {
-  const stream = !!options.images?.length;
+  const { systemPrompt, images = [] } = options;
+  const stream = images.length > 0;
   // Свой файл на вызов: параллельные вызовы не перезаписывают и не удаляют инструкцию друг друга.
-  const tempPrompt = options.systemPrompt !== undefined ? join(options.sandboxDir, '..', `system-prompt-${randomUUID()}.txt`) : null;
+  const tempPrompt = systemPrompt !== undefined ? join(options.sandboxDir, '..', `system-prompt-${randomUUID()}.txt`) : null;
   const systemPromptFile = tempPrompt ?? options.systemPromptFile;
   if (!systemPromptFile) return Promise.resolve({ kind: 'error', message: 'нет системной инструкции для claude' });
-  if (tempPrompt) writeFileSync(tempPrompt, options.systemPrompt!, 'utf8');
+  if (tempPrompt && systemPrompt !== undefined) writeFileSync(tempPrompt, systemPrompt, 'utf8');
   const args = buildArgs(options.settings, systemPromptFile, options.schema, options.tools, stream);
   const started = Date.now();
   return new Promise<RunResult>((resolveRun) => {
@@ -278,7 +300,7 @@ export function runClaude(options: {
     });
     child.stdin.end(
       stream
-        ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: options.prompt }, ...options.images!.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.base64 } }))] } })}\n`
+        ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: options.prompt }, ...images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.base64 } }))] } })}\n`
         : options.prompt,
       'utf8',
     );
@@ -288,14 +310,14 @@ export function runClaude(options: {
 export function streamResult(stdout: string): string {
   const events = stdout
     .split(/\r?\n/)
-    .map((line) => {
+    .map((line): unknown => {
       try {
-        return JSON.parse(line) as { type?: string };
+        return JSON.parse(line);
       } catch {
         return null;
       }
     })
-    .filter((e): e is { type?: string } => !!e);
+    .filter(isRecord);
   const result = events.findLast((e) => e.type === 'result');
   // Подставной CLI тестов и макета отвечает одним объектом — он и есть результат.
   return JSON.stringify(result ?? events.at(-1) ?? {});
@@ -307,15 +329,15 @@ export type StructuredResult =
   | CallError;
 
 export function readStructured(stdout: string): StructuredResult {
-  let payload: { is_error?: boolean; result?: string; structured_output?: unknown; total_cost_usd?: number };
+  let payload: Record<string, unknown>;
   try {
-    payload = JSON.parse(stdout);
+    payload = record(JSON.parse(stdout));
   } catch {
-    const text = stdout.trim().slice(0, 500);
-    if (LIMIT_PATTERN.test(text)) return { kind: 'limit', resetAt: parseResetTime(text), message: text };
-    return { kind: 'error', message: `ответ CLI не JSON: ${text}` };
+    const start = stdout.trim().slice(0, 500);
+    if (LIMIT_PATTERN.test(start)) return { kind: 'limit', resetAt: parseResetTime(start), message: start };
+    return { kind: 'error', message: `ответ CLI не JSON: ${start}` };
   }
-  const resultText = String(payload.result ?? '');
+  const resultText = text(payload.result);
   if (payload.is_error) {
     if (LIMIT_PATTERN.test(resultText)) return { kind: 'limit', resetAt: parseResetTime(resultText), message: resultText };
     const message = resultText || 'CLI вернул ошибку';
@@ -328,43 +350,34 @@ export function readStructured(stdout: string): StructuredResult {
 export function parseCliOutput(stdout: string, input: AnalysisInput, model: string, mapSubjects: string[] = []): AnalysisOutcome {
   const read = readStructured(stdout);
   if (read.kind !== 'ok') return read;
-  const output = read.output as
-    | {
-        summary?: string;
-        vacancy?: Record<string, string | null>;
-        requirements?: RawRequirement[];
-        map_proposals?: MapProposal[];
-      }
-    | undefined;
-  if (!output || !Array.isArray(output.requirements) || output.requirements.some((r) => !ASSESSMENTS.includes(r?.assessment))) {
-    return { kind: 'error', message: 'нет structured_output по схеме' };
-  }
+  const output = record(read.output);
+  const requirements = listOf(output.requirements, readRequirement);
+  if (!requirements) return { kind: 'error', message: 'нет structured_output по схеме' };
 
   // MR-08: цитата должна быть в тексте вакансии; нет — у требования нет подсветки.
-  const reasons: Reason[] = output.requirements.map((r) => {
-    const mapEntry = typeof r.map_entry === 'number' ? (mapSubjects[r.map_entry - 1] ?? null) : null;
-    const rationale = String(r.rationale ?? '').trim() || (mapEntry ? 'есть в карте' : 'есть');
-    const quoteFound = quoteInVacancy(input, String(r.quote));
+  const reasons = requirements.map((r): Reason => {
+    const mapEntry = r.mapEntry === null ? null : (mapSubjects[r.mapEntry - 1] ?? null);
+    const rationale = r.rationale || (mapEntry ? 'есть в карте' : 'есть');
+    const quoteFound = quoteInVacancy(input, r.quote);
     // 06 MR-14: отказ по условию — факт из текста. Цитаты в тексте нет — отказ не засчитан: причина остаётся оговоркой с пометкой.
     const uncounted = r.assessment === 'condition' && !quoteFound;
     return {
       level: uncounted ? 'caveat' : levelOf(r),
       requirement: rationale,
-      quote: String(r.quote),
+      quote: r.quote,
       quoteFound,
       ...(uncounted ? { uncounted: true } : {}),
-      mandatory: Boolean(r.mandatory),
+      mandatory: r.mandatory,
       assessment: r.assessment,
       mapEntry,
       rationale,
-      needsCaveat: Boolean(r.needs_caveat),
+      needsCaveat: r.needsCaveat,
     };
   });
 
-  const v = output.vacancy ?? {};
-  const hintLanguage = input.hints?.vacancy_language;
+  const v = record(output.vacancy);
   const facts: VacancyFacts = {
-    language: typeof hintLanguage === 'string' ? hintLanguage : null,
+    language: orNull(input.hints?.vacancy_language),
     roleType: null,
     grade: null,
     teamLeadRequired: null,
@@ -373,9 +386,9 @@ export function parseCliOutput(stdout: string, input: AnalysisInput, model: stri
     remoteRestriction: null,
     relocation: null,
     salary: null,
-    publisher: v.publisher ?? null,
-    agencyClient: v.agency_client ?? null,
-    contact: v.contact ?? null,
+    publisher: orNull(v.publisher),
+    agencyClient: orNull(v.agency_client),
+    contact: orNull(v.contact),
   };
   return {
     kind: 'ok',
@@ -383,7 +396,7 @@ export function parseCliOutput(stdout: string, input: AnalysisInput, model: stri
     verdict: verdictOf(reasons),
     reasons,
     model,
-    details: { summary: output.summary ?? null, facts, mapProposals: output.map_proposals ?? [] },
+    details: { summary: orNull(output.summary), facts, mapProposals: readable(output.map_proposals, readMapProposal) },
     raw: output,
   };
 }
@@ -423,7 +436,7 @@ export function createClaudeAnalyzer(options: ClaudeAnalyzerOptions): Analyzer {
       try {
         rules = readFileSync(rulesPath, 'utf8');
       } catch (error) {
-        return Promise.resolve({ kind: 'error', unspent: true, message: `не прочитаны правила rules/vacancy.md: ${(error as Error).message}` });
+        return Promise.resolve({ kind: 'error', unspent: true, message: `не прочитаны правила rules/vacancy.md: ${error instanceof Error ? error.message : String(error)}` });
       }
       const memo = extractMemo(rules);
       if (!memo) return Promise.resolve({ kind: 'error', unspent: true, message: 'в rules/vacancy.md не найдена памятка анализа' });

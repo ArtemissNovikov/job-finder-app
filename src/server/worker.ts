@@ -120,12 +120,14 @@ export class Worker {
     for (const job of repo.claimJobs(this.db, free)) {
       this.running++;
       this.reserved.add(job.id);
-      this.process(job, settings).finally(() => {
-        this.running--;
-        this.reserved.delete(job.id);
-        this.cacheWarmUntil = Date.now() + CACHE_WARM_MS;
-        this.wake();
-      });
+      this.process(job, settings)
+        .finally(() => {
+          this.running--;
+          this.reserved.delete(job.id);
+          this.cacheWarmUntil = Date.now() + CACHE_WARM_MS;
+          this.wake();
+        })
+        .catch((error) => log('error', `воркер: итог разбора вакансии ${job.vacancyId} не записан`, error));
     }
   }
 
@@ -160,8 +162,9 @@ export class Worker {
       const pre = flags.prefilter && this.options.prefilter ? await this.options.prefilter.check(input, settings) : null;
       if (pre && pre.kind !== 'ok') outcome = pre;
       else if (pre?.stop) {
+        const factor = pre.factor ?? '';
         const reasons: Reason[] = [
-          { level: 'refusal', requirement: `${FACTOR_LABEL[pre.factor!] ?? pre.factor}: ${pre.reason}`, quote: pre.quote!, quoteFound: true, mandatory: true, kind: 'condition', assessment: 'condition' },
+          { level: 'refusal', requirement: `${FACTOR_LABEL[factor] ?? factor}: ${pre.reason}`, quote: pre.quote ?? '', quoteFound: true, mandatory: true, kind: 'condition', assessment: 'condition' },
         ];
         repo.saveAnalysis(this.db, job, { verdict: 'no', reasons, analyzer: 'prefilter', model: pre.model, durationMs: pre.durationMs, effort: settings.prefilterEffort });
         return;

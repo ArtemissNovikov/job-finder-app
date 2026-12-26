@@ -12,7 +12,6 @@ import * as setup from '../src/server/setup.ts';
 import { failedTurn, isThinking, resetTurns } from '../src/server/agent-setup.ts';
 import { createFilterCheck } from '../src/server/filter-check.ts';
 import { buildApp } from '../src/server/app.ts';
-import type { Worker } from '../src/server/worker.ts';
 import { ingest } from '../src/server/collector.ts';
 import { listProximityMap, upsertMapEntry } from '../src/server/profile.ts';
 import * as resumeUpload from '../src/server/resume-upload.ts';
@@ -22,6 +21,8 @@ import { DEFAULT_ROLE, sanitizeRole, withRoleIds } from '../src/shared/role.ts';
 import { DEFAULT_ONBOARDING, canClose, farStep, setupPassed, stepAvailable } from '../src/shared/setup.ts';
 import type { OnbStep, StepFacts } from '../src/shared/setup.ts';
 import type { Filter } from '../src/shared/filters.ts';
+import { record, strings } from '../src/shared/read.ts';
+import { idleWorker } from './support.ts';
 
 const RESUME = `Alex Demin
 alex.demo@example.com · +374 55 000 000 · linkedin.com/in/demo-alex
@@ -32,6 +33,10 @@ Lumen Bistro — Line Cook, 2019–2024
 
 const action = (op: string, type: string, params: unknown, proposal: number | null = null) => ({ op, type, proposal, summary: type, params_json: JSON.stringify(params) });
 const ROLE_ROWS = [{ name: 'Line cook', aliases: ['cook'], grades: { intern: false, junior: false, middle: true, senior: true, lead: false } }];
+
+/** Действия, которые схема ответа разрешает агенту шага. */
+const actionTypes = (schema: object) =>
+  strings(['properties', 'actions', 'items', 'properties', 'type', 'enum'].reduce<unknown>((node, key) => record(node)[key], schema));
 
 function world(replies: unknown[] = []) {
   resetTurns();
@@ -45,7 +50,7 @@ function world(replies: unknown[] = []) {
     hirifyKey: async () => null,
     wake: () => undefined,
     run: async (options) => {
-      calls.push({ system: options.systemPrompt!, prompt: options.prompt, types: (options.schema as { properties: { actions: { items: { properties: { type: { enum: string[] } } } } } }).properties.actions.items.properties.type.enum });
+      calls.push({ system: options.systemPrompt!, prompt: options.prompt, types: actionTypes(options.schema) });
       if (fail) return { kind: 'error', message: fail };
       return { kind: 'ok', stdout: JSON.stringify({ structured_output: replies.shift() ?? { reply: 'Хорошо.', actions: [] } }) };
     },
@@ -59,12 +64,14 @@ function world(replies: unknown[] = []) {
   };
   const check = createFilterCheck({ db, sources: [source] });
   let regularChecks = 0;
-  const deps: setup.SetupDeps = { db, agent, check, startCheck: () => void regularChecks++ };
+  const deps: setup.SetupDeps = { db, agent, check, startCheck: () => {
+    regularChecks++;
+  } };
   /** Дождаться ответа агента шага и конца проверки. */
   const settle = async () => {
     for (let i = 0; i < 200; i++) {
       await new Promise((r) => setTimeout(r, 2));
-      if (!(['role', 'did', 'didnt', 'conditions', 'sources'] as OnbStep[]).some(isThinking) && !check.state().running) return;
+      if (!(['role', 'did', 'didnt', 'conditions', 'sources'] satisfies OnbStep[]).some(isThinking) && !check.state().running) return;
     }
     throw new Error('агент шага не ответил');
   };
@@ -91,7 +98,7 @@ const closeAll = (db: Db, upTo: OnbStep) => {
   if (['didnt', 'conditions', 'sources'].includes(upTo)) upsertMapEntry(db, { subject: 'Гриль', kind: 'skill', level: 'have', evidence: '5 лет', aliases: null, source: 'seeker', section: 'Навыки' });
   const o = repo.getSettings(db).onboarding;
   const steps = { ...o.steps };
-  for (const s of ['resume', 'role', 'did', 'didnt', 'conditions'] as OnbStep[]) {
+  for (const s of ['resume', 'role', 'did', 'didnt', 'conditions'] satisfies OnbStep[]) {
     if (s === upTo) break;
     steps[s] = { closed: true, stale: false, greeted: true };
   }
@@ -104,7 +111,7 @@ const filter = (id: string, more: Partial<Filter> = {}): Filter => ({
 
 test('25 FL-01, FL-07: обязательное для закрытия шага; дальний шаг; пройдена — кнопкой или по вакансиям', () => {
   const none: StepFacts = { hasResume: false, roles: 0, rolesWithGrade: 0, foreign: 0, have: 0, requirements: 0, marked: 0, languages: 0, anyFormat: 0, remoteOnly: 0, rules: 0, filters: 0, approved: 0 };
-  assert.deepEqual((['resume', 'role', 'did', 'didnt', 'conditions', 'sources'] as OnbStep[]).map((s) => canClose(s, none)), [false, false, false, true, true, false], 'шаги 4 и 5 закрываются всегда');
+  assert.deepEqual((['resume', 'role', 'did', 'didnt', 'conditions', 'sources'] satisfies OnbStep[]).map((s) => canClose(s, none)), [false, false, false, true, true, false], 'шаги 4 и 5 закрываются всегда');
   assert.equal(canClose('role', { ...none, roles: 2, rolesWithGrade: 0 }), false, 'роль без единого грейда не считается');
   assert.equal(canClose('sources', { ...none, filters: 3, approved: 1 }), true);
 
@@ -312,7 +319,7 @@ test('25 UC-14…UC-19: источник подключён — агент пр�
   assert.equal(setup.passed(w.db), true);
   assert.deepEqual(w.check.state().rows, {}, 'карточки проверки в обычную проверку не передаются');
   assert.throws(() => setup.openStep(w.deps, 'role'), /настройка уже пройдена/);
-  assert.equal((w.db.prepare('SELECT COUNT(*) AS n FROM vacancies').get() as { n: number }).n, 0, 'проверка фильтров в базу ничего не писала');
+  assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM vacancies').get()?.n, 0, 'проверка фильтров в базу ничего не писала');
 });
 
 test('25 ER-MOD-01…ER-MOD-04: агент не ответил — реплика цела, объект шага прежний, «Повторить»; щелчки работают без модели', async () => {
@@ -365,7 +372,7 @@ test('22, раздел 5; 25 FL-07: пока настройка не пройд�
   migrate(db);
   const dir = mkdtempSync(join(tmpdir(), 'jf-gate-'));
   const app = buildApp({
-    db, worker: { wake: () => undefined, resume: () => undefined, onCheck: () => undefined } as unknown as Worker, sources: [], webDir: dir,
+    db, worker: idleWorker(db), sources: [], webDir: dir,
     proximityMapPath: join(dir, 'map.md'), stylePath: join(dir, 'style.md'), resumePath: join(dir, 'resume.md'), storiesPath: join(dir, 'stories.md'),
     profileDir: dir, sandboxDir: dir, dataDir: dir, whisper: { exe: '', model: '', dir }, selfUrl: 'http://127.0.0.1:0', onShutdown: () => undefined,
   });

@@ -1,7 +1,7 @@
 // Оформление резюме (19 RS-19; ADR 0015, дополнение 2026-11-18; 08 ON-08). Данные — вымышленные.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { migrate, openDb } from '../src/server/db.ts';
@@ -87,7 +87,7 @@ test('ON-08: оформление из резюме — картинка ухо�
     { path, fileName: 'cv.pdf', mask: ['alex.demo@example.com'] },
   );
   assert.equal(sent!.images?.length, 1);
-  assert.equal(sent!.images![0].mediaType, 'image/png');
+  assert.equal(sent!.images[0].mediaType, 'image/png');
   assert.equal(design!.style.font, 'calibri');
   assert.equal(design!.style.fontSize, 14, 'размер — в пределах');
   assert.equal(design!.style.nameColor, STYLE_PRESETS.classic.nameColor, 'не цвет — отброшено');
@@ -112,15 +112,14 @@ test('ON-08: оформление из резюме — картинка ухо�
       return { kind: 'ok', stdout: JSON.stringify({ structured_output: replies.shift() }) };
     },
   };
-  type Conv = { conversation: { messages: { proposals: { id: number; detail: string }[]; applied: { editId: number | null }[] }[] } };
-  let conv = (await agent.sendMessage(deps, null, 'Хочу как в моём резюме')) as Conv;
+  let conv = await agent.sendMessage(deps, null, 'Хочу как в моём резюме');
   assert.match(prompts[0], /<resume_design>[\s\S]*Две колонки/);
   assert.match(prompts[0], /<resume_style>[\s\S]*не выбрано — действует «Классическое»/);
   const proposal = conv.conversation.messages.at(-1)!.proposals[0];
   assert.match(proposal.detail, /^Оформление резюме · .*Шрифт: Georgia — с засечками → Calibri — без засечек/);
   assert.equal(repo.getSettings(db).resumeStyle, null, '«сразу» стало предложением');
 
-  conv = (await agent.sendMessage(deps, null, 'да')) as Conv;
+  conv = await agent.sendMessage(deps, null, 'да');
   assert.equal(repo.getSettings(db).resumeStyle!.font, 'calibri');
   await agent.undoEdit(deps, conv.conversation.messages.at(-1)!.applied[0].editId!);
   assert.equal(repo.getSettings(db).resumeStyle, null);

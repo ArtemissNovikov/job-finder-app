@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { migrate, openDb } from '../src/server/db.ts';
 import * as repo from '../src/server/repo.ts';
 import { buildApp } from '../src/server/app.ts';
-import type { Worker } from '../src/server/worker.ts';
 import type { SourceModule } from '../src/server/sources/types.ts';
 import type { AppState, SourceProbe } from '../src/shared/types.ts';
+import { idleWorker } from './support.ts';
 
 // 05 DS-05: проверка доступа к источнику — при старте приложения и по запросу (щелчок на жёлтом источнике).
 
@@ -27,11 +27,11 @@ test('05 DS-05: доступ проверяется при старте и по 
       return 'доступ есть';
     },
   };
-  const linkedin = { id: 'linkedin', name: 'LinkedIn', fetch: async () => [], state: () => 'idle' } as SourceModule;
+  const linkedin: SourceModule = { id: 'linkedin', name: 'LinkedIn', fetch: async () => [], state: () => 'idle' };
   const dir = mkdtempSync(join(tmpdir(), 'jf-probe-'));
   const app = buildApp({
     db,
-    worker: { wake: () => undefined } as unknown as Worker,
+    worker: idleWorker(db),
     sources: [hirify, linkedin],
     webDir: dir,
     proximityMapPath: join(dir, 'map.md'),
@@ -47,13 +47,13 @@ test('05 DS-05: доступ проверяется при старте и по 
   });
   await app.listen({ host: '127.0.0.1', port: 0 });
   try {
-    const state = async () => (await app.inject({ method: 'GET', url: '/api/state' })).json() as AppState;
+    const state = async () => (await app.inject({ method: 'GET', url: '/api/state' })).json<AppState>();
     for (let i = 0; i < 50 && (await state()).check.probes.hirify?.ok !== false; i++) await new Promise((r) => setTimeout(r, 10));
     let probes = (await state()).check.probes;
     assert.deepEqual([probes.hirify.ok, probes.hirify.detail], [false, 'fetch failed'], 'при старте — нет доступа');
     assert.equal(probes.linkedin, undefined, 'у LinkedIn своя проверка — вход');
 
-    const again = (await app.inject({ method: 'POST', url: '/api/sources/hirify/probe' })).json() as SourceProbe;
+    const again = (await app.inject({ method: 'POST', url: '/api/sources/hirify/probe' })).json<SourceProbe>();
     assert.deepEqual([again.ok, again.detail], [true, 'доступ есть']);
     probes = (await state()).check.probes;
     assert.equal(probes.hirify.ok, true, 'по щелчку — доступ есть');

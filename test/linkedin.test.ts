@@ -47,10 +47,10 @@ test('06 PF-06: инструкция отсева читается из 06 и с
   const prompt = extractPrefilterPrompt(readFileSync('rules/vacancy.md', 'utf8'));
   assert.ok(prompt);
   // 06 PF-02: три основания блока условий — и в инструкции, и в схеме ответа.
-  for (const factor of ['banned_country', 'language', 'text_language']) assert.match(prompt!, new RegExp(`${factor} — `));
+  for (const factor of ['banned_country', 'language', 'text_language']) assert.match(prompt, new RegExp(`${factor} — `));
   assert.deepEqual(PREFILTER_SCHEMA.properties.factor.enum, ['banned_country', 'language', 'text_language', null]);
   // Гражданство, удалёнка из чужой страны, грейд и прочее — не дело отсева.
-  for (const factor of ['citizenship', 'remote_country', 'office_country', 'grade', 'other']) assert.doesNotMatch(prompt!, new RegExp(`${factor} —`)); // прежние основания отсева, 06 версия 1.18
+  for (const factor of ['citizenship', 'remote_country', 'office_country', 'grade', 'other']) assert.doesNotMatch(prompt, new RegExp(`${factor} —`)); // прежние основания отсева, 06 версия 1.18
 });
 
 test('ADR 0014, 06 раздел 1: отсеянная по названию — не вакансия, а строка списка «по названию»; источник не ждёт другой', async () => {

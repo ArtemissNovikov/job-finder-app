@@ -14,7 +14,7 @@ import { dateFromName, decodeText } from '../src/shared/review.ts';
 import { buildApp } from '../src/server/app.ts';
 import { track } from '../src/server/tasks.ts';
 import { workingCount, workingOn } from '../src/server/working.ts';
-import type { Worker } from '../src/server/worker.ts';
+import { idleWorker } from './support.ts';
 
 // Разбор интервью по транскрипту (08 TP-5c): чтение файла (IR-02), «кто вы» (IR-04), состояния (IR-10),
 // проверка ссылок на реплики (IR-07), замена транскрипта (IR-11), интервью «задним числом» (IR-03).
@@ -145,7 +145,7 @@ test('файл в UTF-16 и Windows-1251 читается текстом, а н�
   for (let i = 0; i < sample.length; i++) utf16.set([sample.charCodeAt(i) & 0xff, sample.charCodeAt(i) >> 8], 2 + i * 2);
   assert.equal(parseTranscript(decodeText(utf16)).turns.length, 6);
   // Windows-1251: кириллица А…я — байты 0xC0…0xFF, ё — 0xB8.
-  const cp1251 = Uint8Array.from([...sample].map((ch) => {
+  const cp1251 = Uint8Array.from(Array.from(sample, (ch) => {
     const code = ch.charCodeAt(0);
     return code < 0x80 ? code : ch === 'ё' ? 0xb8 : ch === '«' ? 0xab : ch === '»' ? 0xbb : code - 0x410 + 0xc0;
   }));
@@ -183,7 +183,7 @@ test('отказ запроса — 4xx с понятной причиной, а
   const dir = mkdtempSync(join(tmpdir(), 'review-api-'));
   const api = buildApp({
     db,
-    worker: { wake: () => undefined } as unknown as Worker,
+    worker: idleWorker(db),
     sources: [],
     webDir: dir,
     proximityMapPath: join(dir, 'map.md'),
@@ -212,7 +212,7 @@ test('отказ запроса — 4xx с понятной причиной, а
 
 test('интервью «задним числом» статус отклика не меняет; будущая дата — отказ (IR-03)', () => {
   const { db, vacancyId } = setup();
-  const status = () => (db.prepare('SELECT status FROM vacancies WHERE id = ?').get(vacancyId) as { status: string }).status;
+  const status = () => db.prepare('SELECT status FROM vacancies WHERE id = ?').get(vacancyId)?.status;
   assert.equal(status(), 'applied');
   interviews.addPast(db, { vacancyId, stage: 'other', stageName: 'С CEO', startsAt: new Date(Date.now() - 3_600_000), employerTz: 'UTC' });
   assert.equal(status(), 'applied');
@@ -268,10 +268,10 @@ test('лимит и ошибка разбора — в состоянии, с п
   review.upload(db, interviewId, 'talk.txt', text());
   assert.equal(review.brief(db, interviewId).state, 'loaded');
 
-  await review.analyze({ db, sandboxDir, run: async () => ({ kind: 'limit', resetAt: null }) as never }, interviewId);
+  await review.analyze({ db, sandboxDir, run: async () => ({ kind: 'limit', resetAt: null, message: '' }) }, interviewId);
   assert.deepEqual([review.brief(db, interviewId).state, review.brief(db, interviewId).message], ['limit', 'лимит Claude — повторите позже']);
 
-  await review.analyze({ db, sandboxDir, run: async () => ({ kind: 'error', message: 'сбой' }) as never }, interviewId);
+  await review.analyze({ db, sandboxDir, run: async () => ({ kind: 'error', message: 'сбой' }) }, interviewId);
   assert.deepEqual([review.brief(db, interviewId).state, review.brief(db, interviewId).message], ['error', 'сбой']);
 
   await review.analyze({ db, sandboxDir, run: answer({ ...RAW, questions: [], summary: '' }) }, interviewId);
@@ -281,7 +281,7 @@ test('лимит и ошибка разбора — в состоянии, с п
   assert.equal(review.brief(db, interviewId).state, 'ready');
 
   // «Разобрать заново» упёрлось в лимит — готовый разбор не прячется.
-  await review.analyze({ db, sandboxDir, run: async () => ({ kind: 'limit', resetAt: null }) as never }, interviewId);
+  await review.analyze({ db, sandboxDir, run: async () => ({ kind: 'limit', resetAt: null, message: '' }) }, interviewId);
   const kept = review.view(db, interviewId);
   assert.deepEqual([kept.state, kept.hasAnalysis, kept.analysis?.questions.length, kept.questions], ['limit', true, 2, 2]);
   assert.match(review.describeForAgent(db, interviews.getInterview(db, interviewId).vacancyId), /Вопрос 1/);
@@ -289,7 +289,6 @@ test('лимит и ошибка разбора — в состоянии, с п
 
 test('транскрипт — только у прошедшего интервью (IR-02)', () => {
   const { db, vacancyId } = setup();
-  const future = interviews.saveInterview(db, { interviewId: null, vacancyId, stage: 'tech', startsAt: new Date(Date.now() + 86_400_000), durationMin: 60, employerTz: 'UTC', link: null, inCalendar: true });
-  const id = typeof future === 'number' ? future : (future as { id: number }).id;
+  const { id } = interviews.saveInterview(db, { interviewId: null, vacancyId, stage: 'tech', startsAt: new Date(Date.now() + 86_400_000), durationMin: 60, employerTz: 'UTC', link: null, inCalendar: true });
   assert.throws(() => review.upload(db, id, 'talk.txt', text()), /ещё не прошло/);
 });

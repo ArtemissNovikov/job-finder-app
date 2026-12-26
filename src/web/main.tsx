@@ -11,7 +11,10 @@ applyTheme(savedTheme());
 const params = new URLSearchParams(location.search);
 const printVacancy = params.get('print') === 'resume' ? Number(params.get('vacancy')) : null;
 
-createRoot(document.getElementById('root')!).render(
+const root = document.getElementById('root');
+if (!root) throw new Error('На странице нет #root');
+
+createRoot(root).render(
   printVacancy ? (
     <PrintResume vacancyId={printVacancy} fit={params.get('fit') === '1'} />
   ) : (
