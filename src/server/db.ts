@@ -362,12 +362,33 @@ export const MIGRATIONS: readonly string[] = [
 
 export function openDb(path: string): Db {
   const db = new DatabaseSync(path);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  try {
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   return db;
 }
 
+export class NewerDatabaseError extends Error {
+  constructor(version: number) {
+    super(
+      `база новее приложения: версия базы ${version}, приложение знает ${MIGRATIONS.length}. База не изменена. ` +
+        'Обновите приложение (git pull, затем npm install) или верните копию, сделанную до обновления: npm run restore',
+    );
+  }
+}
+
+/** NFR-38: версия базы; база новее приложения — отказ. */
+export function knownVersion(db: Db): number {
+  const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+  if (version > MIGRATIONS.length) throw new NewerDatabaseError(version);
+  return version;
+}
+
 export function migrate(db: Db, upTo = MIGRATIONS.length): number {
-  const current = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+  const current = knownVersion(db);
   for (let version = current; version < upTo; version++) {
     transaction(db, () => {
       db.exec(MIGRATIONS[version]);
@@ -389,13 +410,15 @@ export function transaction<T>(db: Db, fn: () => T): T {
   }
 }
 
+export const backupStamp = (at = new Date()): string => at.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+
 /** NFR-09: копия базы при запуске, до миграций; хранятся последние `keep` копий. */
 export async function backupOnStart(dbPath: string, backupDir: string, keep = 10): Promise<string | null> {
   if (!existsSync(dbPath)) return null;
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
-  const target = join(backupDir, `jobfinder-${stamp}.db`);
+  const target = join(backupDir, `jobfinder-${backupStamp()}.db`);
   const source = new DatabaseSync(dbPath, { readOnly: true });
   try {
+    knownVersion(source);
     await backup(source, target);
   } finally {
     source.close();

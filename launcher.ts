@@ -1,7 +1,11 @@
 import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { configPaths } from './src/server/config.ts';
+import { isAppRunning } from './src/server/health.ts';
+import { startErrorPage } from './src/server/start-error.ts';
 
 // Лаунчер для ярлыка (NFR-25, ADR 0010): если приложение уже запущено — просто открыть браузер,
 // иначе запустить сервер отдельным процессом без окна, дождаться готовности и открыть браузер.
@@ -9,22 +13,20 @@ import { configPaths } from './src/server/config.ts';
 const port = Number(process.env.JOBFINDER_PORT ?? 47821);
 const url = `http://127.0.0.1:${port}`;
 
-async function isUp(): Promise<boolean> {
-  try {
-    const response = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1000) });
-    const body = (await response.json()) as { app?: string };
-    return body.app === 'job-finder';
-  } catch {
-    return false;
-  }
-}
+const isUp = () => isAppRunning(port);
 
-function openBrowser(): void {
+function openBrowser(target: string): void {
   const child =
     process.platform === 'win32'
-      ? spawn('rundll32', ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore' })
-      : spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], { detached: true, stdio: 'ignore' });
+      ? spawn('rundll32', ['url.dll,FileProtocolHandler', target], { detached: true, stdio: 'ignore' })
+      : spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [target], { detached: true, stdio: 'ignore' });
   child.unref();
+}
+
+function showStartError(): void {
+  const page = join(tmpdir(), 'job-finder-start-error.html');
+  writeFileSync(page, startErrorPage(configPaths().logPath), 'utf8');
+  openBrowser(pathToFileURL(page).href);
 }
 
 // macOS (20, срез 8): у программы, запущенной из Finder, PATH короткий — сервер не нашёл бы claude и whisper-cli.
@@ -51,11 +53,13 @@ if (!(await isUp())) {
   server.unref();
   const deadline = Date.now() + 15_000;
   while (!(await isUp())) {
-    if (Date.now() > deadline) {
-      console.error(`Сервер не ответил за 15 с. Журнал: ${configPaths().logPath}`);
+    // Второй щелчок по ярлыку: порт уже занял первый запуск — это не сбой.
+    if ((server.exitCode !== null && !(await isUp())) || Date.now() > deadline) {
+      console.error(`Сервер не запустился. Журнал: ${configPaths().logPath}`);
+      showStartError();
       process.exit(1);
     }
     await new Promise((resolve) => setTimeout(resolve, 300));
   }
 }
-openBrowser();
+openBrowser(url);

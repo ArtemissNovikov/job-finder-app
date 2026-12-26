@@ -7,6 +7,7 @@ import { Worker } from '../src/server/worker.ts';
 import * as repo from '../src/server/repo.ts';
 import * as applications from '../src/server/applications.ts';
 import type { Analyzer, AnalysisOutcome } from '../src/server/analysis/types.ts';
+import type { SourceModule } from '../src/server/sources/types.ts';
 import { buildArgs, buildSystemPrompt, extractMemo, parseCliOutput, parseResetTime } from '../src/server/analysis/claude.ts';
 import { depthFor } from '../src/server/messages.ts';
 import { refusalKind } from '../src/shared/types.ts';
@@ -93,6 +94,23 @@ test('NFR-08: ошибка одного источника не мешает д�
       ['bad', 0, 'сломался'],
     ],
   );
+});
+
+test('05 DS-06: не сохранилась — не виденная: у источника ошибка, следующая проверка берёт её снова', async () => {
+  const db = freshDb();
+  const offered = [vacancy('1', LONG), vacancy('2', 'Совсем другая вакансия про Kafka и микросервисы.'), { ...vacancy('3', LONG), publishedAt: '2020-01-01T00:00:00.000Z' }];
+  const source: SourceModule = { id: 'demo', name: 'demo', fetch: async (context) => offered.filter((v) => !context.isKnown(v.externalId) && !context.isSeen(v.externalId)) };
+  db.exec("CREATE TRIGGER disk_full BEFORE INSERT ON publications WHEN NEW.external_id = '2' BEGIN SELECT RAISE(ABORT, 'диск полон'); END");
+  const [failed] = await runCheck(db, [source]);
+  assert.deepEqual(['1', '2', '3'].map((id) => repo.isSeen(db, 'demo', id)), [true, false, true], 'старая по дате — виденная');
+  assert.equal(failed.newCount, 1);
+  assert.match(failed.error ?? '', /не сохранено вакансий: 1/);
+  assert.equal(repo.lastSourceSuccessAt(db, 'demo'), null, 'следующая проверка не сузит срок выдачи');
+
+  db.exec('DROP TRIGGER disk_full');
+  const [next] = await runCheck(db, [source]);
+  assert.deepEqual([next.newCount, next.error], [1, null]);
+  assert.ok(repo.findPublication(db, 'demo', '2') && repo.isSeen(db, 'demo', '2'));
 });
 
 test('раскладка по вердикту: «Подходит» и «Подходит с оговорками» — во «Входящие», «Не подходит» — в «Отсеянные»', async () => {

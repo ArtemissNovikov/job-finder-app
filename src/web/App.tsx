@@ -1429,26 +1429,28 @@ function SourcesSettings({ settings, linkedinState, onSaved, onAgent }: { settin
   );
 }
 
-function SettingsForm({ settings, onSaved }: { settings: Settings; onSaved: () => void }) {
-  const [draft, setDraft] = useState(settings);
+type FormSettings = Pick<
+  Settings,
+  | 'claudeModel' | 'claudeEffort' | 'concurrency' | 'profileText'
+  | 'contactSearchModel' | 'contactSearchEffort'
+  | 'messageModel' | 'messageEffort' | 'emailMaxChars' | 'telegramMaxChars' | 'linkedinMaxChars'
+  | 'resumeModel' | 'resumeEffort'
+  | 'agentModel' | 'agentEffort'
+>;
+
+function SettingsForm({ settings, onSaved }: { settings: Settings; onSaved: () => Promise<void> }) {
+  const [edits, setEdits] = useState<Partial<FormSettings>>({});
   const [saved, setSaved] = useState(false);
-  const [dirty, setDirty] = useState(false);
-  // Настройки мог поменять агент (ADR 0012): пока форму не правят, она показывает текущие значения.
-  const current = JSON.stringify(settings);
-  useEffect(() => {
-    if (!dirty) setDraft(settings);
-  }, [current]);
-  const set = <K extends keyof Settings>(key: K, value: Settings[K]) => {
-    setDraft({ ...draft, [key]: value });
+  const draft: FormSettings = { ...settings, ...edits };
+  const set = <K extends keyof FormSettings>(key: K, value: FormSettings[K]) => {
+    setEdits({ ...edits, [key]: value });
     setSaved(false);
-    setDirty(true);
   };
   const save = async () => {
-    const { enabledSources: _sources, filters: _filters, hirifyMaxReads: _reads, maxAgeDays: _age, linkedinMaxReads: _liReads, ...own } = draft;
-    await api.settings(own);
+    await api.settings(edits);
+    await onSaved();
+    setEdits((now) => (now === edits ? {} : now));
     setSaved(true);
-    setDirty(false);
-    onSaved();
   };
 
   return (

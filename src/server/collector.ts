@@ -98,23 +98,27 @@ function store(db: Db, source: SourceModule, outcome: PromiseSettledResult<RawPu
     return result;
   }
   // Публикации обрабатываются по одной, поэтому копии внутри пачки находятся так же, как копии в реестре.
-  // Всё, что вернул источник, — виденное (DS-06), даже если отсеется по возрасту.
-  repo.markSeen(db, source.id, outcome.value.map((raw) => raw.externalId));
+  const settled: string[] = [];
   let tooOld = 0;
   for (const raw of outcome.value) {
     // DS-07: старше N дней в анализ не идёт; дата неизвестна — проходит (MR-04).
     if (raw.publishedAt && Date.now() - Date.parse(raw.publishedAt) > maxAgeMs) {
       tooOld++;
+      settled.push(raw.externalId);
       continue;
     }
     try {
       const kind = ingest(db, source.id, raw);
       if (kind === 'new') result.newCount++;
       if (kind === 'copy') result.copies++;
+      settled.push(raw.externalId);
     } catch (error) {
       log('error', `источник ${source.id}: не удалось сохранить ${raw.externalId}`, error);
     }
   }
+  repo.markSeen(db, source.id, settled);
+  const lost = outcome.value.length - settled.length;
+  if (lost) result.error = `не сохранено вакансий: ${lost}, попробую снова в следующую проверку`;
   if (tooOld) log('info', `источник ${source.id}: старше ${repo.getSettings(db).maxAgeDays} дн., не взято: ${tooOld}`);
   return result;
 }

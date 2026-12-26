@@ -2,6 +2,7 @@ import { closeBrowser } from './resume-pdf.ts';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from './config.ts';
 import { backupOnStart, migrate, openDb } from './db.ts';
+import type { Db } from './db.ts';
 import { initLog, log } from './log.ts';
 import { buildApp } from './app.ts';
 import { Worker } from './worker.ts';
@@ -21,14 +22,24 @@ log('info', `запуск, данные: ${config.dataDir}`);
 const sttProblem = sttMissing({ exe: config.whisperExe, model: config.whisperModel });
 log(sttProblem ? 'warn' : 'info', `распознавание речи: ${sttProblem ?? `готово (${config.whisperExe})`}`);
 
-const backupPath = await backupOnStart(config.dbPath, config.backupDir);
-if (backupPath) log('info', `бэкап базы: ${backupPath}`);
+const failStart = (what: string, error: unknown): never => {
+  log('error', `${what}: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+};
+
+async function prepareDatabase(): Promise<Db> {
+  const backupPath = await backupOnStart(config.dbPath, config.backupDir);
+  if (backupPath) log('info', `бэкап базы: ${backupPath}`);
+  const opened = openDb(config.dbPath);
+  migrate(opened);
+  return opened;
+}
+
+const db = await prepareDatabase().catch((error: unknown) => failStart('база не открылась', error));
 // Инструкции Claude живут только на время вызова; остатки прежних версий и сбоев — в папке данных не копятся (20).
 const leftovers = cleanSystemPrompts(config.dataDir);
 if (leftovers) log('info', `убраны старые файлы инструкций Claude: ${leftovers}`);
 
-const db = openDb(config.dbPath);
-migrate(db);
 setCallRecorder((call) => recordCall(db, call));
 // Профиль — в папке данных, не в репозитории (20): файлы из прежнего места переносятся один раз.
 // Только в рабочую папку данных: в макет и тесты (своя JOBFINDER_DATA_DIR) профиль владельца не попадает.
@@ -84,8 +95,7 @@ try {
   // Только локальный адрес (NFR-02).
   await app.listen({ host: '127.0.0.1', port: config.port });
 } catch (error) {
-  log('error', `не удалось занять порт ${config.port}`, error);
-  process.exit(1);
+  failStart(`не удалось занять порт ${config.port}`, error);
 }
 worker.start();
 const sweep = () => {

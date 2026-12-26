@@ -626,10 +626,11 @@ const HEADER_LABEL: Record<keyof ResumeHeader, string> = {
   education: 'Образование — строка в резюме (можно пусто)',
 };
 
-export function ResumeHeaderForm({ settings, onSaved }: { settings: Settings; onSaved: () => void }) {
+export function ResumeHeaderForm({ settings, onSaved }: { settings: Settings; onSaved: () => Promise<void> }) {
   const empty = Object.fromEntries(HEADER_FIELDS.map((k) => [k, ''])) as unknown as ResumeHeader;
-  const [draft, setDraft] = useState({ en: { ...empty, ...(settings.resumeHeaders?.en ?? {}) }, ru: { ...empty, ...(settings.resumeHeaders?.ru ?? {}) } });
+  const [edits, setEdits] = useState<Record<ResumeLang, Partial<ResumeHeader>>>({ en: {}, ru: {} });
   const [saved, setSaved] = useState(false);
+  const draft = { en: { ...empty, ...settings.resumeHeaders.en, ...edits.en }, ru: { ...empty, ...settings.resumeHeaders.ru, ...edits.ru } };
   return (
     <div className="settings">
       <h2>Шапка резюме</h2>
@@ -640,7 +641,7 @@ export function ResumeHeaderForm({ settings, onSaved }: { settings: Settings; on
           {HEADER_FIELDS.map((k) => (
             <label key={k}>
               {HEADER_LABEL[k]}
-              <input value={draft[l][k]} onChange={(e) => (setSaved(false), setDraft({ ...draft, [l]: { ...draft[l], [k]: e.target.value } }))} />
+              <input value={draft[l][k]} onChange={(e) => (setSaved(false), setEdits({ ...edits, [l]: { ...edits[l], [k]: e.target.value } }))} />
             </label>
           ))}
         </div>
@@ -650,8 +651,9 @@ export function ResumeHeaderForm({ settings, onSaved }: { settings: Settings; on
           className="primary"
           onClick={async () => {
             await api.settings({ resumeHeaders: draft });
+            await onSaved();
+            setEdits((now) => (now === edits ? { en: {}, ru: {} } : now));
             setSaved(true);
-            onSaved();
           }}
         >
           Сохранить

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
 import { MIGRATIONS, migrate, openDb } from '../src/server/db.ts';
+import { startErrorPage } from '../src/server/start-error.ts';
 
 const versionOf = (path: string): unknown => {
   const db = openDb(path);
@@ -40,15 +42,18 @@ const answers = (host: string, port: number): Promise<boolean> =>
     socket.once('timeout', () => finish(false));
   });
 
+function startServer(root: string, dataDir: string, port: number): ChildProcess {
+  const env = { ...process.env, APPDATA: root, LOCALAPPDATA: root, HOME: root, USERPROFILE: root, XDG_DATA_HOME: root, JOBFINDER_DATA_DIR: dataDir, JOBFINDER_PORT: String(port) };
+  return spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(import.meta.dirname, '..', 'src', 'server', 'main.ts')], { env, stdio: 'ignore' });
+}
+
 test('NFR-02, NFR-09: сервер отвечает только на 127.0.0.1, а копия базы снята до миграций', async () => {
   const root = mkdtempSync(join(tmpdir(), 'jf-start-'));
   const dataDir = join(root, 'data');
   const old = MIGRATIONS.length - 1;
   const port = await freePort();
-  const env = { ...process.env, APPDATA: root, LOCALAPPDATA: root, HOME: root, USERPROFILE: root, XDG_DATA_HOME: root, JOBFINDER_DATA_DIR: dataDir, JOBFINDER_PORT: String(port) };
-  const start = () => spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(import.meta.dirname, '..', 'src', 'server', 'main.ts')], { env, stdio: 'ignore' });
   const url = `http://127.0.0.1:${port}`;
-  const stop = async (server: ReturnType<typeof start>) => {
+  const stop = async (server: ChildProcess) => {
     if (server.exitCode !== null) return;
     const gone = once(server, 'exit');
     await fetch(`${url}/api/shutdown`, { method: 'POST' }).catch(() => server.kill());
@@ -56,7 +61,7 @@ test('NFR-02, NFR-09: сервер отвечает только на 127.0.0.1,
     await gone;
     clearTimeout(timer);
   };
-  const ready = async (server: ReturnType<typeof start>) => {
+  const ready = async (server: ChildProcess) => {
     for (let i = 0; i < 150 && server.exitCode === null; i++) {
       if (await answers('127.0.0.1', port)) return;
       await sleep(100);
@@ -69,7 +74,7 @@ test('NFR-02, NFR-09: сервер отвечает только на 127.0.0.1,
   migrate(before, old);
   before.close();
 
-  const server = start();
+  const server = startServer(root, dataDir, port);
   try {
     await ready(server);
     const others = Object.values(networkInterfaces()).flatMap((list) => (list ?? []).filter((i) => i.family === 'IPv4' && !i.internal).map((i) => i.address));
@@ -83,6 +88,39 @@ test('NFR-02, NFR-09: сервер отвечает только на 127.0.0.1,
   assert.equal(versionOf(join(dataDir, 'backups', copies[0])), old, 'в копии — база до миграций');
   assert.equal(versionOf(join(dataDir, 'jobfinder.db')), MIGRATIONS.length);
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+test('NFR-38: база новее приложения — не запускается, базу не меняет, копию не делает, причину показывает', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'jf-newer-'));
+  const dataDir = join(root, 'data');
+  mkdirSync(dataDir, { recursive: true });
+  const newer = openDb(join(dataDir, 'jobfinder.db'));
+  migrate(newer);
+  newer.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`);
+  assert.throws(() => migrate(newer), /база новее приложения/);
+  newer.close();
+  const before = readFileSync(join(dataDir, 'jobfinder.db'));
+
+  const server = startServer(root, dataDir, await freePort());
+  const timer = setTimeout(() => server.kill(), 10_000);
+  await once(server, 'exit');
+  clearTimeout(timer);
+  assert.equal(server.exitCode, 1);
+  assert.deepEqual(readdirSync(join(dataDir, 'backups')), []);
+  assert.ok(before.equals(readFileSync(join(dataDir, 'jobfinder.db'))));
+  assert.match(startErrorPage(join(dataDir, 'jobfinder.log')), /<p>[^<]*база новее приложения[^<]*npm run restore/);
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+test('страница о сбое запуска: причина — только из последнего запуска, без разметки из журнала', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jf-page-'));
+  const path = join(dir, 'jobfinder.log');
+  assert.match(startErrorPage(path), /причина не записана/, 'журнала нет');
+  writeFileSync(path, '2026-01-01T00:00:00.000Z INFO запуск, данные: x\n2026-01-01T00:00:01.000Z ERROR прошлая беда\n2026-01-02T00:00:00.000Z INFO запуск, данные: x\n');
+  assert.match(startErrorPage(path), /причина не записана/);
+  appendFileSync(path, '2026-01-02T00:00:01.000Z ERROR порт <занят> & всё\n');
+  assert.match(startErrorPage(path), /порт &lt;занят&gt; &amp; всё/);
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('ADR 0002: внешние ключи включены — запись без вакансии база не примет', () => {

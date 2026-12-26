@@ -148,7 +148,6 @@
   },
   "typescript(no-unsafe-type-assertion)": {
     "e2e/fake-claude.ts": 1,
-    "launcher.ts": 1,
     "prototype/fake-claude.ts": 6,
     "prototype/server.ts": 1,
     "src/server/agent-setup.ts": 2,
@@ -232,8 +231,7 @@
   },
   "unicorn(no-useless-fallback-in-spread)": {
     "src/server/app.ts": 2,
-    "src/shared/resume-style.ts": 1,
-    "src/web/Resume.tsx": 2
+    "src/shared/resume-style.ts": 1
   },
   "unused-directive": {}
 }

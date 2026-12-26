@@ -20,6 +20,7 @@
     "prototype": "vite build --outDir ../../dist/web-prototype --emptyOutDir && node prototype/server.ts",
     "prototype:empty": "vite build --outDir ../../dist/web-prototype --emptyOutDir && node prototype/empty.ts",
     "doctor": "node scripts/doctor.mjs",
+    "restore": "node --disable-warning=ExperimentalWarning scripts/restore.ts",
     "shortcut": "node scripts/shortcut.mjs"
   },
   "dependencies": {
