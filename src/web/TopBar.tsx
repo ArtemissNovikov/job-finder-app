@@ -1,0 +1,146 @@
+import { useState } from 'react';
+import type { AppState, LinkedinState, SourceProbe, SourceResult } from '../shared/types.ts';
+import { api } from './api.ts';
+import { MOD, formatTime } from './common.tsx';
+
+export function TopBar({ state, onChange, onAgent }: { state: AppState; onChange: () => void; onAgent: () => void }) {
+  const { check, queue, settings } = state;
+  const [cap, setCap] = useState(settings.perWindowCap?.toString() ?? '');
+
+  const run = async (action: () => Promise<unknown>) => {
+    await action();
+    onChange();
+  };
+
+  const shutdown = () => {
+    const running = queue.running > 0 ? `
+Сейчас анализируется вакансий: ${queue.running} — анализ продолжится при следующем запуске.` : '';
+    if (!window.confirm(`Выключить Job Finder?${running}
+Запустить снова — ярлыком на рабочем столе.`)) return;
+    run(api.shutdown).catch(() => undefined);
+  };
+
+  return (
+    <header className="topbar">
+      <button
+        className="primary"
+        disabled={check.running || settings.enabledSources.length === 0}
+        title={settings.enabledSources.length === 0 ? 'Не включён ни один источник — «Настройки → Источники»' : undefined}
+        onClick={() => run(api.check)}
+      >
+        {check.running ? 'Проверяю…' : 'Проверить'}
+      </button>
+      <button className="agent-button" onClick={onAgent} title={`Агент — ${MOD}K`}>
+        Агент <span className="kbd">{MOD}K</span>
+      </button>
+
+      <div className="sources">
+        {settings.enabledSources.length === 0 && <span className="muted small">источники не включены — «Настройки → Источники»</span>}
+        {check.sources.map((s) => {
+          if (s.sourceId === 'linkedin' && state.linkedin !== 'idle') return <LinkedinChip key={s.sourceId} state={state.linkedin} run={run} />;
+          if (s.sourceId === 'linkedin' && s.needsLogin) return <LinkedinChip key={s.sourceId} state="needs_login" run={run} />;
+          return <SourceChip key={s.sourceId} result={s} probe={check.probes[s.sourceId]} run={run} />;
+        })}
+      </div>
+
+      <div className="queue">
+        <QueueStatus state={state} />
+        {(queue.pause || queue.waitingForCheck) && <button onClick={() => run(api.resume)}>Продолжить</button>}
+      </div>
+
+      <label className="toggle" title="Продолжать анализ самому после сброса лимита">
+        <input
+          type="checkbox"
+          checked={settings.autoContinue}
+          onChange={(e) => run(() => api.settings({ autoContinue: e.target.checked }))}
+        />
+        дорабатывать очередь
+      </label>
+      <label className="cap" title="Не больше N вакансий на анализ за 5-часовое окно, повтор после ошибки считается ещё раз; пусто — без ограничения">
+        не больше
+        <input
+          value={cap}
+          inputMode="numeric"
+          placeholder="—"
+          onChange={(e) => setCap(e.target.value.replace(/\D/g, ''))}
+          onBlur={() => run(() => api.settings({ perWindowCap: cap ? Number(cap) : null }))}
+        />
+        за окно
+      </label>
+
+      <Tasks state={state} />
+      <span className="last-check">{check.lastCheckAt ? `проверено ${formatTime(check.lastCheckAt)}` : 'ещё не проверяли'}</span>
+      <span className="alive" title="Сервер приложения отвечает">
+        ● работает
+      </span>
+      <button onClick={shutdown} title="Остановить приложение">
+        Выключить
+      </button>
+    </header>
+  );
+}
+
+function SourceChip({ result, probe, run }: { result: SourceResult; probe?: SourceProbe; run: (action: () => Promise<unknown>) => unknown }) {
+  const probeNewer = !!probe && (!result.checkedAt || probe.at > result.checkedAt);
+  const probing = probeNewer && probe.ok === null;
+  const failed = probeNewer ? probe.ok === false : !!result.error;
+  const reason = probeNewer ? probe.detail : result.error;
+  const text = probing ? 'проверяю…' : failed ? (probeNewer ? 'нет доступа' : 'ошибка') : `+${result.newCount}${result.copies > 0 ? ` (копий ${result.copies})` : ''}`;
+  const hint = [probe?.ok ? `${probe.detail} · ${new Date(probe.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : null, result.titleDropped ? `отсеяно по названию: ${result.titleDropped}` : null]
+    .filter(Boolean)
+    .join(' · ');
+  if (failed && probe) {
+    return (
+      <button type="button" className="source problem" title={`${reason} · щёлкните — проверить доступ`} onClick={() => run(() => api.probeSource(result.sourceId))}>
+        {result.name}: {text}
+      </button>
+    );
+  }
+  return (
+    <span className={failed ? 'source problem' : 'source'} title={failed ? (reason ?? undefined) : hint || undefined}>
+      {result.name}: {text}
+    </span>
+  );
+}
+
+function LinkedinChip({ state, run }: { state: LinkedinState; run: (action: () => Promise<unknown>) => unknown }) {
+  if (state === 'collecting') return <span className="source">LinkedIn: собираю…</span>;
+  if (state === 'login_window') return <span className="source problem">LinkedIn: войдите в открытом окне</span>;
+  return (
+    <span className="source problem">
+      LinkedIn: нужен вход{' '}
+      <button className="quiet" onClick={() => run(api.linkedinLogin)}>
+        Открыть окно LinkedIn
+      </button>
+    </span>
+  );
+}
+
+function Tasks({ state }: { state: AppState }) {
+  const { working, ready } = state.tasks;
+  if (!working && !ready) return null;
+  return (
+    <span className="tasks-chip" title="Письма и поиск контактов в фоне; «готово» гаснет, когда откроете вакансию">
+      {working > 0 && <span className="working">пишется {working}</span>}
+      {working > 0 && ready > 0 && ' · '}
+      {ready > 0 && <span className="ready">готово {ready}</span>}
+    </span>
+  );
+}
+
+function QueueStatus({ state }: { state: AppState }) {
+  const { queue } = state;
+  const waiting = queue.pending + queue.running;
+  if (queue.pause) {
+    const what = queue.pause.reason === 'cap' ? 'потолок за окно' : 'лимит исчерпан';
+    const when = queue.pause.resetAt ? `сбросится в ${formatTime(queue.pause.resetAt)}` : 'время сброса неизвестно';
+    return (
+      <span className="status warn">
+        ожидают анализа: {waiting} · {what}, {when}
+      </span>
+    );
+  }
+  if (queue.waitingForCheck) return <span className="status warn">лимит сброшен · ожидают анализа: {waiting} · нажмите «Проверить»</span>;
+  if (waiting === 0) return <span className="status">анализ: очередь пуста</span>;
+  return <span className="status busy">анализирую… ожидают: {waiting}</span>;
+}

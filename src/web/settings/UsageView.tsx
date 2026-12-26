@@ -1,0 +1,70 @@
+import { useEffect, useState } from 'react';
+import type { UsageSummary } from '../../shared/types.ts';
+import { api } from '../api.ts';
+
+const KIND_LABEL: Record<string, string> = {
+  analysis: 'Анализ вакансий',
+  message: 'Сообщения',
+  resume: 'Резюме',
+  prefilter: 'Предварительный отсев',
+  titles: 'Отбор по названию',
+  contacts: 'Поиск контактов',
+  agent: 'Агент',
+  probe: 'Пробы',
+};
+
+export function UsageView() {
+  const [data, setData] = useState<UsageSummary[] | null>(null);
+  useEffect(() => {
+    api.usage().then(setData, () => setData(null));
+  }, []);
+  if (!data) return null;
+  const tokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)} тыс.` : String(n));
+  return (
+    <div className="settings">
+      <h2>Расход Claude</h2>
+      <p className="wide muted small">
+        Стоимость — расчётная по ценам API: по подписке деньги не списываются, но она показывает, сколько лимита съел вызов.
+      </p>
+      {data.map((period) => (
+        <div key={period.hours} className="wide">
+          <h3 className="small">
+            За {period.hours === 5 ? '5 часов (окно подписки)' : period.hours === 24 ? 'сутки' : 'неделю'} — ${period.totalCostUsd.toFixed(2)}
+          </h3>
+          {period.groups.length === 0 ? (
+            <p className="muted small">Вызовов не было.</p>
+          ) : (
+            <table className="requirements">
+              <thead>
+                <tr>
+                  <th>Что</th>
+                  <th>Модель</th>
+                  <th>Вызовов</th>
+                  <th>Вход / из кеша / выход, токенов</th>
+                  <th>Стоимость</th>
+                  <th>Доля</th>
+                </tr>
+              </thead>
+              <tbody>
+                {period.groups.map((g) => (
+                  <tr key={`${g.kind}-${g.model}-${g.effort}`}>
+                    <td>{KIND_LABEL[g.kind] ?? g.kind}</td>
+                    <td className="muted">
+                      {g.model}, {g.effort}
+                    </td>
+                    <td>{g.calls}</td>
+                    <td className="muted">
+                      {tokens(g.inputTokens + g.cacheCreationTokens)} / {tokens(g.cacheReadTokens)} / {tokens(g.outputTokens)}
+                    </td>
+                    <td>${g.costUsd.toFixed(2)}</td>
+                    <td className="muted">{period.totalCostUsd ? Math.round((g.costUsd / period.totalCostUsd) * 100) : 0}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
