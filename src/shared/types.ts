@@ -524,8 +524,6 @@ export const AGENT_ACTIONS = [
 ] as const;
 export type AgentActionType = (typeof AGENT_ACTIONS)[number];
 
-export const IMMEDIATE_ACTIONS: AgentActionType[] = ['settings', 'disagree', 'recheck', 'resume_build', 'filter_approve'];
-
 export interface AgentProposal {
   id: number;
   type: AgentActionType;

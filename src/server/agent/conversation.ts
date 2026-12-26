@@ -1,0 +1,71 @@
+import type { Db } from '../db.ts';
+import { awaitingProposals } from '../approval.ts';
+import * as repo from '../repo.ts';
+import type { Conversation } from '../../shared/types.ts';
+import { record, text } from '../../shared/read.ts';
+
+export function getConversation(db: Db, vacancyId: number | null, scope: string | null = null): Conversation {
+  const messages = repo.storedMessages(db, repo.findConversation(db, vacancyId, scope));
+  const undone = repo.undoneEdits(db);
+  return {
+    vacancyId,
+    historyLimit: repo.getSettings(db).agentHistoryLimit,
+    awaiting: awaitingProposals(messages.map((m) => m.data)).map((p) => p.id),
+    messages: messages.map((m) => ({
+      id: m.id,
+      role: m.role,
+      text: m.text,
+      proposals: m.data.proposals ?? [],
+      applied: (m.data.applied ?? []).map(({ editId, type, summary }) => ({ editId, type, summary, undone: editId !== null && undone.has(editId) })),
+      errors: m.data.errors ?? [],
+      recheck: m.data.recheck ?? null,
+      createdAt: m.createdAt,
+    })),
+  };
+}
+
+export function clearConversation(db: Db, vacancyId: number | null): void {
+  const id = repo.findConversation(db, vacancyId);
+  if (id !== null) repo.clearMessages(db, id);
+}
+
+export function renderConversation(messages: repo.StoredMessage[]): string {
+  const lines: string[] = [];
+  for (const m of messages) {
+    const who = m.role === 'user' ? 'соискатель' : m.role === 'agent' ? 'агент' : m.role === 'event' ? 'событие' : 'приложение';
+    lines.push(`[${who}] ${m.text}`);
+    for (const p of m.data.proposals ?? []) lines.push(`  (предложение ${p.id}, ${p.type}: ${p.detail}; params: ${JSON.stringify(p.params)})`);
+    for (const a of m.data.applied ?? []) lines.push(`  (применено${a.proposalId ? ` предложение ${a.proposalId}` : ''}: ${a.summary})`);
+    for (const id of m.data.withdrawn ?? []) lines.push(`  (снято предложение ${id})`);
+    for (const e of m.data.errors ?? []) lines.push(`  (не выполнено: ${e})`);
+    if (m.data.recheck) lines.push(`  (приложение: ${m.data.recheck.text}; номера вакансий: ${m.data.recheck.vacancyIds.join(', ')})`);
+  }
+  return lines.join('\n');
+}
+
+/** Действие, каким его прислала модель: ничего ещё не проверено. */
+export interface ModelAction {
+  op: string;
+  type: string;
+  proposal: number | null;
+  summary: string;
+  params_json: string;
+}
+
+export function readAnswer(output: unknown): { reply: string; actions: ModelAction[] } {
+  const { reply, actions } = record(output);
+  return { reply: text(reply).trim() || '…', actions: Array.isArray(actions) ? actions.map(readAction) : [] };
+}
+
+function readAction(value: unknown): ModelAction {
+  const a = record(value);
+  return {
+    op: text(a.op),
+    type: text(a.type),
+    proposal: typeof a.proposal === 'number' ? a.proposal : null,
+    summary: text(a.summary),
+    params_json: typeof a.params_json === 'string' ? a.params_json : JSON.stringify(a.params_json ?? {}),
+  };
+}
+
+export const resetTime = (at: Date): string => at.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });

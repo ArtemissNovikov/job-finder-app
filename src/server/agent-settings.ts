@@ -50,7 +50,7 @@ export interface SettingsEdit {
   text: string;
 }
 
-export function agentSettings(current: Settings, patch: Partial<Settings>): SettingsEdit {
+export function agentSettings(current: Settings, patch: Record<string, unknown>): SettingsEdit {
   const personal = { resumeHeaders: true, resumeFile: true, contactsManual: true } satisfies Record<Personal, true>;
   if (Object.keys(patch).some((key) => Object.hasOwn(personal, key))) throw new ForbiddenSetting('имя, контакты и шапку резюме меняет только сам соискатель: «Настройки → Профиль → Шапка резюме»');
   const allowed = sanitizeSettings(Object.fromEntries(Object.entries(patch).filter(([key]) => isAgentSetting(key))));

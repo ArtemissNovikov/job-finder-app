@@ -2,16 +2,16 @@ import type { Db } from './db.ts';
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
-import {
-  FILTER_RULES, actionHelp, filterPlacesContext, filtersContext, handleActions, hirifyContext, renderConversation, schemaFor,
-} from './agent.ts';
-import type { AgentDeps } from './agent.ts';
+import type { AgentDeps } from './agent/action.ts';
+import { filterPlacesContext, filtersContext, hirifyContext, regionsContext } from './agent/contexts.ts';
+import { readAnswer, renderConversation, resetTime } from './agent/conversation.ts';
+import { FILTER_RULES, schemaFor } from './agent/prompt.ts';
+import { handleActions } from './agent/proposals.ts';
+import { ACTIONS } from './agent/registry.ts';
 import { connectedSources } from './filters.ts';
 import { listProximityMap } from './profile.ts';
 import { resumeForModel } from './resume-file.ts';
 import { roleForAgent } from '../shared/role.ts';
-import { regionCountries } from '../shared/country-lists.ts';
-import { REGIONS } from '../shared/regions.ts';
 import { MARK_LABEL, STEP_BUTTON, STEP_TITLE, haveList } from '../shared/setup.ts';
 import type { OnbStep } from '../shared/setup.ts';
 import type { AgentActionType, Settings } from '../shared/types.ts';
@@ -35,15 +35,6 @@ const ALLOWED: Record<AgentStep, AgentActionType[]> = {
 
 /** Что агент делает сам, без реплики соискателя: только черновики, которые шаг показывает списком. */
 const SELF: Partial<Record<AgentStep, AgentActionType[]>> = { did: ['map_fill'], didnt: ['requirements_set'] };
-
-const ACTION_NOTES: Partial<Record<AgentActionType, string>> = {
-  map_fill:
-    '- map_fill {"entries": [{"subject": "что умеет", "section": "Общее" | "Навыки" | "Инструменты" | "Домены", "evidence": "где и сколько — из резюме"}]} — записи карты уровня «есть» из резюме, все одним действием. В «Общее» — стаж в роли (по датам мест работы), образование, уровень английского, если они есть в резюме. Запись, которая есть только в списке навыков, без места и срока, — evidence: "только в списке навыков".',
-  requirements_set:
-    '- requirements_set {"items": ["требование", …]} — список из 20–30 требований, частых для ролей таблицы, включая смежные, — тех, которых нет среди записей «есть». Составляется один раз.',
-  requirements_mark:
-    '- requirements_mark {"did": [номера], "similar": [номера], "didnt": [номера], "clear": [номера — снять отметку], "rest": "didnt" — отметить так все неотмеченные («остальное не делал»)} — отметки по номерам списка.',
-};
 
 const COMMON = (step: AgentStep) => `Ты — агент первичной настройки приложения Job Finder: оно ищет вакансии для соискателя и оценивает их по его опыту. Настройка идёт по шагам; сейчас шаг «${STEP_TITLE[step]}», говори только о нём. Объект шага соискатель видит на экране над разговором — не пересказывай его целиком, говори, что изменилось и что нужно от него.
 
@@ -112,7 +103,7 @@ async function stepContext(deps: AgentDeps, step: AgentStep, settings: Settings)
         resume,
         `<conditions>\n${JSON.stringify(settings.conditions)}\n</conditions>`,
         `<special_rules>\n${JSON.stringify(settings.role.memoRules)}\n</special_rules>`,
-        `<regions>\n${REGIONS.map((r) => `${r.name} (${r.names.join(', ')}) — стран: ${regionCountries(r.key, settings.conditions.regionEdits).length}`).join('\n')}\n</regions>`,
+        `<regions>\n${regionsContext(settings.conditions)}\n</regions>`,
       ];
     case 'sources': {
       const connected = connectedSources(db);
@@ -163,7 +154,7 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
     const system = [
       COMMON(step),
       STEP_TEXT[step],
-      `Действия:\n${allowed.map((t) => ACTION_NOTES[t] ?? actionHelp(t)).join('\n')}`,
+      `Действия:\n${allowed.map((type) => ACTIONS[type].help).join('\n')}`,
       ...(await stepContext(deps, step, settings)),
     ]
       .filter(Boolean)
@@ -183,17 +174,17 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
     if (read.kind !== 'ok') {
       const text =
         read.kind === 'limit'
-          ? `Лимит подписки исчерпан${read.resetAt ? `, сбросится в ${read.resetAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : ''}. Всё сделанное сохранено — после сброса нажмите «Повторить». Править щелчком можно и сейчас.`
+          ? `Лимит подписки исчерпан${read.resetAt ? `, сбросится в ${resetTime(read.resetAt)}` : ''}. Всё сделанное сохранено — после сброса нажмите «Повторить». Править щелчком можно и сейчас.`
           : `Агент не ответил: ${read.message}. Ничего не изменилось — нажмите «Повторить». Править щелчком можно и без агента.`;
       log('warn', `агент шага «${STEP_TITLE[step]}»: ${read.kind === 'limit' ? 'лимит подписки' : read.message}`);
       repo.addMessage(db, convId, 'app', text);
       failed.set(step, reason);
       return false;
     }
-    const output = read.output as { reply?: string; actions?: { op: string; type: string; proposal: number | null; summary: string; params_json: string }[] };
-    const data = await handleActions(deps, { convId, vacancyId: null }, output.actions ?? [], { allowed, immediate: reason === 'reply' ? allowed : (SELF[step] ?? []) });
+    const { reply, actions } = readAnswer(read.output);
+    const data = await handleActions(deps, { convId, vacancyId: null }, actions, { allowed, immediate: reason === 'reply' ? allowed : (SELF[step] ?? []) });
     repo.markEventsSeen(db, convId);
-    repo.addMessage(db, convId, 'agent', String(output.reply ?? '').trim() || '…', data);
+    repo.addMessage(db, convId, 'agent', reply, data);
     const onboarding = repo.getSettings(db).onboarding;
     repo.updateSettings(db, { onboarding: { ...onboarding, steps: { ...onboarding.steps, [step]: { ...onboarding.steps[step], greeted: true, stale: false } } } });
     after();
