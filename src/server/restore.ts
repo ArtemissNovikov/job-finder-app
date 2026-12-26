@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { NewerDatabaseError, backupStamp, knownVersion, openDb } from './db.ts';
-import type { Db } from './db.ts';
+import type { OpenDb } from './db.ts';
 
 export interface BackupCopy {
   name: string;
@@ -28,7 +28,7 @@ export function listBackups(backupDir: string): BackupCopy[] {
 
 /** Раскрытая копия — один проверенный файл: записи из её -wal уже внутри. */
 function check(path: string): void {
-  let db: Db | undefined;
+  let db: OpenDb | undefined;
   try {
     db = openDb(path);
     if (knownVersion(db) === 0) throw new RestoreError('в копии нет данных — выберите другую');

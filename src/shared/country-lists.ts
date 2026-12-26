@@ -1,6 +1,7 @@
 import { countryCode, countryName, isCountry, sortCountries } from './countries.ts';
 import { REGIONS } from './regions.ts';
 import type { Region } from './regions.ts';
+import { oneOf, record, records, strings } from './read.ts';
 
 export type CountryList = 'remoteOnly' | 'anyFormat';
 export const COUNTRY_LISTS: CountryList[] = ['remoteOnly', 'anyFormat'];
@@ -119,8 +120,9 @@ export function removeRegion(lists: CountryLists, list: CountryList, region: str
  * в другом списке; убранная из состава остаётся в списке — теряет только цвет. Правка, возвращающая справочный состав, стирается.
  */
 export function editRegion(lists: CountryLists, region: string, country: string, op: 'add' | 'remove'): CountryLists {
-  if (!isRegion(region) || !isCountry(country)) return lists;
-  const base = REGION_BY_KEY.get(region)!.countries.includes(country);
+  const known = REGION_BY_KEY.get(region);
+  if (!known || !isCountry(country)) return lists;
+  const base = known.countries.includes(country);
   const regionEdits = lists.regionEdits.filter((e) => !(e.region === region && e.country === country));
   if ((op === 'add' && !base) || (op === 'remove' && base)) regionEdits.push({ region, country, op });
   let next: CountryLists = { ...lists, regionEdits };
@@ -174,21 +176,19 @@ export function changeLists(lists: CountryLists, changes: Partial<Record<Country
 
 /** Списки из базы или из чужих рук: только известные страны и регионы, страна — в одном списке, без повторов. */
 export function sanitizeLists(body: unknown): CountryLists {
-  const b = (body ?? {}) as Record<string, unknown>;
-  const codes = (v: unknown): string[] => (Array.isArray(v) ? sortCountries([...new Set(v.filter((x): x is string => typeof x === 'string' && isCountry(x)))]) : []);
+  const b = record(body);
+  const codes = (v: unknown): string[] => sortCountries([...new Set(strings(v).filter(isCountry))]);
   const anyFormat = codes(b.anyFormat);
   const remoteOnly = without(codes(b.remoteOnly), anyFormat);
   const regions: RegionMark[] = [];
-  for (const m of Array.isArray(b.regions) ? (b.regions as RegionMark[]) : []) {
-    if (m && isRegion(m.region) && COUNTRY_LISTS.includes(m.list) && !regions.some((x) => x.region === m.region && x.list === m.list)) {
-      regions.push({ region: m.region, list: m.list });
-    }
+  for (const { region, list: stored } of records(b.regions)) {
+    const list = oneOf(COUNTRY_LISTS, stored);
+    if (typeof region === 'string' && isRegion(region) && list && !regions.some((x) => x.region === region && x.list === list)) regions.push({ region, list });
   }
   const regionEdits: RegionEdit[] = [];
-  for (const e of Array.isArray(b.regionEdits) ? (b.regionEdits as RegionEdit[]) : []) {
-    if (e && isRegion(e.region) && isCountry(e.country) && (e.op === 'add' || e.op === 'remove') && !regionEdits.some((x) => x.region === e.region && x.country === e.country)) {
-      regionEdits.push({ region: e.region, country: e.country, op: e.op });
-    }
+  for (const { region, country, op } of records(b.regionEdits)) {
+    if (typeof region !== 'string' || !isRegion(region) || typeof country !== 'string' || !isCountry(country) || (op !== 'add' && op !== 'remove')) continue;
+    if (!regionEdits.some((x) => x.region === region && x.country === country)) regionEdits.push({ region, country, op });
   }
   return { remoteOnly, anyFormat, regions, regionEdits };
 }

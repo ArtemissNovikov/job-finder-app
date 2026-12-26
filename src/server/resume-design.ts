@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import type { PageViewport } from 'pdfjs-dist';
 import type { Db } from './db.ts';
 import * as repo from './repo.ts';
-import { STYLE_FONTS, STYLE_PRESETS, nextStyle } from '../shared/resume-style.ts';
+import { STYLE_CHOICES, STYLE_KEYS, STYLE_PRESETS, nextStyle, readStyle } from '../shared/resume-style.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
+import { isRecord, record, text } from '../shared/read.ts';
+import { pdfRows } from './resume-file.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import { log } from './log.ts';
 
@@ -15,21 +18,28 @@ export interface ResumeDesign {
   at: string;
 }
 
+function readDesign(value: unknown): ResumeDesign | null {
+  if (!isRecord(value)) return null;
+  return { style: readStyle(value.style), notes: text(value.notes), fileName: text(value.fileName), at: text(value.at) };
+}
+
 export function getDesign(db: Db): ResumeDesign | null {
-  const row = db.prepare("SELECT text FROM profile_docs WHERE name = 'resume_design'").get() as { text: string } | undefined;
-  if (!row) return null;
+  const stored = repo.profileDoc(db, 'resume_design');
+  if (!stored) return null;
   try {
-    return JSON.parse(row.text) as ResumeDesign;
+    return readDesign(JSON.parse(stored.text));
   } catch {
     return null;
   }
 }
 
 export function setDesign(db: Db, design: ResumeDesign): void {
-  db.prepare(
-    `INSERT INTO profile_docs (name, text, updated_at) VALUES ('resume_design', ?, ?)
-     ON CONFLICT(name) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at`,
-  ).run(JSON.stringify(design), new Date().toISOString());
+  repo.saveProfileDoc(db, 'resume_design', JSON.stringify(design));
+}
+
+/** pdf.js просит холст страницы, но рисует и на холсте @napi-rs/canvas: общего у них — размеры. */
+interface Painter {
+  render(options: { canvas: { width: number; height: number } | null; canvasContext?: { fillStyle: unknown }; viewport: PageViewport }): { promise: Promise<void> };
 }
 
 /** Ширина листа A4 при 96 dpi — в этих пикселях параметры оформления (ResumeDocument). */
@@ -40,12 +50,8 @@ const PAGE_WIDTH_PX = 794;
  * с @napi-rs/canvas (необязательная зависимость pdf.js); её нет — null, оформление тогда подбирается словами.
  */
 export async function maskedFirstPage(pdfBytes: Uint8Array, mask: string[]): Promise<{ png: Buffer; scale: number } | null> {
-  let createCanvas: (w: number, h: number) => { getContext: (k: '2d') => unknown; encode: (f: 'png') => Promise<Buffer> };
-  try {
-    ({ createCanvas } = (await import('@napi-rs/canvas')) as unknown as { createCanvas: typeof createCanvas });
-  } catch {
-    return null;
-  }
+  const napi = await import('@napi-rs/canvas').catch(() => null);
+  if (!napi) return null;
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const fonts = join(dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json')), 'standard_fonts').split('\\').join('/') + '/';
   const task = pdfjs.getDocument({ data: new Uint8Array(pdfBytes), standardFontDataUrl: fonts, verbosity: 0 });
@@ -56,28 +62,22 @@ export async function maskedFirstPage(pdfBytes: Uint8Array, mask: string[]): Pro
     // Ширина картинки — как лист приложения: модель меряет размеры в тех же пикселях.
     const scale = PAGE_WIDTH_PX / base.width;
     const viewport = page.getViewport({ scale });
-    const canvas = createCanvas(Math.round(viewport.width), Math.round(viewport.height));
-    const ctx = canvas.getContext('2d') as { fillStyle: string; fillRect: (x: number, y: number, w: number, h: number) => void };
-    await page.render({ canvas: canvas as unknown as HTMLCanvasElement, canvasContext: ctx as unknown as CanvasRenderingContext2D, viewport }).promise;
+    const canvas = napi.createCanvas(Math.round(viewport.width), Math.round(viewport.height));
+    const ctx = canvas.getContext('2d');
+    const painter: Painter = page;
+    await painter.render({ canvas, canvasContext: ctx, viewport }).promise;
     // Строка, где есть хоть одно подтверждённое значение, закрашивается целиком.
     const values = mask.map((v) => v.trim().toLowerCase()).filter((v) => v.length >= 3);
-    const content = await page.getTextContent();
-    const rows = new Map<number, { x: number; y: number; w: number; h: number; str: string }[]>();
-    for (const item of content.items as { str?: string; transform: number[]; width: number; height: number }[]) {
-      if (!item.str?.trim()) continue;
-      const y = Math.round(item.transform[5]);
-      const key = [...rows.keys()].find((k) => Math.abs(k - y) <= 2) ?? y;
-      rows.set(key, [...(rows.get(key) ?? []), { x: item.transform[4], y: item.transform[5], w: item.width, h: item.height || 10, str: item.str }]);
-    }
+    const rows = pdfRows(await page.getTextContent());
     ctx.fillStyle = '#9a9a9a';
     for (const parts of rows.values()) {
-      const text = parts.map((p) => p.str).join(' ').toLowerCase();
-      const compact = text.replace(/\s+/g, '');
-      if (!values.some((v) => text.includes(v) || compact.includes(v.replace(/\s+/g, '')))) continue;
+      const line = parts.map((p) => p.str).join(' ').toLowerCase();
+      const compact = line.replace(/\s+/g, '');
+      if (!values.some((v) => line.includes(v) || compact.includes(v.replace(/\s+/g, '')))) continue;
       const left = Math.min(...parts.map((p) => p.x));
-      const right = Math.max(...parts.map((p) => p.x + p.w));
+      const right = Math.max(...parts.map((p) => p.x + p.width));
       const bottom = Math.min(...parts.map((p) => p.y));
-      const top = Math.max(...parts.map((p) => p.y + p.h));
+      const top = Math.max(...parts.map((p) => p.y + (p.height || 10)));
       const [ta, tb, tc, td, te, tf] = viewport.transform;
       const at = (x: number, y: number) => [ta * x + tc * y + te, tb * x + td * y + tf];
       const [x1, y1] = at(left, bottom - 2);
@@ -98,9 +98,9 @@ const STYLE_SCHEMA = {
     style: {
       type: 'object',
       additionalProperties: false,
-      required: ['font', 'fontSize', 'lineHeight', 'nameSize', 'margin', 'nameColor', 'accentColor', 'textColor', 'align', 'headingCase', 'headingRule', 'datesPosition', 'skillsLayout', 'layout'],
+      required: STYLE_KEYS.filter((key) => key !== 'preset'),
       properties: {
-        font: { type: 'string', enum: Object.keys(STYLE_FONTS) },
+        font: { type: 'string', enum: STYLE_CHOICES.font },
         fontSize: { type: 'number' },
         lineHeight: { type: 'number' },
         nameSize: { type: 'number' },
@@ -108,12 +108,12 @@ const STYLE_SCHEMA = {
         nameColor: { type: 'string' },
         accentColor: { type: 'string' },
         textColor: { type: 'string' },
-        align: { type: 'string', enum: ['center', 'left'] },
-        headingCase: { type: 'string', enum: ['upper', 'normal'] },
-        headingRule: { type: 'string', enum: ['line', 'none'] },
-        datesPosition: { type: 'string', enum: ['right', 'below'] },
-        skillsLayout: { type: 'string', enum: ['groups', 'inline'] },
-        layout: { type: 'string', enum: ['experience-first', 'flow'] },
+        align: { type: 'string', enum: STYLE_CHOICES.align },
+        headingCase: { type: 'string', enum: STYLE_CHOICES.headingCase },
+        headingRule: { type: 'string', enum: STYLE_CHOICES.headingRule },
+        datesPosition: { type: 'string', enum: STYLE_CHOICES.datesPosition },
+        skillsLayout: { type: 'string', enum: STYLE_CHOICES.skillsLayout },
+        layout: { type: 'string', enum: STYLE_CHOICES.layout },
       },
     },
     notes: { type: 'string', description: 'По-русски, 1–3 фразы: что в оформлении заметного и чего параметрами не передать' },
@@ -158,13 +158,13 @@ export async function analyzeDesign(
     log('warn', `оформление резюме: модель не ответила — ${read.message}`);
     return null;
   }
-  const output = read.output as { style?: Record<string, unknown>; notes?: string };
+  const output = record(read.output);
   // Вариант модель не выбирает: параметры — поверх «Классического».
-  const { preset: _preset, ...fields } = output.style ?? {};
+  const { preset: _preset, ...fields } = record(output.style);
   const style = nextStyle(STYLE_PRESETS.classic, fields);
   const design: ResumeDesign = {
     style: style ? { ...style, preset: 'classic' } : {},
-    notes: String(output.notes ?? '').trim().slice(0, 600),
+    notes: text(output.notes).trim().slice(0, 600),
     fileName: upload.fileName,
     at: new Date().toISOString(),
   };

@@ -1,7 +1,7 @@
 import { closeBrowser } from './resume-pdf.ts';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from './config.ts';
-import { backupOnStart, migrate, openDb } from './db.ts';
+import { backupOnStart, closeDb, migrate, openDb } from './db.ts';
 import type { Db } from './db.ts';
 import { initLog, log } from './log.ts';
 import { buildApp } from './app.ts';
@@ -10,7 +10,7 @@ import { createSources } from './sources/registry.ts';
 import { cleanSystemPrompts, createClaudeAnalyzer, setCallRecorder } from './analysis/claude.ts';
 import { createPrefilter } from './analysis/prefilter.ts';
 import { createTitleScreen } from './analysis/title-screen.ts';
-import { recordCall } from './usage.ts';
+import { recordCall } from './repo.ts';
 import { sweepIgnored } from './applications.ts';
 import { moveLegacyProfile, seedProfile } from './profile.ts';
 import { seedMessageRules, seedRole } from './role.ts';
@@ -64,7 +64,7 @@ const shutdown = async () => {
   worker.stop();
   await closeBrowser();
   await app.close().catch(() => undefined);
-  db.close();
+  closeDb(db);
   process.exit(0);
 };
 

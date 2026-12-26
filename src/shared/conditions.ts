@@ -1,6 +1,7 @@
 import { countryName } from './countries.ts';
 import { EMPTY_LISTS, describeList, sanitizeLists } from './country-lists.ts';
 import type { CountryLists } from './country-lists.ts';
+import { record } from './read.ts';
 
 export const LANGUAGE_LABEL: Record<string, string> = {
   ru: 'русский',
@@ -56,8 +57,7 @@ export function sanitizeLanguages(v: unknown): string[] | null {
 }
 
 export function sanitizeConditions(body: unknown): Conditions {
-  const b = (body ?? {}) as Record<string, unknown>;
-  return { ...sanitizeLists(b), languages: sanitizeLanguages(b.languages) ?? [] };
+  return { ...sanitizeLists(body), languages: sanitizeLanguages(record(body).languages) ?? [] };
 }
 
 export const CONDITION_KEYS = ['anyFormat', 'remoteOnly', 'languages'] as const;

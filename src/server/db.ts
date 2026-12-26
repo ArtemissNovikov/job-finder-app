@@ -1,9 +1,29 @@
 import { DatabaseSync, backup } from 'node:sqlite';
+import type { SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export type Db = DatabaseSync;
+const sealed: unique symbol = Symbol('sealed');
+
+/** База у того, кто её открыл: запуск, миграции, восстановление, тесты. */
+export class OpenDb extends DatabaseSync {
+  readonly [sealed] = 'Db';
+}
+
+/** База у остального кода: ни запроса, ни закрытия — только передать дальше, в `repo.ts`. */
+export type Db = Pick<OpenDb, typeof sealed>;
+
+/** Запросы пишутся только в `data/`: туда `raw` и отдаёт базу (ADR 0017). */
+export function raw(db: Db): OpenDb {
+  if (!(db instanceof OpenDb)) throw new TypeError('это не база приложения');
+  return db;
+}
+
+export const closeDb = (db: Db): void => raw(db).close();
+
+export type Row = Record<string, SQLOutputValue>;
+export type Param = SQLInputValue;
 
 /** Колонки, от которых зависит правило, и условие, при котором новое значение не годится. */
 type Rule = [columns: string, broken: string];
@@ -440,8 +460,8 @@ export const MIGRATIONS: readonly string[] = [
     guard('title_decisions', oneOf('decision', 'keep', 'drop_role', 'drop_grade')),
 ];
 
-export function openDb(path: string): Db {
-  const db = new DatabaseSync(path);
+export function openDb(path: string): OpenDb {
+  const db = new OpenDb(path);
   try {
     db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   } catch (error) {
@@ -452,10 +472,10 @@ export function openDb(path: string): Db {
 }
 
 /** Не оставляет рядом файлов: `-wal` нет — базу никто не держит, и SQLite не нужно заводить его ради чтения. */
-export function openReadOnly(path: string): Db {
+export function openReadOnly(path: string): OpenDb {
   const url = pathToFileURL(path);
   if (!existsSync(`${path}-wal`)) url.searchParams.set('immutable', '1');
-  return new DatabaseSync(url, { readOnly: true });
+  return new OpenDb(url, { readOnly: true });
 }
 
 export class NewerDatabaseError extends Error {
@@ -468,13 +488,13 @@ export class NewerDatabaseError extends Error {
 }
 
 /** NFR-38: версия базы; база новее приложения — отказ. */
-export function knownVersion(db: Db): number {
-  const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+export function knownVersion(db: OpenDb): number {
+  const version = Number(db.prepare('PRAGMA user_version').get()?.user_version);
   if (version > MIGRATIONS.length) throw new NewerDatabaseError(version);
   return version;
 }
 
-export function migrate(db: Db, upTo = MIGRATIONS.length): number {
+export function migrate(db: OpenDb, upTo = MIGRATIONS.length): number {
   const current = knownVersion(db);
   for (let version = current; version < upTo; version++) {
     transaction(db, () => {
@@ -488,7 +508,8 @@ export function migrate(db: Db, upTo = MIGRATIONS.length): number {
 type Sync<T> = T extends PromiseLike<unknown> ? never : T;
 
 /** Внутри другой транзакции — её часть: откатывается отдельно, а вместе с внешней — целиком. */
-export function transaction<T>(db: Db, fn: () => Sync<T>): Sync<T> {
+export function transaction<T>(sealedDb: Db, fn: () => Sync<T>): Sync<T> {
+  const db = raw(sealedDb);
   const nested = db.isTransaction;
   db.exec(nested ? 'SAVEPOINT nested' : 'BEGIN IMMEDIATE');
   try {
@@ -508,7 +529,7 @@ export const backupStamp = (at = new Date()): string => at.toISOString().replace
 export async function backupOnStart(dbPath: string, backupDir: string, keep = 10): Promise<string | null> {
   if (!existsSync(dbPath)) return null;
   const target = join(backupDir, `jobfinder-${backupStamp()}.db`);
-  const source = new DatabaseSync(dbPath, { readOnly: true });
+  const source = new OpenDb(dbPath, { readOnly: true });
   try {
     knownVersion(source);
     await backup(source, target);

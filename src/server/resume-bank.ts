@@ -1,5 +1,8 @@
 import { RESUME_LABEL } from '../shared/resume.ts';
-import type { ResumeDoc, ResumeLang, ResumePlace } from '../shared/resume.ts';
+import type { ChosenPlace, ResumeDoc, ResumeLang, ResumePlace } from '../shared/resume.ts';
+import { record } from '../shared/read.ts';
+
+export type { ChosenPlace } from '../shared/resume.ts';
 
 export interface BankBullet {
   story: string;
@@ -62,8 +65,8 @@ export function renderBullets(bullets: BulletInput[]): string[] {
 /** Проверка пунктов от «Агента» (story_set): оба языка, длина (RS-11), «Только с» — на пункт с меньшим номером (RS-16). */
 export function checkBullets(value: unknown): BulletInput[] {
   if (!Array.isArray(value)) throw new Error('пункты резюме — списком');
-  return value.map((raw, i) => {
-    const b = (raw ?? {}) as Record<string, unknown>;
+  return value.map((item, i) => {
+    const b = record(item);
     const en = typeof b.en === 'string' ? b.en.trim() : '';
     const ru = typeof b.ru === 'string' ? b.ru.trim() : '';
     if (!en || !ru) throw new Error(`у пункта ${i + 1} нет английского или русского текста`);
@@ -198,7 +201,7 @@ const isPlaceLine = (line: string) => [PERIOD_LINE, OFFICIAL_LINE, FUNCTIONS_LIN
 function placeHeading(doc: string, company: string): RegExpExecArray | null {
   const wanted = company.trim().toLowerCase();
   for (const m of doc.matchAll(/^## (.+)$/gm)) {
-    if (m[1].split(' · ')[0].trim().toLowerCase() === wanted) return m as RegExpExecArray;
+    if (m[1].split(' · ')[0].trim().toLowerCase() === wanted) return m;
   }
   return null;
 }
@@ -250,7 +253,7 @@ const same = (a: string, b: string) => a.replace(/\s+/g, ' ').trim() === b.repla
 
 /** Пункты места по банку: чужие — убрать, «Только с: N» — добавить N перед пунктом, пункты одной истории — в порядке номеров. */
 function placeBullets(chosen: string[], place: BankPlace, lang: ResumeLang): string[] {
-  let picked = chosen.map((text) => place.bullets.find((b) => same(b[lang], text))).filter((b): b is BankBullet => !!b);
+  let picked = chosen.map((text) => place.bullets.find((b) => same(b[lang], text))).filter((b) => b !== undefined);
   picked = picked.filter((b, i) => picked.indexOf(b) === i);
   for (let i = 0; i < picked.length; i++) {
     const b = picked[i];
@@ -260,13 +263,10 @@ function placeBullets(chosen: string[], place: BankPlace, lang: ResumeLang): str
   const byStory = new Map<string, BankBullet[]>();
   for (const b of picked) byStory.set(b.story, [...(byStory.get(b.story) ?? []), b]);
   for (const list of byStory.values()) list.sort((a, b) => a.n - b.n);
-  const ordered = picked.map((b) => byStory.get(b.story)!.shift()!);
+  const ordered = picked.flatMap((b) => byStory.get(b.story)?.splice(0, 1) ?? []);
   if (!ordered.length && place.bullets.length) ordered.push(place.bullets[0]);
   return ordered.map((b) => b[lang]);
 }
-
-/** Место работы, каким его выбрала модель. Дат здесь нет: их ставит приложение (19 RS-09). */
-export type ChosenPlace = Omit<ResumePlace, 'dates'>;
 
 /**
  * RS-01: в резюме — только банк. Места — из банка и в его порядке; домен — из описания места (RS-10);
@@ -287,8 +287,9 @@ export function applyBank<T extends Pick<ResumeDoc, 'coverage'> & { places: Chos
   }
   const all = places.flatMap((p) => p.bullets);
   const coverage = doc.coverage.map((c) => {
-    const start = c.covered?.replace(/…$/, '').trim().slice(0, 30);
-    return c.covered && !all.some((b) => b.startsWith(start!)) ? { ...c, covered: null } : c;
+    if (!c.covered) return c;
+    const start = c.covered.replace(/…$/, '').trim().slice(0, 30);
+    return all.some((b) => b.startsWith(start)) ? c : { ...c, covered: null };
   });
   return { ...doc, places, coverage };
 }

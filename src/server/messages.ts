@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { Db } from './db.ts';
 import type { ApplicationMessage, MessageFormat, ProximityEntry, Reason, Settings } from '../shared/types.ts';
 import { MESSAGE_FORMAT_LABEL, isPositiveVerdict } from '../shared/types.ts';
+import { orNull, readable, record, strings, text } from '../shared/read.ts';
 import { getCard, saveMessage } from './applications.ts';
 import { getStoriesDoc, listProximityMap, renderProximityMap } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
@@ -181,17 +182,18 @@ export async function generateMessage(
   if (run.kind !== 'ok') return run;
   const read = readStructured(run.stdout);
   if (read.kind !== 'ok') return read;
-  const output = read.output as { plan?: { story?: string }[]; gaps?: string[]; subject?: string | null; text?: string };
-  if (!output?.text?.trim()) return { kind: 'error', message: `пустой ответ генератора (${MESSAGE_FORMAT_LABEL[request.format]})` };
-  const ids = [...new Set((Array.isArray(output.plan) ? output.plan : []).map((p) => String(p.story ?? '')).filter(Boolean))];
+  const output = record(read.output);
+  const body = text(output.text).trim();
+  if (!body) return { kind: 'error', message: `пустой ответ генератора (${MESSAGE_FORMAT_LABEL[request.format]})` };
+  const ids = [...new Set(readable(output.plan, (item) => orNull(record(item).story)).filter(Boolean))];
 
   const message = saveMessage(db, vacancyId, {
     format: request.format,
-    subject: request.format === 'email' ? (output.subject ?? null) : null,
-    text: output.text.trim(),
+    subject: request.format === 'email' ? orNull(output.subject) : null,
+    text: body,
     maxChars,
     stories: storyTitles(ids, storiesText),
-    gaps: Array.isArray(output.gaps) ? output.gaps.map(String).filter(Boolean) : [],
+    gaps: strings(output.gaps).filter(Boolean),
   });
   return { kind: 'ok', message };
 }

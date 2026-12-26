@@ -12,7 +12,8 @@ import * as review from '../src/server/interview-review.ts';
 import { guessMe, parseTranscript, TranscriptError } from '../src/server/transcript.ts';
 import { dateFromName, decodeText } from '../src/shared/review.ts';
 import { buildApp } from '../src/server/app.ts';
-import { track, workingCount, workingOn } from '../src/server/tasks.ts';
+import { track } from '../src/server/tasks.ts';
+import { workingCount, workingOn } from '../src/server/working.ts';
 import type { Worker } from '../src/server/worker.ts';
 
 // Разбор интервью по транскрипту (08 TP-5c): чтение файла (IR-02), «кто вы» (IR-04), состояния (IR-10),

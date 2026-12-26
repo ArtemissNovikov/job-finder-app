@@ -1,4 +1,5 @@
 import type { Turn } from '../shared/review.ts';
+import { isRecord } from '../shared/read.ts';
 
 export class TranscriptError extends Error {}
 
@@ -46,7 +47,7 @@ const TIME_KEYS = ['start_time', 'startTime', 'start', 'time', 'timestamp'];
 
 function findSentences(value: unknown, depth = 0): Record<string, unknown>[] | null {
   if (Array.isArray(value)) {
-    const objects = value.filter((v): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v));
+    const objects = value.filter(isRecord);
     if (objects.length && objects.some((o) => TEXT_KEYS.some((k) => typeof o[k] === 'string'))) return objects;
     for (const item of value.slice(0, 5)) {
       const found = depth < 4 ? findSentences(item, depth + 1) : null;
@@ -73,9 +74,9 @@ function fromJson(text: string): Raw[] | null {
   const items = findSentences(value);
   if (!items) return null;
   return items.map((item) => {
-    const body = TEXT_KEYS.map((k) => item[k]).find((v) => typeof v === 'string') as string | undefined;
+    const body = TEXT_KEYS.map((k) => item[k]).find((v) => typeof v === 'string');
     let speaker = SPEAKER_KEYS.map((k) => item[k]).find((v) => v !== undefined && v !== null && v !== '');
-    if (speaker && typeof speaker === 'object') speaker = (speaker as Record<string, unknown>).name ?? null;
+    if (isRecord(speaker)) speaker = speaker.name;
     if (typeof speaker === 'number') speaker = `Говорящий ${speaker + 1}`;
     const time = TIME_KEYS.map((k) => item[k]).find((v) => typeof v === 'number' || typeof v === 'string');
     let t: number | null = null;
@@ -119,15 +120,14 @@ const LINE_NAME_ONLY = /^(.+?):$/;
 
 function fromLines(text: string): Raw[] {
   const out: Raw[] = [];
-  let current = null as Raw | null;
   let pendingTime: number | null = null;
   let blank = true;
   const known = new Set<string>();
   const open = (speaker: string | null, t: number | null, body: string) => {
-    current = { speaker: speaker ? cleanName(speaker) : null, marked: t !== null, t: t ?? pendingTime, text: body.trim() };
-    if (current.speaker) known.add(current.speaker);
+    const turn: Raw = { speaker: speaker ? cleanName(speaker) : null, marked: t !== null, t: t ?? pendingTime, text: body.trim() };
+    if (turn.speaker) known.add(turn.speaker);
     pendingTime = null;
-    out.push(current);
+    out.push(turn);
   };
   for (const raw of text.split('\n')) {
     const line = raw.trim();
@@ -135,6 +135,7 @@ function fromLines(text: string): Raw[] {
       blank = true;
       continue;
     }
+    const current = out.at(-1);
     let m: RegExpExecArray | null;
     if ((m = LINE_TIME_ONLY.exec(line))) pendingTime = seconds(m[1]);
     else if ((m = LINE_TIME_NAME.exec(line)) && isName(m[2])) open(m[2], seconds(m[1]), m[3]);

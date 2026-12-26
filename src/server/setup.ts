@@ -2,7 +2,7 @@ import type { Db } from './db.ts';
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 import { ActionError } from './applications.ts';
-import { agreedTo, confirmProposals, conversationId, getConversation, stepScope } from './agent.ts';
+import { agreedTo, confirmProposals, getConversation } from './agent.ts';
 import type { AgentDeps } from './agent.ts';
 import type { Shown } from './approval.ts';
 import { addEvent, addUserMessage, failedTurn, isThinking, stepTurn } from './agent-setup.ts';
@@ -211,7 +211,7 @@ export async function say(deps: SetupDeps, step: OnbStep, text: string): Promise
   guardTalk(deps, step);
   const clean = text.trim();
   if (!clean) throw new ActionError('пустая реплика');
-  const convId = conversationId(db, null, false, stepScope(step));
+  const convId = repo.findConversation(db, null, repo.stepScope(step));
   const agreed = convId === null ? [] : agreedTo(db, convId, clean);
   if (agreed.length) return confirm(deps, step, agreed, clean);
   addUserMessage(db, step, clean);
@@ -221,7 +221,7 @@ export async function say(deps: SetupDeps, step: OnbStep, text: string): Promise
 /** «Да» на предложение шага: записывает приложение; записалось — агент продолжает разговор шага (25, раздел 6). */
 export async function confirm(deps: SetupDeps, step: OnbStep, shown: Shown[], said?: string): Promise<void> {
   guardTalk(deps, step);
-  const { messages } = await confirmProposals(agentDeps(deps), null, shown, { scope: stepScope(step), ...(said ? { said } : {}) });
+  const { messages } = await confirmProposals(agentDeps(deps), null, shown, { scope: repo.stepScope(step), ...(said ? { said } : {}) });
   recheckSteps(deps.db);
   const last = messages.findLast((m) => m.role === 'agent');
   if (last?.applied.length && !last.proposals.length) turn(deps, step, 'confirmed');
@@ -411,7 +411,7 @@ export function viewOf(deps: SetupDeps): OnboardingView {
       canClose: canClose(id, facts) && !state.running,
       blocker: closeBlocker(id, facts),
     })),
-    conversation: hasAgent(step) ? getConversation(db, null, stepScope(step)) : null,
+    conversation: hasAgent(step) ? getConversation(db, null, repo.stepScope(step)) : null,
     thinking: isThinking(step),
     agentFailed: failedTurn(step) !== null,
     resume: s.resumeFile,

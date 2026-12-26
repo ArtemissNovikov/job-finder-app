@@ -2,9 +2,12 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Db } from './db.ts';
-import { transaction } from './db.ts';
 import type { ProximityEntry, ProximityKind, ProximityLevel, StoriesView, StoryView } from '../shared/types.ts';
+import * as repo from './repo.ts';
+import type { MapEntryInput } from './repo.ts';
 import { parseBullets } from './resume-bank.ts';
+
+export type { MapEntryInput } from './repo.ts';
 
 const KINDS: Record<string, ProximityKind> = { навык: 'skill', инструмент: 'tool', домен: 'domain', роль: 'role' };
 const LEVELS: Record<string, ProximityLevel> = { есть: 'have', близко: 'near', далеко: 'far' };
@@ -15,8 +18,8 @@ export const levelFor = (kind: ProximityKind, level: ProximityLevel): ProximityL
 export const KIND_LABEL: Record<ProximityKind, string> = { skill: 'навык', tool: 'инструмент', domain: 'домен', role: 'роль' };
 export const LEVEL_LABEL: Record<ProximityLevel, string> = { have: 'есть', near: 'близко', far: 'далеко' };
 
-export function parseProximityMarkdown(markdown: string): Omit<ProximityEntry, 'id' | 'updatedAt'>[] {
-  const entries: Omit<ProximityEntry, 'id' | 'updatedAt'>[] = [];
+export function parseProximityMarkdown(markdown: string): MapEntryInput[] {
+  const entries: MapEntryInput[] = [];
   let section: string | null = null;
   for (const line of markdown.split(/\r?\n/)) {
     const heading = line.match(/^##\s+(.+)/);
@@ -39,35 +42,12 @@ export function parseProximityMarkdown(markdown: string): Omit<ProximityEntry, '
 export function importProximityMap(db: Db, markdown: string): number {
   const entries = parseProximityMarkdown(markdown);
   if (entries.length === 0) throw new Error('в файле не найдено ни одной записи карты');
-  const at = new Date().toISOString();
-  transaction(db, () => {
-    db.prepare("DELETE FROM proximity_map WHERE source = 'seeker'").run();
-    const insert = db.prepare(
-      `INSERT INTO proximity_map (subject, kind, level, evidence, aliases, source, section, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(subject) DO UPDATE SET kind = excluded.kind, level = excluded.level, evidence = excluded.evidence,
-         source = excluded.source, section = excluded.section, updated_at = excluded.updated_at`,
-    );
-    for (const e of entries) insert.run(e.subject, e.kind, e.level, e.evidence, e.aliases, e.source, e.section, at);
-  });
+  repo.replaceSeekerMap(db, entries);
   return entries.length;
 }
 
 export function listProximityMap(db: Db): ProximityEntry[] {
-  const rows = db
-    .prepare('SELECT id, subject, kind, level, evidence, aliases, source, section, updated_at FROM proximity_map ORDER BY id')
-    .all() as {
-    id: number;
-    subject: string;
-    kind: ProximityKind;
-    level: ProximityLevel;
-    evidence: string | null;
-    aliases: string | null;
-    source: 'seeker' | 'agent';
-    section: string | null;
-    updated_at: string;
-  }[];
-  return rows.map((r) => ({ ...r, updatedAt: r.updated_at }));
+  return repo.proximityMap(db);
 }
 
 /** `numbered` — с номерами записей: агент анализа ссылается на запись номером, а не текстом (ADR 0004, 2026-10-28). */
@@ -95,29 +75,24 @@ export function mapHashOf(db: Db): string {
   return hashText(renderProximityMap(listProximityMap(db), true));
 }
 
-export type MapEntryInput = Omit<ProximityEntry, 'id' | 'updatedAt'>;
+const sameSubject = (subject: string) => {
+  const wanted = subject.trim().toLowerCase();
+  return (e: { subject: string }) => e.subject.toLowerCase() === wanted;
+};
 
 export function findMapEntry(db: Db, subject: string): ProximityEntry | null {
-  return listProximityMap(db).find((e) => e.subject.toLowerCase() === subject.trim().toLowerCase()) ?? null;
+  return listProximityMap(db).find(sameSubject(subject)) ?? null;
 }
 
 export function upsertMapEntry(db: Db, entry: MapEntryInput, replaces?: string | null): void {
-  const at = new Date().toISOString();
-  const old = findMapEntry(db, replaces ?? entry.subject);
-  if (old) {
-    db.prepare(
-      'UPDATE proximity_map SET subject = ?, kind = ?, level = ?, evidence = ?, aliases = ?, source = ?, section = ?, updated_at = ? WHERE id = ?',
-    ).run(entry.subject, entry.kind, entry.level, entry.evidence, entry.aliases, entry.source, entry.section, at, old.id);
-  } else {
-    db.prepare(
-      'INSERT INTO proximity_map (subject, kind, level, evidence, aliases, source, section, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(entry.subject, entry.kind, entry.level, entry.evidence, entry.aliases, entry.source, entry.section, at);
-  }
+  const old = repo.mapSubjects(db).find(sameSubject(replaces ?? entry.subject));
+  if (old) repo.updateMapEntry(db, old.id, entry);
+  else repo.addMapEntry(db, entry);
 }
 
 export function deleteMapEntry(db: Db, subject: string): void {
-  const old = findMapEntry(db, subject);
-  if (old) db.prepare('DELETE FROM proximity_map WHERE id = ?').run(old.id);
+  const old = repo.mapSubjects(db).find(sameSubject(subject));
+  if (old) repo.removeMapEntry(db, old.id);
 }
 
 function mapRow(e: MapEntryInput): string {
@@ -137,11 +112,11 @@ export function renderMapMarkdown(current: string, entries: MapEntryInput[]): st
   const written = new Set<string>();
   let section: string | null = null;
   const flush = () => {
-    if (section && bySection.has(section) && !written.has(section)) {
-      while (out.length && out[out.length - 1].trim() === '') out.pop();
-      out.push('', ...TABLE_HEAD, ...bySection.get(section)!.map(mapRow), '');
-      written.add(section);
-    }
+    const list = section ? bySection.get(section) : undefined;
+    if (!section || !list || written.has(section)) return;
+    while (out.length && out[out.length - 1].trim() === '') out.pop();
+    out.push('', ...TABLE_HEAD, ...list.map(mapRow), '');
+    written.add(section);
   };
   for (const line of current.split(/\r?\n/)) {
     const heading = line.match(/^##\s+(.+)/);
@@ -184,15 +159,11 @@ export function exportProximityMap(db: Db, path: string): void {
 }
 
 export function getStoriesDoc(db: Db): string {
-  const row = db.prepare("SELECT text FROM profile_docs WHERE name = 'stories'").get() as { text: string } | undefined;
-  return row?.text ?? '';
+  return repo.profileDoc(db, 'stories')?.text ?? '';
 }
 
 export function setStoriesDoc(db: Db, text: string): void {
-  db.prepare(
-    `INSERT INTO profile_docs (name, text, updated_at) VALUES ('stories', ?, ?)
-     ON CONFLICT(name) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at`,
-  ).run(text, new Date().toISOString());
+  repo.saveProfileDoc(db, 'stories', text);
 }
 
 function blockRange(doc: string, code: string): { start: number; end: number } | null {
@@ -253,8 +224,8 @@ export function parseStoriesDoc(doc: string): Omit<StoriesView, 'updatedAt'> {
 }
 
 export function getStoriesView(db: Db): StoriesView {
-  const row = db.prepare("SELECT text, updated_at FROM profile_docs WHERE name = 'stories'").get() as { text: string; updated_at: string } | undefined;
-  return { updatedAt: row?.updated_at ?? null, ...parseStoriesDoc(row?.text ?? '') };
+  const doc = repo.profileDoc(db, 'stories');
+  return { updatedAt: doc?.updatedAt ?? null, ...parseStoriesDoc(doc?.text ?? '') };
 }
 
 export function replaceStoryBlock(doc: string, code: string, block: string | null, section?: string): string {
@@ -268,7 +239,7 @@ export function replaceStoryBlock(doc: string, code: string, block: string | nul
   const wanted = (section ?? '').trim().toLowerCase();
   const found = wanted ? [...doc.matchAll(/^## (.+)$/gm)].find((m) => m[1].toLowerCase().includes(wanted)) : undefined;
   if (found) {
-    const from = found.index! + found[0].length;
+    const from = found.index + found[0].length;
     const next = /^(## |---)/m.exec(doc.slice(from));
     const at = from + (next ? next.index : doc.length - from);
     return `${doc.slice(0, at).trimEnd()}\n\n${block}\n\n${doc.slice(at)}`;
@@ -298,7 +269,7 @@ export function moveLegacyProfile(paths: { profileDir: string; legacyProfileDir:
 
 export function seedProfile(db: Db, paths: { proximityMapPath: string; storiesPath: string }): string[] {
   const done: string[] = [];
-  if (listProximityMap(db).length === 0) {
+  if (repo.mapSubjects(db).length === 0) {
     try {
       done.push(`карта близости: ${importProximityMap(db, readFileSync(paths.proximityMapPath, 'utf8'))} записей`);
     } catch {

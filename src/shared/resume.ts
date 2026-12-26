@@ -1,3 +1,4 @@
+import { listOf, orNull, record } from './read.ts';
 import type { ResumeStyle } from './resume-style.ts';
 
 export type ResumeLang = 'en' | 'ru';
@@ -18,6 +19,7 @@ export interface ResumeHeader {
 }
 
 export const HEADER_FIELDS: (keyof ResumeHeader)[] = ['name', 'city', 'email', 'phone', 'linkedin', 'telegram', 'availability', 'languages', 'education'];
+export const EMPTY_HEADER: ResumeHeader = { name: '', city: '', email: '', phone: '', linkedin: '', telegram: '', availability: '', languages: '', education: '' };
 
 export interface ResumePlace {
   title: string;
@@ -36,26 +38,26 @@ export interface ResumeDoc {
   coverage: { requirement: string; covered: string | null }[];
 }
 
-const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? { ...value } : {});
+/** Место работы, каким его выбрала модель. Дат здесь нет: их ставит приложение (19 RS-09). */
+export type ChosenPlace = Omit<ResumePlace, 'dates'>;
 
-function listOf<T>(value: unknown, read: (item: unknown) => T | null): T[] | null {
-  if (!Array.isArray(value)) return null;
-  const items = value.map(read).filter((item) => item !== null);
-  return items.length === value.length ? items : null;
+function readChosenPlace(value: unknown): ChosenPlace | null {
+  const { title, company, domain, bullets } = record(value);
+  const lines = listOf(bullets, orNull);
+  if (typeof title !== 'string' || typeof company !== 'string' || typeof domain !== 'string' || !lines) return null;
+  return { title, company, domain, bullets: lines };
 }
 
-const textOf = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-
 function readPlace(value: unknown): ResumePlace | null {
-  const { title, company, domain, dates, bullets } = record(value);
-  const lines = listOf(bullets, textOf);
-  if (typeof title !== 'string' || typeof company !== 'string' || typeof domain !== 'string' || typeof dates !== 'string' || !lines) return null;
-  return { title, company, domain, dates, bullets: lines };
+  const place = readChosenPlace(value);
+  const { dates } = record(value);
+  if (!place || typeof dates !== 'string') return null;
+  return { title: place.title, company: place.company, domain: place.domain, dates, bullets: place.bullets };
 }
 
 function readSkills(value: unknown): ResumeDoc['skills'][number] | null {
   const { group, items } = record(value);
-  const names = listOf(items, textOf);
+  const names = listOf(items, orNull);
   return typeof group === 'string' && names ? { group, items: names } : null;
 }
 
@@ -64,7 +66,19 @@ function readCoverage(value: unknown): ResumeDoc['coverage'][number] | null {
   return typeof requirement === 'string' && (covered === null || typeof covered === 'string') ? { requirement, covered } : null;
 }
 
-/** Содержимое резюме из запроса или страницы; не того вида — null. Строк «Языки» и «Образование» нет у собранных до 2026-11-18. */
+export type ResumeChoice = Pick<ResumeDoc, 'summary' | 'skills' | 'coverage'> & { places: ChosenPlace[] };
+
+/** Ответ модели на сборку, поля — в его порядке: даты, языки и образование ставит приложение. Не того вида — null. */
+export function readResumeChoice(value: unknown): ResumeChoice | null {
+  const answer = record(value);
+  const places = listOf(answer.places, readChosenPlace);
+  const skills = listOf(answer.skills, readSkills);
+  const coverage = listOf(answer.coverage, readCoverage);
+  if (typeof answer.summary !== 'string' || !places || !skills || !coverage) return null;
+  return { ...answer, summary: answer.summary, places, skills, coverage };
+}
+
+/** Содержимое резюме из базы, запроса или страницы; не того вида — null. Строк «Языки» и «Образование» нет у собранных до 2026-11-18. */
 export function readResumeDoc(value: unknown): ResumeDoc | null {
   const { summary, places: rawPlaces, skills: rawSkills, languages = '', education = '', coverage: rawCoverage } = record(value);
   const places = listOf(rawPlaces, readPlace);
@@ -132,8 +146,8 @@ export function trimOne(doc: ResumeDoc): ResumeDoc | null {
   doc.places.forEach((p, i) => {
     if (p.bullets.length > 1 && (target < 0 || p.bullets.length >= doc.places[target].bullets.length)) target = i;
   });
-  if (target < 0) return null;
-  const removed = doc.places[target].bullets.at(-1)!;
+  const removed = doc.places[target]?.bullets.at(-1);
+  if (removed === undefined) return null;
   const start = removed.slice(0, 30);
   return {
     ...doc,

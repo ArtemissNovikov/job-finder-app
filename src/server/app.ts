@@ -24,7 +24,6 @@ import type { ResumeContacts } from '../shared/setup.ts';
 type IdParamsString = { Params: { id: string } };
 import { HIRIFY_SECRET, HirifyError, hirifyGet, hirifyReveal, listFeeds } from './sources/hirify.ts';
 import { getCompanyPeople, searchForVacancy } from './contacts.ts';
-import { usageSummary } from './usage.ts';
 import { deleteSecret, hasSecret, readSecret, saveSecret } from './secrets.ts';
 import { getStoriesView, listProximityMap } from './profile.ts';
 import * as agent from './agent.ts';
@@ -39,7 +38,8 @@ import { generateMessage } from './messages.ts';
 import * as resume from './resume.ts';
 import * as resumePdf from './resume-pdf.ts';
 import { readResumeDoc } from '../shared/resume.ts';
-import { track, workingCount } from './tasks.ts';
+import { track } from './tasks.ts';
+import { workingCount } from './working.ts';
 import { sanitizeSettings } from './settings.ts';
 import type { ContactType, MessageFormat, VacancyCard, VacancyStatus } from '../shared/types.ts';
 import { CONTACT_TYPE_LABEL, MESSAGE_FORMAT_LABEL, contactCompany } from '../shared/types.ts';
@@ -186,7 +186,7 @@ export function buildApp(deps: AppDeps) {
       linkedin: linkedin?.state() ?? 'idle',
       tasks: {
         working: workingCount(),
-        ready: (db.prepare('SELECT COUNT(*) AS n FROM vacancies WHERE ready_result IS NOT NULL').get() as { n: number }).n,
+        ready: repo.countReady(db),
       },
       settings,
       setupPassed: setup.passed(db),
@@ -221,7 +221,7 @@ export function buildApp(deps: AppDeps) {
 
   app.get('/api/duplicates', async () => repo.listDuplicates(db));
 
-  app.get('/api/usage', async () => [5, 24, 168].map((hours) => usageSummary(db, hours)));
+  app.get('/api/usage', async () => [5, 24, 168].map((hours) => repo.usageSummary(db, hours)));
 
   type IdParams = { Params: { id: string } };
   const id = (request: { params: { id: string } }) => Number(request.params.id);
@@ -376,11 +376,9 @@ export function buildApp(deps: AppDeps) {
     const reveal = async (vid: number) => {
       const key = await readSecret(db, HIRIFY_SECRET);
       if (!key) throw new Error('нет ключа hirify');
-      const pub = db
-        .prepare("SELECT external_id FROM publications WHERE vacancy_id = ? AND source_id = 'hirify' AND is_copy = 0")
-        .get(vid) as { external_id: string } | undefined;
-      if (!pub) throw new Error('у вакансии нет публикации hirify');
-      return hirifyReveal(key, pub.external_id);
+      const externalId = repo.externalIdOf(db, vid, 'hirify');
+      if (externalId === null) throw new Error('у вакансии нет публикации hirify');
+      return hirifyReveal(key, externalId);
     };
     let outcome;
     try {

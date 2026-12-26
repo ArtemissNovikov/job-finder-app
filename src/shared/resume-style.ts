@@ -1,5 +1,19 @@
-export type StylePreset = 'classic' | 'modern' | 'compact';
-export type StyleFont = 'georgia' | 'times' | 'cambria' | 'garamond' | 'calibri' | 'arial' | 'segoe' | 'verdana';
+import { oneOf, orNull, numberOrNull, record } from './read.ts';
+
+export const STYLE_CHOICES = {
+  preset: ['classic', 'modern', 'compact'],
+  font: ['georgia', 'times', 'cambria', 'garamond', 'calibri', 'arial', 'segoe', 'verdana'],
+  align: ['center', 'left'],
+  headingCase: ['upper', 'normal'],
+  headingRule: ['line', 'none'],
+  datesPosition: ['right', 'below'],
+  skillsLayout: ['groups', 'inline'],
+  layout: ['experience-first', 'flow'],
+} as const;
+
+type Choice<K extends keyof typeof STYLE_CHOICES> = (typeof STYLE_CHOICES)[K][number];
+export type StylePreset = Choice<'preset'>;
+export type StyleFont = Choice<'font'>;
 
 export interface ResumeStyle {
   preset: StylePreset;
@@ -11,12 +25,12 @@ export interface ResumeStyle {
   nameColor: string;
   accentColor: string;
   textColor: string;
-  align: 'center' | 'left';
-  headingCase: 'upper' | 'normal';
-  headingRule: 'line' | 'none';
-  datesPosition: 'right' | 'below';
-  skillsLayout: 'groups' | 'inline';
-  layout: 'experience-first' | 'flow';
+  align: Choice<'align'>;
+  headingCase: Choice<'headingCase'>;
+  headingRule: Choice<'headingRule'>;
+  datesPosition: Choice<'datesPosition'>;
+  skillsLayout: Choice<'skillsLayout'>;
+  layout: Choice<'layout'>;
 }
 
 export const STYLE_FONTS: Record<StyleFont, { label: string; css: string }> = {
@@ -104,7 +118,10 @@ export const STYLE_LABEL: Record<keyof ResumeStyle, string> = {
   layout: 'Раскладка',
 };
 
-const CHOICE: Partial<Record<keyof ResumeStyle, Record<string, string>>> = {
+const isStyleKey = (key: string): key is keyof ResumeStyle => Object.hasOwn(STYLE_LABEL, key);
+export const STYLE_KEYS = Object.keys(STYLE_LABEL).filter(isStyleKey);
+
+const VALUE_LABEL: Partial<Record<keyof ResumeStyle, Record<string, string>>> = {
   align: { center: 'по центру', left: 'слева' },
   headingCase: { upper: 'прописными', normal: 'обычными буквами' },
   headingRule: { line: 'есть', none: 'нет' },
@@ -113,22 +130,60 @@ const CHOICE: Partial<Record<keyof ResumeStyle, Record<string, string>>> = {
   layout: { 'experience-first': 'опыт на первой странице', flow: 'сплошным потоком' },
 };
 
-const RANGES: Partial<Record<keyof ResumeStyle, [number, number]>> = {
-  fontSize: [10, 14],
-  lineHeight: [1.1, 1.7],
-  nameSize: [18, 36],
-  margin: [28, 80],
+const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+const choice = <K extends keyof typeof STYLE_CHOICES>(key: K) => (value: unknown): Choice<K> | null => oneOf<Choice<K>>(STYLE_CHOICES[key], value);
+
+const within = (lo: number, hi: number) => (value: unknown): number | null => {
+  const n = numberOrNull(value);
+  return n === null ? null : Math.round(Math.min(hi, Math.max(lo, n)) * 100) / 100;
 };
 
+function color(value: unknown): string | null {
+  const hex = orNull(value)?.trim().toLowerCase();
+  return hex && HEX.test(hex) ? hex : null;
+}
+
+const READ: { [K in keyof ResumeStyle]: (value: unknown) => ResumeStyle[K] | null } = {
+  preset: choice('preset'),
+  font: choice('font'),
+  fontSize: within(10, 14),
+  lineHeight: within(1.1, 1.7),
+  nameSize: within(18, 36),
+  margin: within(28, 80),
+  nameColor: color,
+  accentColor: color,
+  textColor: color,
+  align: choice('align'),
+  headingCase: choice('headingCase'),
+  headingRule: choice('headingRule'),
+  datesPosition: choice('datesPosition'),
+  skillsLayout: choice('skillsLayout'),
+  layout: choice('layout'),
+};
+
+function readField<K extends keyof ResumeStyle>(style: Partial<Pick<ResumeStyle, K>>, key: K, value: unknown): void {
+  const read = READ[key](value);
+  if (read !== null) style[key] = read;
+}
+
+/** Только годные поля оформления: неверные значения отбрасываются, числа — в допустимых пределах. */
+export function readStyle(value: unknown): Partial<ResumeStyle> {
+  const fields = record(value);
+  const style: Partial<ResumeStyle> = {};
+  for (const key of STYLE_KEYS) readField(style, key, fields[key]);
+  return style;
+}
+
 export function styleOf(stored: Partial<ResumeStyle> | null | undefined): ResumeStyle {
-  const preset = stored?.preset && stored.preset in STYLE_PRESETS ? stored.preset : 'classic';
-  return { ...STYLE_PRESETS[preset], ...(stored ?? {}), preset };
+  const preset = READ.preset(stored?.preset) ?? 'classic';
+  return { ...STYLE_PRESETS[preset], ...stored, preset };
 }
 
 export function styleName(stored: ResumeStyle | null): string {
   if (!stored) return '«Классическое» — по умолчанию';
   const style = styleOf(stored);
-  const exact = (Object.keys(STYLE_LABEL) as (keyof ResumeStyle)[]).every((k) => style[k] === STYLE_PRESETS[style.preset][k]);
+  const exact = STYLE_KEYS.every((k) => style[k] === STYLE_PRESETS[style.preset][k]);
   return exact ? `«${PRESET_LABEL[style.preset]}»` : `своё — на основе «${PRESET_LABEL[style.preset]}»`;
 }
 
@@ -136,37 +191,18 @@ export function styleValue(style: ResumeStyle, key: keyof ResumeStyle): string {
   const v = style[key];
   if (key === 'preset') return styleName(style).replace(' — по умолчанию', '');
   if (key === 'font') return STYLE_FONTS[style.font].label;
-  if (CHOICE[key]) return CHOICE[key]![String(v)] ?? String(v);
   if (key === 'fontSize' || key === 'nameSize' || key === 'margin') return `${v} px`;
-  return String(v);
+  return VALUE_LABEL[key]?.[v] ?? String(v);
 }
-
-const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 /**
  * Правка оформления (агент, resume_style_set): `preset` — сначала весь вариант, затем остальные поля поверх.
- * Неверные значения отбрасываются; числа — в допустимых пределах. null — менять нечего.
+ * null — менять нечего.
  */
 export function nextStyle(current: ResumeStyle, params: Record<string, unknown>): ResumeStyle | null {
-  let next: ResumeStyle = { ...current };
-  let changed = false;
-  if (typeof params.preset === 'string' && params.preset in STYLE_PRESETS) {
-    next = { ...STYLE_PRESETS[params.preset as StylePreset] };
-    changed = true;
-  }
-  for (const key of Object.keys(STYLE_LABEL) as (keyof ResumeStyle)[]) {
-    if (key === 'preset' || params[key] === undefined || params[key] === null) continue;
-    const v = params[key];
-    if (key === 'font' && typeof v === 'string' && v in STYLE_FONTS) next.font = v as StyleFont;
-    else if (RANGES[key] && typeof v === 'number' && Number.isFinite(v)) {
-      const [lo, hi] = RANGES[key]!;
-      (next as unknown as Record<string, number>)[key] = Math.round(Math.min(hi, Math.max(lo, v)) * 100) / 100;
-    } else if (key.endsWith('Color') && typeof v === 'string' && HEX.test(v.trim())) (next as unknown as Record<string, string>)[key] = v.trim().toLowerCase();
-    else if (CHOICE[key] && typeof v === 'string' && v in CHOICE[key]!) (next as unknown as Record<string, string>)[key] = v;
-    else continue;
-    changed = true;
-  }
-  return changed ? next : null;
+  const fields = readStyle(params);
+  if (!Object.keys(fields).length) return null;
+  return { ...(fields.preset ? STYLE_PRESETS[fields.preset] : current), ...fields };
 }
 
 export function styleCss(style: ResumeStyle): { vars: Record<string, string>; classes: string[] } {

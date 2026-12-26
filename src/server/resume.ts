@@ -2,7 +2,9 @@ import { transaction } from './db.ts';
 import type { Db } from './db.ts';
 import type { Reason, Settings, VacancyCard } from '../shared/types.ts';
 import { isPositiveVerdict } from '../shared/types.ts';
+import { readResumeChoice } from '../shared/resume.ts';
 import type { ResumeDoc, ResumeHeader, ResumeLang, ResumeView } from '../shared/resume.ts';
+import { strings } from '../shared/read.ts';
 import { styleOf } from '../shared/resume-style.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
 import { getCard, ActionError } from './applications.ts';
@@ -10,7 +12,6 @@ import * as repo from './repo.ts';
 import { getStoriesDoc, hashText, listProximityMap } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import { applyBank, bankMissing, experienceBlock, parseBank, placeDates } from './resume-bank.ts';
-import type { ChosenPlace } from './resume-bank.ts';
 import type { AnalysisOutcome } from './analysis/types.ts';
 
 // Резюме под вакансию (08 TP-3b, 19, ADR 0015): одно резюме на вакансию — на языке вакансии (RV-03),
@@ -18,8 +19,6 @@ import type { AnalysisOutcome } from './analysis/types.ts';
 // «Собрать заново» и «Агент» (resume_build, ADR 0012). Модель выбирает и упорядочивает утверждённое и пишет
 // только сводку (19 RS-01), выбор проверяет приложение по банку пунктов (resume-bank.ts); шапка в модель не уходит (NFR-35).
 // Вёрстка, подгонка под страницу и PDF — resume-pdf.ts (ADR 0015).
-
-const now = () => new Date().toISOString();
 
 const building = new Set<number>();
 
@@ -38,7 +37,8 @@ export function getHeader(settings: Settings, lang: ResumeLang): ResumeHeader | 
 }
 
 export function vacancyLang(card: VacancyCard): ResumeLang {
-  const language = String(card.details?.facts?.language ?? card.hints?.vacancy_language ?? '');
+  // Схема hirify открытая: язык может прийти и списком.
+  const language = card.details?.facts?.language ?? strings([card.hints?.vacancy_language].flat()).join(',');
   if (language) return /^ru|рус/i.test(language) ? 'ru' : 'en';
   return /[а-яё]/i.test(card.row.title) ? 'ru' : 'en';
 }
@@ -56,38 +56,17 @@ function dataHash(db: Db, settings: Settings, lang: ResumeLang): string {
 
 export const MAX_VERSIONS = 10;
 
-interface Row {
-  id: number;
-  vacancy_id: number;
-  lang: ResumeLang;
-  kind: 'version' | 'error';
-  doc_json: string | null;
-  edited: number;
-  current: number;
-  data_hash: string | null;
-  error: string | null;
-  created_at: string;
-}
-
-function versions(db: Db, vacancyId: number): Row[] {
-  return db.prepare("SELECT * FROM resumes WHERE vacancy_id = ? AND kind = 'version' ORDER BY id").all(vacancyId) as unknown as Row[];
-}
-
-function errorRow(db: Db, vacancyId: number): Row | undefined {
-  return db.prepare("SELECT * FROM resumes WHERE vacancy_id = ? AND kind = 'error' ORDER BY id DESC LIMIT 1").get(vacancyId) as Row | undefined;
-}
-
 export function getView(db: Db, vacancyId: number): ResumeView {
   const settings = repo.getSettings(db);
   const card = getCard(db, vacancyId);
-  const list = versions(db, vacancyId);
+  const list = repo.resumeVersions(db, vacancyId);
   const index = list.findIndex((v) => v.current);
   const current = index >= 0 ? list[index] : undefined;
-  const failed = errorRow(db, vacancyId);
+  const failed = repo.resumeError(db, vacancyId);
   const lang = current?.lang ?? failed?.lang ?? vacancyLang(card);
   const missing = missingFor(db, settings, lang);
   const applicable = isPositiveVerdict(card.row.verdict);
-  const doc = current?.doc_json ? (JSON.parse(current.doc_json) as ResumeDoc) : null;
+  const doc = current?.doc ?? null;
   const status: ResumeView['status'] = !applicable
     ? 'not_applicable'
     : isBuilding(vacancyId)
@@ -107,7 +86,7 @@ export function getView(db: Db, vacancyId: number): ResumeView {
     summaryMaxChars: settings.resumeSummaryMaxChars,
     header: getHeader(settings, lang),
     draft: doc && current
-      ? { id: current.id, doc, edited: !!current.edited, stale: current.data_hash !== dataHash(db, settings, lang), createdAt: current.created_at }
+      ? { id: current.id, doc, edited: current.edited, stale: current.dataHash !== dataHash(db, settings, lang), createdAt: current.createdAt }
       : null,
     history: { index: index + 1, total: list.length, canUndo: index > 0, canRedo: index >= 0 && index < list.length - 1 },
     error: failed?.error ?? null,
@@ -120,18 +99,13 @@ export function getView(db: Db, vacancyId: number): ResumeView {
  */
 function addVersion(db: Db, vacancyId: number, lang: ResumeLang, doc: ResumeDoc, edited: boolean): void {
   const settings = repo.getSettings(db);
-  const at = now();
   transaction(db, () => {
-    db.prepare('DELETE FROM resumes WHERE vacancy_id = ? AND lang != ?').run(vacancyId, lang);
-    db.prepare("DELETE FROM resumes WHERE vacancy_id = ? AND kind = 'error'").run(vacancyId);
-    const list = versions(db, vacancyId);
-    const index = list.findIndex((v) => v.current);
-    for (const future of list.slice(index + 1)) db.prepare('DELETE FROM resumes WHERE id = ?').run(future.id);
-    db.prepare("UPDATE resumes SET current = 0 WHERE vacancy_id = ? AND kind = 'version'").run(vacancyId);
-    db.prepare("INSERT INTO resumes (vacancy_id, lang, kind, doc_json, edited, current, data_hash, created_at, updated_at) VALUES (?, ?, 'version', ?, ?, 1, ?, ?, ?)")
-      .run(vacancyId, lang, JSON.stringify(doc), edited ? 1 : 0, dataHash(db, settings, lang), at, at);
-    const kept = versions(db, vacancyId);
-    for (const old of kept.slice(0, Math.max(0, kept.length - MAX_VERSIONS))) db.prepare('DELETE FROM resumes WHERE id = ?').run(old.id);
+    repo.deleteResumesNotIn(db, vacancyId, lang);
+    repo.deleteResumeError(db, vacancyId);
+    const list = repo.resumeVersions(db, vacancyId);
+    repo.deleteResumeVersions(db, list.slice(list.findIndex((v) => v.current) + 1));
+    repo.addResumeVersion(db, vacancyId, { lang, doc, edited, dataHash: dataHash(db, settings, lang) });
+    repo.deleteResumeVersions(db, repo.resumeVersions(db, vacancyId).slice(0, -MAX_VERSIONS));
   });
 }
 
@@ -141,44 +115,35 @@ export function saveDraft(db: Db, vacancyId: number, lang: ResumeLang, doc: Resu
 
 /** Сборка не удалась: версий нет — состояние «Ошибка»; версии есть — они остаются, ошибка уходит в ответ. */
 function saveError(db: Db, vacancyId: number, lang: ResumeLang, message: string): void {
-  if (versions(db, vacancyId).length) return;
-  const at = now();
-  transaction(db, () => {
-    db.prepare("DELETE FROM resumes WHERE vacancy_id = ? AND kind = 'error'").run(vacancyId);
-    db.prepare("INSERT INTO resumes (vacancy_id, lang, kind, error, created_at, updated_at) VALUES (?, ?, 'error', ?, ?, ?)").run(vacancyId, lang, message, at, at);
-  });
+  if (!repo.resumeVersions(db, vacancyId).length) repo.saveResumeError(db, vacancyId, lang, message);
 }
 
 /** RV-08: «Обновить PDF» в окне правки — ручная правка становится новой версией; меняет только это резюме, не банк пунктов. */
 export function editDraft(db: Db, vacancyId: number, doc: ResumeDoc): void {
-  const current = versions(db, vacancyId).find((v) => v.current);
+  const current = repo.resumeVersions(db, vacancyId).find((v) => v.current);
   if (!current) throw new ActionError('резюме ещё нет');
   addVersion(db, vacancyId, current.lang, doc, true);
 }
 
 /** Подгонка под страницу (RV-05) меняет текущую версию на месте: это часть сборки, а не новая версия. */
 export function replaceCurrentDoc(db: Db, vacancyId: number, doc: ResumeDoc): void {
-  db.prepare("UPDATE resumes SET doc_json = ?, updated_at = ? WHERE vacancy_id = ? AND kind = 'version' AND current = 1").run(JSON.stringify(doc), now(), vacancyId);
+  repo.replaceCurrentResume(db, vacancyId, doc);
 }
 
 export function step(db: Db, vacancyId: number, direction: -1 | 1): void {
-  const list = versions(db, vacancyId);
+  const list = repo.resumeVersions(db, vacancyId);
   const index = list.findIndex((v) => v.current);
   const next = list[index + direction];
   if (index < 0 || !next) throw new ActionError(direction < 0 ? 'раньше версий нет' : 'это последняя версия');
-  transaction(db, () => {
-    db.prepare("UPDATE resumes SET current = 0 WHERE vacancy_id = ? AND kind = 'version'").run(vacancyId);
-    db.prepare('UPDATE resumes SET current = 1, updated_at = ? WHERE id = ?').run(now(), next.id);
-  });
+  repo.chooseResumeVersion(db, vacancyId, next.id);
 }
 
 export function storiesOfResume(db: Db, vacancyId: number): string[] {
-  const current = versions(db, vacancyId).find((v) => v.current);
-  if (!current?.doc_json) return [];
-  const doc = JSON.parse(current.doc_json) as ResumeDoc;
+  const current = repo.resumeVersions(db, vacancyId).find((v) => v.current);
+  if (!current?.doc) return [];
   const bank = parseBank(getStoriesDoc(db)).flatMap((p) => p.bullets);
-  const codes = doc.places.flatMap((p) => p.bullets).map((text) => bank.find((b) => b[current.lang] === text)?.story);
-  return [...new Set(codes.filter((c): c is string => !!c))];
+  const codes = current.doc.places.flatMap((p) => p.bullets).map((text) => bank.find((b) => b[current.lang] === text)?.story);
+  return [...new Set(codes.filter((c) => c !== undefined))];
 }
 
 /** Резюме для «Агента» (ADR 0012): без шапки — чтобы понять «убери пункт про чатбот» и сказать, что поменялось. */
@@ -284,8 +249,8 @@ export async function buildResume(
     if (result.kind !== 'ok') return fail(db, vacancyId, lang, result);
     const read = readStructured(result.stdout);
     if (read.kind !== 'ok') return fail(db, vacancyId, lang, read);
-    const raw = read.output as Omit<ResumeDoc, 'languages' | 'education' | 'places'> & { places: ChosenPlace[] };
-    const out = raw?.summary?.trim() && Array.isArray(raw.places) ? applyBank(raw, parseBank(getStoriesDoc(db)), lang) : null;
+    const chosen = readResumeChoice(read.output);
+    const out = chosen?.summary.trim() ? applyBank(chosen, parseBank(getStoriesDoc(db)), lang) : null;
     if (!out?.places.length) return fail(db, vacancyId, lang, { kind: 'error', message: 'пустой ответ сборки резюме' });
     saveDraft(db, vacancyId, lang, withFixed(out, lang, settings));
     await options.fit?.(vacancyId);

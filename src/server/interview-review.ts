@@ -1,50 +1,33 @@
 import type { Db } from './db.ts';
-import type { Grade, ReviewAnalysis, ReviewBrief, ReviewNote, ReviewQuestion, ReviewState, ReviewView, Turn } from '../shared/review.ts';
+import type { ReviewAnalysis, ReviewBrief, ReviewNote, ReviewQuestion, ReviewState, ReviewView, Turn } from '../shared/review.ts';
 import { GRADE_LABEL } from '../shared/review.ts';
+import * as read from '../shared/read.ts';
 import { ASSESSMENT_LABEL, interviewTitle } from '../shared/types.ts';
 import { isoDate } from '../shared/time.ts';
 import { ActionError, getCard } from './applications.ts';
-import { getInterview, interviewsOf } from './interviews.ts';
+import { getInterview } from './interviews.ts';
 import * as repo from './repo.ts';
+import type { StoredReview } from './repo.ts';
 import * as resume from './resume.ts';
 import { getStoriesDoc, hashText } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import type { AnalysisOutcome } from './analysis/types.ts';
 import { guessMe, parseTranscript, TranscriptError } from './transcript.ts';
 
-const now = () => new Date().toISOString();
-
 const running = new Set<number>();
 
-interface Row {
-  interview_id: number;
-  file_name: string | null;
-  parse_error: string | null;
-  turns_json: string | null;
-  diarized: number;
-  me: string | null;
-  analysis_json: string | null;
-  analysis_hash: string | null;
-  error: string | null;
-  error_kind: 'limit' | 'error' | null;
-}
-
-function rowOf(db: Db, interviewId: number): Row | undefined {
-  return db.prepare('SELECT * FROM interview_reviews WHERE interview_id = ?').get(interviewId) as unknown as Row | undefined;
-}
-
 /** Разбор относится к этим репликам и этому «кто вы»: сменилось — он устарел (IR-11). */
-function hashOf(row: Row): string {
-  return hashText(`${row.turns_json ?? ''}|${row.me ?? ''}`);
+function hashOf(row: StoredReview): string {
+  return hashText(`${row.turnsText}|${row.me ?? ''}`);
 }
 
-function stateOf(row: Row | undefined): ReviewState {
+function stateOf(row: StoredReview | null): ReviewState {
   if (!row) return 'none';
-  if (running.has(row.interview_id)) return 'running';
-  if (!row.turns_json) return 'unparsed';
-  if (row.error) return row.error_kind === 'limit' ? 'limit' : 'error';
+  if (running.has(row.interviewId)) return 'running';
+  if (!row.turns) return 'unparsed';
+  if (row.error) return row.errorKind === 'limit' ? 'limit' : 'error';
   if (row.diarized && !row.me) return 'who';
-  if (row.analysis_json) return row.analysis_hash === hashOf(row) ? 'ready' : 'stale';
+  if (row.analysis) return row.analysisHash === hashOf(row) ? 'ready' : 'stale';
   return 'loaded';
 }
 
@@ -58,22 +41,20 @@ function speakersOf(turns: Turn[]): { name: string; turns: number }[] {
  * Разбор именно этих реплик с этим «кто вы». Он остаётся виден, пока идёт повторный разбор и когда повторный
  * не удался (лимит, ошибка): иначе «Разобрать заново» с лимитом Claude прятало бы готовый разбор.
  */
-function currentAnalysis(row: Row | undefined): ReviewAnalysis | null {
-  if (!row?.turns_json || !row.analysis_json || row.analysis_hash !== hashOf(row)) return null;
-  return JSON.parse(row.analysis_json) as ReviewAnalysis;
+function currentAnalysis(row: StoredReview | null): ReviewAnalysis | null {
+  return row?.turns && row.analysisHash === hashOf(row) ? row.analysis : null;
 }
 
-function toBrief(interviewId: number, row: Row | undefined): ReviewBrief {
+function toBrief(interviewId: number, row: StoredReview | null): ReviewBrief {
   const state = stateOf(row);
-  const turns = row?.turns_json ? (JSON.parse(row.turns_json) as Turn[]) : [];
   const analysis = currentAnalysis(row);
   return {
     interviewId,
     state,
-    fileName: row?.file_name ?? null,
-    message: state === 'unparsed' ? (row?.parse_error ?? null) : state === 'limit' || state === 'error' ? (row?.error ?? null) : null,
-    diarized: row?.diarized === 1,
-    speakers: speakersOf(turns),
+    fileName: row?.fileName ?? null,
+    message: state === 'unparsed' ? (row?.parseError ?? null) : state === 'limit' || state === 'error' ? (row?.error ?? null) : null,
+    diarized: row?.diarized ?? false,
+    speakers: speakersOf(row?.turns ?? []),
     me: row?.me ?? null,
     hasAnalysis: !!analysis,
     questions: analysis?.questions.length ?? 0,
@@ -82,18 +63,18 @@ function toBrief(interviewId: number, row: Row | undefined): ReviewBrief {
 }
 
 export function brief(db: Db, interviewId: number): ReviewBrief {
-  return toBrief(interviewId, rowOf(db, interviewId));
+  return toBrief(interviewId, repo.findReview(db, interviewId));
 }
 
 export function briefsOf(db: Db, vacancyId: number): ReviewBrief[] {
-  return interviewsOf(db, vacancyId).map((i) => brief(db, i.id));
+  return repo.interviewsOf(db, vacancyId).map((i) => brief(db, i.id));
 }
 
 export function view(db: Db, interviewId: number): ReviewView {
   getInterview(db, interviewId);
-  const row = rowOf(db, interviewId);
+  const row = repo.findReview(db, interviewId);
   const base = toBrief(interviewId, row);
-  const turns = row?.turns_json ? (JSON.parse(row.turns_json) as Turn[]) : [];
+  const turns = row?.turns ?? [];
   const times = turns.map((t) => t.t).filter((t): t is number => t !== null);
   const total = turns.reduce((sum, t) => sum + t.text.length, 0);
   const mine = row?.me ? turns.filter((t) => t.speaker === row.me).reduce((sum, t) => sum + t.text.length, 0) : 0;
@@ -114,46 +95,35 @@ export function upload(db: Db, interviewId: number, fileName: string, text: stri
   const interview = getInterview(db, interviewId);
   if (Date.parse(interview.startsAt) > Date.now()) throw new ActionError('интервью ещё не прошло — транскрипт загружается после него');
   if (running.has(interviewId)) throw new ActionError('разбор идёт — дождитесь его конца');
-  const old = rowOf(db, interviewId);
-  const at = now();
   const name = fileName.trim().slice(0, 200) || 'вставленный текст';
   let parsed;
   try {
     parsed = parseTranscript(text);
   } catch (error) {
     if (!(error instanceof TranscriptError)) throw error;
-    if (old?.turns_json) throw new ActionError(`${name}: ${error.message}; прежний транскрипт остался`);
-    db.prepare(
-      `INSERT INTO interview_reviews (interview_id, file_name, parse_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(interview_id) DO UPDATE SET file_name = excluded.file_name, parse_error = excluded.parse_error, updated_at = excluded.updated_at`,
-    ).run(interviewId, name, error.message, at, at);
+    if (repo.findReview(db, interviewId)?.turns) throw new ActionError(`${name}: ${error.message}; прежний транскрипт остался`);
+    repo.saveTranscriptError(db, interviewId, name, error.message);
     return brief(db, interviewId);
   }
   const settings = repo.getSettings(db);
   const names = [settings.resumeHeaders?.en?.name, settings.resumeHeaders?.ru?.name].filter((n): n is string => !!n);
   const me = parsed.diarized ? guessMe(parsed.speakers.map((s) => s.name), names) : null;
-  // Прежний разбор остаётся в строке, но по хэшу уже «устарел» (IR-11): номера реплик другие.
-  db.prepare(
-    `INSERT INTO interview_reviews (interview_id, file_name, turns_json, diarized, me, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(interview_id) DO UPDATE SET file_name = excluded.file_name, parse_error = NULL, turns_json = excluded.turns_json,
-       diarized = excluded.diarized, me = excluded.me, error = NULL, error_kind = NULL, updated_at = excluded.updated_at`,
-  ).run(interviewId, name, JSON.stringify(parsed.turns), parsed.diarized ? 1 : 0, me, at, at);
+  repo.saveTranscript(db, interviewId, { fileName: name, turns: parsed.turns, diarized: parsed.diarized, me });
   return brief(db, interviewId);
 }
 
 export function setMe(db: Db, interviewId: number, speaker: string): ReviewBrief {
-  const row = rowOf(db, interviewId);
-  if (!row?.turns_json) throw new ActionError('транскрипт не загружен');
+  const turns = repo.findReview(db, interviewId)?.turns;
+  if (!turns) throw new ActionError('транскрипт не загружен');
   if (running.has(interviewId)) throw new ActionError('разбор идёт — дождитесь его конца');
-  const turns = JSON.parse(row.turns_json) as Turn[];
   if (!turns.some((t) => t.speaker === speaker)) throw new ActionError('такого говорящего в транскрипте нет');
-  db.prepare('UPDATE interview_reviews SET me = ?, error = NULL, error_kind = NULL, updated_at = ? WHERE interview_id = ?').run(speaker, now(), interviewId);
+  repo.saveSpeaker(db, interviewId, speaker);
   return brief(db, interviewId);
 }
 
 export function canRun(db: Db, interviewId: number): boolean {
-  const row = rowOf(db, interviewId);
-  return !!row?.turns_json && !running.has(interviewId) && (row.diarized === 0 || !!row.me);
+  const row = repo.findReview(db, interviewId);
+  return !!row?.turns && !running.has(interviewId) && (!row.diarized || !!row.me);
 }
 
 const NOTE = {
@@ -182,7 +152,7 @@ const SCHEMA = {
           q_turn: { type: ['integer', 'null'] },
           a_from: { type: 'integer' },
           a_to: { type: 'integer' },
-          grade: { type: 'string', enum: ['strong', 'ok', 'weak'] },
+          grade: { type: 'string', enum: repo.GRADES },
           good: { type: 'string' },
           improve: { type: 'string' },
           story: { type: ['string', 'null'] },
@@ -244,21 +214,24 @@ export function renderTurns(turns: Turn[], me: string | null): string {
 
 /** Ответ модели → разбор: номера реплик проверяются, ссылки мимо отбрасываются (IR-07). */
 export function normalize(raw: unknown, turns: Turn[]): ReviewAnalysis | null {
-  const out = raw as Record<string, unknown> | null;
-  if (!out || typeof out.summary !== 'string' || !Array.isArray(out.questions)) return null;
-  const valid = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= turns.length;
-  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-  const questions: ReviewQuestion[] = [];
-  for (const q of out.questions as Record<string, unknown>[]) {
-    if (!q || !text(q.question) || !valid(q.a_from)) continue;
-    const aTo = valid(q.a_to) && q.a_to >= q.a_from ? q.a_to : q.a_from;
-    const grade = (['strong', 'ok', 'weak'] as Grade[]).includes(q.grade as Grade) ? (q.grade as Grade) : 'ok';
-    questions.push({ question: text(q.question), qTurn: valid(q.q_turn) ? q.q_turn : null, aFrom: q.a_from, aTo, grade, good: text(q.good), improve: text(q.improve), story: text(q.story) || null });
-  }
+  if (!read.isRecord(raw) || typeof raw.summary !== 'string' || !Array.isArray(raw.questions)) return null;
+  const text = (v: unknown) => read.text(v).trim();
+  const turnOf = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= turns.length ? v : null);
+  const questions = read.readable(raw.questions, (item): ReviewQuestion | null => {
+    const q = read.record(item);
+    const question = text(q.question);
+    const aFrom = turnOf(q.a_from);
+    if (!question || aFrom === null) return null;
+    const aTo = Math.max(aFrom, turnOf(q.a_to) ?? aFrom);
+    return { question, qTurn: turnOf(q.q_turn), aFrom, aTo, grade: read.oneOf(repo.GRADES, q.grade) ?? 'ok', good: text(q.good), improve: text(q.improve), story: text(q.story) || null };
+  });
   questions.sort((a, b) => a.aFrom - b.aFrom);
   const notes = (list: unknown): ReviewNote[] =>
-    (Array.isArray(list) ? (list as Record<string, unknown>[]) : []).filter((n) => n && text(n.text)).map((n) => ({ text: text(n.text), turn: valid(n.turn) ? n.turn : null }));
-  return { summary: out.summary.trim(), questions, mismatches: notes(out.mismatches), learned: notes(out.learned), nextSteps: notes(out.next_steps), proposals: notes(out.proposals) };
+    read.readable(list, (item) => {
+      const n = read.record(item);
+      return text(n.text) ? { text: text(n.text), turn: turnOf(n.turn) } : null;
+    });
+  return { summary: raw.summary.trim(), questions, mismatches: notes(raw.mismatches), learned: notes(raw.learned), nextSteps: notes(raw.next_steps), proposals: notes(raw.proposals) };
 }
 
 export type ReviewOutcome = { kind: 'ok' } | Exclude<AnalysisOutcome, { kind: 'ok' }>;
@@ -267,22 +240,21 @@ function fail(db: Db, interviewId: number, outcome: Exclude<ReviewOutcome, { kin
   const limit = outcome.kind === 'limit';
   const hhmm = limit && outcome.resetAt ? new Date(outcome.resetAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: repo.getSettings(db).timeZone }) : null;
   const message = limit ? `лимит Claude${hhmm ? `, повторите после ${hhmm}` : ' — повторите позже'}` : outcome.message;
-  db.prepare('UPDATE interview_reviews SET error = ?, error_kind = ?, updated_at = ? WHERE interview_id = ?').run(message, limit ? 'limit' : 'error', now(), interviewId);
+  repo.saveReviewError(db, interviewId, { message, kind: outcome.kind });
   return outcome;
 }
 
 export async function analyze(options: { db: Db; sandboxDir: string; command?: string; run?: typeof runClaude }, interviewId: number): Promise<ReviewOutcome> {
   const { db, sandboxDir, command = 'claude', run = runClaude } = options;
   const interview = getInterview(db, interviewId);
-  const row = rowOf(db, interviewId);
-  if (!row?.turns_json) return { kind: 'error', message: 'транскрипт не загружен' };
+  const row = repo.findReview(db, interviewId);
+  if (!row?.turns) return { kind: 'error', message: 'транскрипт не загружен' };
   if (running.has(interviewId)) return { kind: 'error', message: 'разбор уже идёт' };
   if (row.diarized && !row.me) return { kind: 'error', message: 'не выбрано, кто из говорящих — вы' };
   running.add(interviewId);
   try {
-    db.prepare('UPDATE interview_reviews SET error = NULL, error_kind = NULL, updated_at = ? WHERE interview_id = ?').run(now(), interviewId);
+    repo.saveReviewError(db, interviewId, null);
     const settings = repo.getSettings(db);
-    const turns = JSON.parse(row.turns_json) as Turn[];
     const card = getCard(db, interview.vacancyId);
     const system = [INSTRUCTIONS, `<stories>\n${getStoriesDoc(db)}\n</stories>`].join('\n\n');
     const prompt = [
@@ -290,7 +262,7 @@ export async function analyze(options: { db: Db; sandboxDir: string; command?: s
       `<requirements>\n${requirementsOf(interview.vacancyId, db) || '(анализ не выделил требований)'}\n</requirements>`,
       `<resume>\n${resume.describeForAgent(db, interview.vacancyId)}\n</resume>`,
       `<interview>\nЭтап: ${interviewTitle(interview)}\n${row.diarized ? 'Говорящие разделены.' : 'Говорящие в файле не разделены — реплики без подписей.'}\n</interview>`,
-      `<transcript>\n${renderTurns(turns, row.me)}\n</transcript>`,
+      `<transcript>\n${renderTurns(row.turns, row.me)}\n</transcript>`,
     ].join('\n\n');
     const result = await run({
       command,
@@ -303,11 +275,11 @@ export async function analyze(options: { db: Db; sandboxDir: string; command?: s
       label: { kind: 'review', vacancyId: interview.vacancyId },
     });
     if (result.kind !== 'ok') return fail(db, interviewId, result);
-    const read = readStructured(result.stdout);
-    if (read.kind !== 'ok') return fail(db, interviewId, read);
-    const analysis = normalize(read.output, turns);
+    const answer = readStructured(result.stdout);
+    if (answer.kind !== 'ok') return fail(db, interviewId, answer);
+    const analysis = normalize(answer.output, row.turns);
     if (!analysis || (!analysis.questions.length && !analysis.summary)) return fail(db, interviewId, { kind: 'error', message: 'пустой ответ разбора' });
-    db.prepare('UPDATE interview_reviews SET analysis_json = ?, analysis_hash = ?, updated_at = ? WHERE interview_id = ?').run(JSON.stringify(analysis), hashOf(row), now(), interviewId);
+    repo.saveReviewResult(db, interviewId, analysis, hashOf(row));
     return { kind: 'ok' };
   } finally {
     running.delete(interviewId);
@@ -315,9 +287,9 @@ export async function analyze(options: { db: Db; sandboxDir: string; command?: s
 }
 
 export function saveAnalysis(db: Db, interviewId: number, analysis: ReviewAnalysis): void {
-  const row = rowOf(db, interviewId);
-  if (!row?.turns_json) throw new ActionError('транскрипт не загружен');
-  db.prepare('UPDATE interview_reviews SET analysis_json = ?, analysis_hash = ?, error = NULL, error_kind = NULL, updated_at = ? WHERE interview_id = ?').run(JSON.stringify(analysis), hashOf(row), now(), interviewId);
+  const row = repo.findReview(db, interviewId);
+  if (!row?.turns) throw new ActionError('транскрипт не загружен');
+  repo.saveReviewResult(db, interviewId, analysis, hashOf(row));
 }
 
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
@@ -325,7 +297,7 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}�
 export function describeForAgent(db: Db, vacancyId: number): string {
   const parts: string[] = [];
   const tz = repo.getSettings(db).timeZone;
-  for (const interview of interviewsOf(db, vacancyId)) {
+  for (const interview of repo.interviewsOf(db, vacancyId)) {
     const v = view(db, interview.id);
     if (v.state === 'none') continue;
     const head = `${interviewTitle(interview)}, ${isoDate(new Date(interview.startsAt), tz)} (интервью ${interview.id})`;
@@ -333,12 +305,8 @@ export function describeForAgent(db: Db, vacancyId: number): string {
       parts.push(`${head}: транскрипт загружен, разбора нет (${v.state}).`);
       continue;
     }
-    const byN = new Map(v.turns.map((t) => [t.n, t]));
-    const said = (from: number, to: number, max: number) => {
-      const list = [];
-      for (let n = from; n <= to; n++) if (byN.has(n)) list.push(byN.get(n)!.text);
-      return clip(list.join(' '), max);
-    };
+    const said = (from: number, to: number, max: number) =>
+      clip(v.turns.filter((t) => t.n >= from && t.n <= to).map((t) => t.text).join(' '), max);
     const note = (title: string, list: ReviewNote[]) => (list.length ? `${title}:\n${list.map((n) => `- ${n.text}${n.turn ? ` [реплика ${n.turn}]` : ''}`).join('\n')}` : '');
     parts.push(
       [

@@ -55,10 +55,10 @@ async function withPrintPage<T>(selfUrl: string, vacancyId: number, fit: boolean
     const page = await context.newPage();
     await page.goto(`${selfUrl}/?print=resume&vacancy=${vacancyId}${fit ? '&fit=1' : ''}`, { waitUntil: 'load', timeout: 30_000 });
     await page.waitForSelector('body[data-resume-ready]', { timeout: 30_000 });
-    const result = await page.evaluate(() => ({
-      overflow: document.body.dataset.resumeOverflow === '1',
-      doc: (window as unknown as { __resumeDoc?: unknown }).__resumeDoc ?? null,
-    }));
+    const result = await page.evaluate(() => {
+      const doc: unknown = Reflect.get(window, '__resumeDoc');
+      return { overflow: document.body.dataset.resumeOverflow === '1', doc: doc ?? null };
+    });
     return await use(page, { overflow: result.overflow, doc: readResumeDoc(result.doc) });
   } finally {
     await context.close().catch(() => undefined);

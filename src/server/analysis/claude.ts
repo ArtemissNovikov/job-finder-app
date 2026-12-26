@@ -12,7 +12,7 @@ import { hashText, listProximityMap, renderProximityMap } from '../profile.ts';
 import { resumeForModel } from '../resume-file.ts';
 import type { ContactFree } from '../resume-file.ts';
 import { parseUsage } from '../usage.ts';
-import type { CallKind, CallRecord } from '../usage.ts';
+import type { CallKind, CallRecord } from '../repo.ts';
 
 // Анализ через `claude -p` под подпиской (07, ADR 0005, NFR-30): без инструментов, в чистом окружении,
 // из пустой папки, без MCP-серверов и навыков пользователя; промпт — через stdin, системный — файлом.

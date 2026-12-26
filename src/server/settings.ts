@@ -1,7 +1,6 @@
 import type { Settings } from '../shared/types.ts';
 import { isTimeZone } from '../shared/time.ts';
-import { HEADER_FIELDS } from '../shared/resume.ts';
-import type { ResumeHeader } from '../shared/resume.ts';
+import { readHeader } from './repo.ts';
 
 export function sanitizeSettings(body: Partial<Settings>): Partial<Settings> {
   const patch: Partial<Settings> = {};
@@ -48,7 +47,7 @@ export function sanitizeSettings(body: Partial<Settings>): Partial<Settings> {
   const w = body.workHours;
   if (w && Array.isArray(w.days) && w.days.length && w.days.every((d) => Number.isInteger(d) && d >= 1 && d <= 7)
     && Number.isInteger(w.from) && Number.isInteger(w.to) && w.from >= 0 && w.to <= 24 && w.from < w.to) {
-    patch.workHours = { days: [...new Set(w.days)].sort(), from: w.from, to: w.to };
+    patch.workHours = { days: [...new Set(w.days)].sort((a, b) => a - b), from: w.from, to: w.to };
   }
   if (typeof body.resumeModel === 'string' && /^[\w.-]+$/.test(body.resumeModel)) patch.resumeModel = body.resumeModel;
   if (typeof body.resumeEffort === 'string' && /^(low|medium|high|xhigh|max)$/.test(body.resumeEffort)) patch.resumeEffort = body.resumeEffort;
@@ -57,10 +56,9 @@ export function sanitizeSettings(body: Partial<Settings>): Partial<Settings> {
   }
   // Шапка резюме (19 RS-05) — форма «Настройки → Профиль»; только строки, по языкам.
   if (body.resumeHeaders && typeof body.resumeHeaders === 'object') {
-    const clean = (h: unknown) => (h && typeof h === 'object' ? Object.fromEntries(HEADER_FIELDS.map((k) => [k, String((h as Record<string, unknown>)[k] ?? '').trim()])) : null) as ResumeHeader | null;
-    patch.resumeHeaders = { en: clean(body.resumeHeaders.en), ru: clean(body.resumeHeaders.ru) };
+    patch.resumeHeaders = { en: readHeader(body.resumeHeaders.en), ru: readHeader(body.resumeHeaders.ru) };
   }
-  if (Number.isInteger(body.resumeSummaryMaxChars) && body.resumeSummaryMaxChars! >= 150 && body.resumeSummaryMaxChars! <= 1000) {
+  if (Number.isInteger(body.resumeSummaryMaxChars) && Number(body.resumeSummaryMaxChars) >= 150 && Number(body.resumeSummaryMaxChars) <= 1000) {
     patch.resumeSummaryMaxChars = body.resumeSummaryMaxChars;
   }
   // «Мои условия» и правила резюме здесь не меняются: только агент с подтверждением (06 CN-02, 19 RS-18).

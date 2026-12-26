@@ -1,6 +1,7 @@
 import { inflateRawSync } from 'node:zlib';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import type { TextContent } from 'pdfjs-dist/types/src/display/api.d.ts';
 import type { ResumeLang } from '../shared/resume.ts';
 import type { ResumeContacts } from '../shared/setup.ts';
 import type { Settings } from '../shared/types.ts';
@@ -56,6 +57,27 @@ export function decodeText(bytes: Uint8Array): string {
   }
 }
 
+export interface PdfPart {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  str: string;
+}
+
+/** Куски текста страницы по строкам: ключ — высота строки, соседние высоты — одна строка. */
+export function pdfRows({ items }: TextContent): Map<number, PdfPart[]> {
+  const rows = new Map<number, PdfPart[]>();
+  for (const item of items) {
+    if (!('str' in item) || !item.str.trim()) continue;
+    const part = { x: Number(item.transform[4]), y: Number(item.transform[5]), width: item.width, height: item.height, str: item.str };
+    const y = Math.round(part.y);
+    const key = [...rows.keys()].find((k) => Math.abs(k - y) <= 2) ?? y;
+    rows.set(key, [...(rows.get(key) ?? []), part]);
+  }
+  return rows;
+}
+
 async function pdfText(bytes: Uint8Array): Promise<ExtractedResume> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   // Стандартные шрифты PDF — из пакета: без них pdf.js предупреждает в журнале; текст достаётся и так.
@@ -67,15 +89,7 @@ async function pdfText(bytes: Uint8Array): Promise<ExtractedResume> {
   try {
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
-      const content = await page.getTextContent();
-      const rows = new Map<number, { x: number; width: number; height: number; str: string }[]>();
-      for (const item of content.items as { str?: string; transform: number[]; width: number; height: number }[]) {
-        if (!item.str?.trim()) continue;
-        const y = Math.round(item.transform[5]);
-        const key = [...rows.keys()].find((k) => Math.abs(k - y) <= 2) ?? y;
-        rows.set(key, [...(rows.get(key) ?? []), { x: item.transform[4], width: item.width, height: item.height, str: item.str }]);
-      }
-      const sorted = [...rows.entries()].sort((a, b) => b[0] - a[0]);
+      const sorted = [...pdfRows(await page.getTextContent())].sort((a, b) => b[0] - a[0]);
       const text: string[] = [];
       for (const [y, parts] of sorted) {
         parts.sort((a, b) => a.x - b.x);
@@ -115,8 +129,8 @@ export function docxText(bytes: Uint8Array): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
     .replace(/&amp;/g, '&')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

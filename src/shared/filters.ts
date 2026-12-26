@@ -3,6 +3,7 @@ import { LIST_LABEL, findRegion, listOf, regionName } from './country-lists.ts';
 import type { CountryLists } from './country-lists.ts';
 import { GRADES, GRADE_LABEL } from './role.ts';
 import type { Grade, Role, RoleRow } from './role.ts';
+import { numberOrNull, oneOf, record, records, strings } from './read.ts';
 
 export type FilterSource = 'linkedin' | 'hirify';
 export const FILTER_SOURCES: FilterSource[] = ['linkedin', 'hirify'];
@@ -24,12 +25,14 @@ export const LEVEL_GRADES: Record<FilterLevel, Grade[]> = { entry: ['intern', 'j
 
 export function parseLevel(value: unknown): FilterLevel | null | undefined {
   if (value === null || value === undefined || value === false) return null;
-  const text = String(value).trim().toLowerCase();
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim().toLowerCase();
   if (!text || text === 'none' || text === 'нет') return null;
   return /^entry([- ]?level)?$/.test(text) ? 'entry' : undefined;
 }
 
-export type FilterResetReason = 'role' | 'grade' | 'role_deleted' | 'hirify_missing';
+const RESET_REASONS = ['role', 'grade', 'role_deleted', 'hirify_missing'] as const;
+export type FilterResetReason = (typeof RESET_REASONS)[number];
 
 export interface Filter {
   id: string;
@@ -203,36 +206,45 @@ export function filterBlocked(filter: Filter, connected: Record<FilterSource, bo
 
 export const noRoleNote = (filter: Filter): string | null => (filter.roleIds.length === 0 && !filter.reset ? 'не по вашим ролям' : null);
 
+function readStoredPlace(value: unknown): FilterPlace {
+  const { kind, code, key, label } = record(value);
+  if (kind === 'country' && typeof code === 'string') return { kind, code };
+  if (kind === 'region' && typeof key === 'string') return { kind, key };
+  if (kind === 'other' && typeof label === 'string') return { kind, label };
+  return { kind: 'anywhere' };
+}
+
+function readReset(value: unknown): Filter['reset'] {
+  const { reason: stored, note } = record(value);
+  const reason = oneOf(RESET_REASONS, stored);
+  return reason && typeof note === 'string' ? { reason, note } : null;
+}
+
+function readFeed(value: unknown): Filter['feed'] {
+  const { id, name, criteria } = record(value);
+  return typeof name === 'string' ? { id: numberOrNull(id), name, criteria: record(criteria) } : null;
+}
+
 export function sanitizeFilters(body: unknown): Filter[] {
-  if (!Array.isArray(body)) return [];
   const out: Filter[] = [];
-  for (const raw of body as Partial<Filter>[]) {
-    const legacy = (raw ?? {}) as { roleId?: unknown };
-    if (!raw || typeof raw.id !== 'string' || (raw.source !== 'linkedin' && raw.source !== 'hirify') || typeof raw.keywords !== 'string') continue;
-    const p = raw.place as FilterPlace | undefined;
-    const place: FilterPlace =
-      p?.kind === 'country' && typeof p.code === 'string'
-        ? { kind: 'country', code: p.code }
-        : p?.kind === 'region' && typeof p.key === 'string'
-          ? { kind: 'region', key: p.key }
-          : p?.kind === 'other' && typeof p.label === 'string'
-            ? { kind: 'other', label: p.label }
-            : { kind: 'anywhere' };
-    if (out.some((f) => f.id === raw.id)) continue;
+  for (const f of records(body)) {
+    const { id, keywords, geoId } = f;
+    const source = oneOf(FILTER_SOURCES, f.source);
+    if (typeof id !== 'string' || !source || typeof keywords !== 'string' || out.some((x) => x.id === id)) continue;
     out.push({
-      id: raw.id,
-      source: raw.source,
-      roleIds: Array.isArray(raw.roleIds) ? [...new Set(raw.roleIds.filter((id): id is string => typeof id === 'string'))] : typeof legacy.roleId === 'string' ? [legacy.roleId] : [],
-      keywords: raw.keywords,
-      place,
-      remote: raw.remote === true,
-      level: raw.source === 'linkedin' && raw.level === 'entry' ? 'entry' : null,
-      approved: raw.approved === true,
-      enabled: raw.enabled === true,
-      reset: raw.reset && typeof raw.reset.note === 'string' ? { reason: raw.reset.reason, note: raw.reset.note } : null,
-      countryFlagged: raw.countryFlagged === true,
-      geoId: typeof raw.geoId === 'string' && /^\d+$/.test(raw.geoId) ? raw.geoId : null,
-      feed: raw.feed && typeof raw.feed.name === 'string' ? { id: Number.isFinite(raw.feed.id) ? (raw.feed.id as number) : null, name: raw.feed.name, criteria: (raw.feed.criteria ?? {}) as Record<string, unknown> } : null,
+      id,
+      source,
+      roleIds: Array.isArray(f.roleIds) ? [...new Set(strings(f.roleIds))] : strings([f.roleId]),
+      keywords,
+      place: readStoredPlace(f.place),
+      remote: f.remote === true,
+      level: source === 'linkedin' && f.level === 'entry' ? 'entry' : null,
+      approved: f.approved === true,
+      enabled: f.enabled === true,
+      reset: readReset(f.reset),
+      countryFlagged: f.countryFlagged === true,
+      geoId: typeof geoId === 'string' && /^\d+$/.test(geoId) ? geoId : null,
+      feed: readFeed(f.feed),
     });
   }
   return out;

@@ -3,10 +3,10 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Db } from './db.ts';
 import * as repo from './repo.ts';
-import { HEADER_FIELDS } from '../shared/resume.ts';
+import { EMPTY_HEADER } from '../shared/resume.ts';
 import type { ResumeHeader, ResumeLang } from '../shared/resume.ts';
 import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
-import { MAX_RESUME_CHARS, extractResume, findContacts, resumeLang, withoutContacts } from './resume-file.ts';
+import { CONTACT_FIELDS, MAX_RESUME_CHARS, extractResume, findContacts, resumeLang, withoutContacts } from './resume-file.ts';
 import type { PdfLine, ResumeKind } from './resume-file.ts';
 import { ActionError } from './applications.ts';
 
@@ -39,6 +39,12 @@ const REFUSAL = {
 };
 const THIN_PAGE_CHARS = 400;
 
+/** Знак замены или управляющий символ, которого в тексте не бывает. */
+function isBinary(char: string): boolean {
+  const code = char.charCodeAt(0);
+  return code === 0xfffd || code <= 0x08 || (code >= 0x0e && code <= 0x1f);
+}
+
 export async function receive(profileDir: string, bytes: Uint8Array, fileName: string, db?: Db): Promise<ResumeUploadBrief> {
   for (const [id, u] of uploads) if (Date.now() - u.at > TTL_MS) uploads.delete(id);
   if (!bytes.length) throw new ActionError('пустой файл');
@@ -49,8 +55,7 @@ export async function receive(profileDir: string, bytes: Uint8Array, fileName: s
     throw new ActionError(REFUSAL.broken);
   }
   const text = extracted.text.trim().slice(0, MAX_RESUME_CHARS);
-  // Двоичный файл, прочитанный как текст, — знаки замены и управляющие символы.
-  if (extracted.kind === 'text' && (text.match(/[\uFFFD\u0000-\u0008\u000E-\u001F]/g) ?? []).length > text.length / 50) throw new ActionError(REFUSAL.format);
+  if (extracted.kind === 'text' && text.split('').filter(isBinary).length > text.length / 50) throw new ActionError(REFUSAL.format);
   if (text.replace(/\s/g, '').length < 50) throw new ActionError(REFUSAL.scan);
   const ext = extracted.kind === 'pdf' ? 'pdf' : extracted.kind === 'docx' ? 'docx' : 'txt';
   const pages = extracted.kind === 'pdf' && extracted.pages > 0 ? extracted.pages : null;
@@ -107,14 +112,13 @@ export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: Resu
     telegram: contacts.telegram?.trim() ?? '',
   };
   const settings = repo.getSettings(db);
-  const empty = Object.fromEntries(HEADER_FIELDS.map((k) => [k, ''])) as unknown as ResumeHeader;
-  const current = settings.resumeHeaders?.[lang] ?? empty;
-  const filled = Object.fromEntries(Object.entries(clean).filter(([, v]) => v)) as Partial<ResumeHeader>;
+  const filled: Partial<ResumeHeader> = {};
+  for (const key of CONTACT_FIELDS) if (clean[key]) filled[key] = clean[key];
   const { text } = withoutContacts(upload.text, [clean, contacts, upload.found, settings.resumeHeaders.en, settings.resumeHeaders.ru]);
   writeFileSync(upload.path, upload.bytes);
-  const contactsManual = (Object.keys(clean) as (keyof ResumeContacts)[]).filter((k) => clean[k] && !same(clean[k], k === 'linkedin' ? shortLink(upload.found[k]) : upload.found[k]));
+  const contactsManual = CONTACT_FIELDS.filter((k) => clean[k] && !same(clean[k], k === 'linkedin' ? shortLink(upload.found[k]) : upload.found[k]));
   repo.updateSettings(db, {
-    resumeHeaders: { ...settings.resumeHeaders, [lang]: { ...empty, ...current, ...filled } },
+    resumeHeaders: { ...settings.resumeHeaders, [lang]: { ...EMPTY_HEADER, ...settings.resumeHeaders[lang], ...filled } },
     profileText: text,
     resumeFile: { fileName: upload.fileName, lang, pages: upload.pages, uploadedAt: new Date().toISOString() },
     contactsManual,

@@ -1,12 +1,16 @@
 import type { Db } from './db.ts';
 import { transaction } from './db.ts';
-import type { CompanyPeople, ContactCandidate, Settings } from '../shared/types.ts';
+import type { CompanyPeople, Settings } from '../shared/types.ts';
+import { CONFIDENCES, EMAIL_KINDS } from '../shared/types.ts';
 import { contactCompany } from '../shared/types.ts';
+import { isRecord, numberOrNull, oneOf, orNull, record, strings } from '../shared/read.ts';
 import { getCard } from './applications.ts';
 import { normalizeCompany, normalizeText } from './dedup.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import type { RunResult } from './analysis/claude.ts';
 import type { Role } from '../shared/role.ts';
+import * as repo from './repo.ts';
+import type { FoundPerson } from './repo.ts';
 
 // Поиск контактов для отклика (08 TP-3a, BR-10, 05 CR-08…CR-12, ADR 0011): агент с веб-поиском по кнопке.
 // В промпт — только данные вакансии; данных соискателя нет (ADR 0011).
@@ -38,11 +42,11 @@ export const CONTACT_SCHEMA = {
           why: { type: 'string', description: 'Почему именно он — коротко, по-русски' },
           linkedin_url: nullableString,
           email: nullableString,
-          email_kind: { type: ['string', 'null'], enum: ['published', 'guessed', null] },
+          email_kind: { type: ['string', 'null'], enum: [...EMAIL_KINDS, null] },
           email_evidence_url: { ...nullableString, description: 'Опубликованная — где опубликована; угаданная — где найден образец' },
           email_pattern: { ...nullableString, description: 'Для угаданной: шаблон, например имя.фамилия@домен' },
           source_url: { type: 'string', description: 'Страница, где найден человек' },
-          confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+          confidence: { type: 'string', enum: CONFIDENCES },
         },
       },
     },
@@ -104,27 +108,44 @@ const URL_PATTERN = /^https?:\/\/\S+$/i;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface RawPerson {
-  name?: string;
-  role?: string;
-  priority?: number;
-  why?: string;
+  name?: string | null;
+  role?: string | null;
+  priority?: number | null;
+  why?: string | null;
   linkedin_url?: string | null;
   email?: string | null;
-  email_kind?: 'published' | 'guessed' | null;
+  email_kind?: FoundPerson['emailKind'];
   email_evidence_url?: string | null;
   email_pattern?: string | null;
-  source_url?: string;
-  confidence?: 'high' | 'medium' | 'low';
+  source_url?: string | null;
+  confidence?: FoundPerson['confidence'];
+}
+
+function readPerson(value: unknown): RawPerson {
+  const p = record(value);
+  return {
+    name: orNull(p.name),
+    role: orNull(p.role),
+    priority: numberOrNull(p.priority),
+    why: orNull(p.why),
+    linkedin_url: orNull(p.linkedin_url),
+    email: orNull(p.email),
+    email_kind: oneOf(EMAIL_KINDS, p.email_kind),
+    email_evidence_url: orNull(p.email_evidence_url),
+    email_pattern: orNull(p.email_pattern),
+    source_url: orNull(p.source_url),
+    confidence: oneOf(CONFIDENCES, p.confidence),
+  };
 }
 
 /**
  * Правила CR-09 в коде: без ссылки на источник человек отбрасывается; почта без обоснования — убирается;
  * угаданная — только с образцом и шаблоном.
  */
-export function validatePeople(raw: RawPerson[]): { people: Omit<ContactCandidate, 'id' | 'foundAt'>[]; dropped: number } {
-  const people: Omit<ContactCandidate, 'id' | 'foundAt'>[] = [];
+export function validatePeople(found: RawPerson[]): { people: FoundPerson[]; dropped: number } {
+  const people: FoundPerson[] = [];
   let dropped = 0;
-  for (const p of raw) {
+  for (const p of found) {
     if (!p.name?.trim() || !p.source_url || !URL_PATTERN.test(p.source_url.trim())) {
       dropped++;
       continue;
@@ -161,7 +182,7 @@ export function validatePeople(raw: RawPerson[]): { people: Omit<ContactCandidat
 export type SearchOutcome =
   | {
       kind: 'ok';
-      people: Omit<ContactCandidate, 'id' | 'foundAt'>[];
+      people: FoundPerson[];
       dropped: number;
       notes: string;
       companyLinkedinUrl: string | null;
@@ -191,19 +212,20 @@ export async function runContactSearch(
   if (run.kind !== 'ok') return run;
   const read = readStructured(run.stdout);
   if (read.kind !== 'ok') return read;
-  const output = read.output as { people?: RawPerson[]; notes?: string; company_linkedin_url?: string | null };
-  const { people, dropped } = validatePeople(Array.isArray(output.people) ? output.people : []);
+  if (!isRecord(read.output)) return { kind: 'error', message: 'нет structured_output по схеме' };
+  const output = read.output;
+  const { people, dropped } = validatePeople(Array.isArray(output.people) ? output.people.map(readPerson) : []);
   let costUsd: number | null = null;
   try {
-    costUsd = Number(JSON.parse(run.stdout).total_cost_usd) || null;
+    costUsd = numberOrNull(record(JSON.parse(run.stdout)).total_cost_usd) || null;
   } catch {
   }
-  const companyUrl = output.company_linkedin_url?.trim() ?? '';
+  const companyUrl = orNull(output.company_linkedin_url)?.trim() ?? '';
   return {
     kind: 'ok',
     people,
     dropped,
-    notes: String(output.notes ?? ''),
+    notes: orNull(output.notes) ?? '',
     companyLinkedinUrl: /^https?:\/\/([a-z]{2,3}\.)?(www\.)?linkedin\.com\/company\/[^\s/?#]+/i.test(companyUrl) ? companyUrl : null,
     durationMs: Date.now() - started,
     costUsd,
@@ -215,41 +237,7 @@ export function companyKey(company: string): string {
 }
 
 export function getCompanyPeople(db: Db, company: string | null): CompanyPeople | null {
-  if (!company) return null;
-  const key = companyKey(company);
-  const search = db
-    .prepare('SELECT company_label, searched_at, notes, company_linkedin_url FROM company_searches WHERE company_key = ?')
-    .get(key) as { company_label: string; searched_at: string; notes: string | null; company_linkedin_url: string | null } | undefined;
-  if (!search) return null;
-  const rows = db
-    .prepare(
-      `SELECT id, name, role, priority, why, linkedin_url, email, email_kind, email_evidence_url, email_pattern, telegram, source_url,
-         confidence, found_at
-       FROM company_people WHERE company_key = ? ORDER BY priority, id`,
-    )
-    .all(key) as Record<string, unknown>[];
-  return {
-    company: search.company_label,
-    searchedAt: search.searched_at,
-    notes: search.notes,
-    companyLinkedinUrl: search.company_linkedin_url,
-    people: rows.map((r) => ({
-      id: Number(r.id),
-      name: String(r.name),
-      role: (r.role as string) ?? null,
-      priority: (r.priority as number) ?? null,
-      why: (r.why as string) ?? null,
-      linkedinUrl: (r.linkedin_url as string) ?? null,
-      email: (r.email as string) ?? null,
-      emailKind: (r.email_kind as ContactCandidate['emailKind']) ?? null,
-      emailEvidenceUrl: (r.email_evidence_url as string) ?? null,
-      emailPattern: (r.email_pattern as string) ?? null,
-      telegram: (r.telegram as string) ?? null,
-      sourceUrl: String(r.source_url),
-      confidence: (r.confidence as ContactCandidate['confidence']) ?? null,
-      foundAt: String(r.found_at),
-    })),
-  };
+  return company ? repo.companyPeople(db, companyKey(company)) : null;
 }
 
 export function personKeys(p: { name: string; linkedinUrl: string | null; email: string | null }): string[] {
@@ -270,46 +258,47 @@ export function personKeys(p: { name: string; linkedinUrl: string | null; email:
 export function saveCompanyPeople(
   db: Db,
   company: string,
-  result: { people: Omit<ContactCandidate, 'id' | 'foundAt'>[]; notes: string; durationMs: number; companyLinkedinUrl?: string | null },
+  result: { people: FoundPerson[]; notes: string; durationMs: number; companyLinkedinUrl?: string | null },
   model: string,
 ): void {
   const key = companyKey(company);
   const at = new Date().toISOString();
   transaction(db, () => {
     const existing = getCompanyPeople(db, company)?.people ?? [];
-    const insert = db.prepare(
-      `INSERT INTO company_people (company_key, name, role, priority, why, linkedin_url, email, email_kind, email_evidence_url,
-         email_pattern, telegram, source_url, confidence, found_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    const update = db.prepare(
-      `UPDATE company_people SET name = ?, role = ?, priority = ?, why = ?, linkedin_url = ?, email = ?, email_kind = ?,
-         email_evidence_url = ?, email_pattern = ?, telegram = ?, source_url = ?, confidence = ?, found_at = ? WHERE id = ?`,
-    );
     for (const p of result.people) {
       const keys = new Set(personKeys(p));
       const same = existing.find((e) => personKeys(e).some((k) => keys.has(k)));
       if (!same) {
-        insert.run(
-          key, p.name, p.role, p.priority, p.why, p.linkedinUrl, p.email, p.emailKind, p.emailEvidenceUrl, p.emailPattern, p.telegram,
-          p.sourceUrl, p.confidence, at,
-        );
+        repo.addCompanyPerson(db, key, p, at);
         continue;
       }
       // Почта меняется только целиком: с её видом, образцом и шаблоном (CR-09).
-      const email = p.email ? p : same;
-      update.run(
-        p.name, p.role ?? same.role, p.priority ?? same.priority, p.why ?? same.why, p.linkedinUrl ?? same.linkedinUrl,
-        email.email, email.emailKind, email.emailEvidenceUrl, email.emailPattern, p.telegram ?? same.telegram,
-        p.sourceUrl, p.confidence ?? same.confidence, at, same.id,
-      );
+      const { email, emailKind, emailEvidenceUrl, emailPattern } = p.email ? p : same;
+      const merged: FoundPerson = {
+        name: p.name,
+        role: p.role ?? same.role,
+        priority: p.priority ?? same.priority,
+        why: p.why ?? same.why,
+        linkedinUrl: p.linkedinUrl ?? same.linkedinUrl,
+        email,
+        emailKind,
+        emailEvidenceUrl,
+        emailPattern,
+        telegram: p.telegram ?? same.telegram,
+        sourceUrl: p.sourceUrl,
+        confidence: p.confidence ?? same.confidence,
+      };
+      repo.updateCompanyPerson(db, same.id, merged, at);
     }
-    db.prepare(
-      `INSERT INTO company_searches (company_key, company_label, searched_at, notes, model, duration_ms, company_linkedin_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(company_key) DO UPDATE SET company_label = excluded.company_label, searched_at = excluded.searched_at,
-         notes = excluded.notes, model = excluded.model, duration_ms = excluded.duration_ms,
-         company_linkedin_url = COALESCE(excluded.company_linkedin_url, company_searches.company_linkedin_url)`,
-    ).run(key, company, at, result.notes, model, result.durationMs, result.companyLinkedinUrl ?? null);
+    repo.saveCompanySearch(db, {
+      companyKey: key,
+      company,
+      searchedAt: at,
+      notes: result.notes,
+      model,
+      durationMs: result.durationMs,
+      companyLinkedinUrl: result.companyLinkedinUrl ?? null,
+    });
   });
 }
 
@@ -322,7 +311,7 @@ export function searchInputFor(db: Db, vacancyId: number): SearchInput {
   return {
     company,
     title: card.row.title,
-    country: facts?.country ?? (Array.isArray(card.hints?.regions) ? (card.hints.regions as string[]).join(', ') : null),
+    country: facts?.country ?? (Array.isArray(card.hints?.regions) ? strings(card.hints.regions).join(', ') : null),
     publisher: facts?.publisher ?? null,
     agencyClient: facts?.agencyClient ?? null,
     sourceUrl: card.row.url.split('?')[0],

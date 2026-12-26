@@ -13,6 +13,7 @@ import { extractMemo } from '../src/server/analysis/claude.ts';
 import { extractPrefilterPrompt } from '../src/server/analysis/prefilter.ts';
 import { DEFAULT_CONDITIONS as EMPTY_CONDITIONS, extractConditionsBlock, renderConditions, withConditions } from '../src/shared/conditions.ts';
 import type { Conditions } from '../src/shared/conditions.ts';
+import { isRecord } from '../src/shared/read.ts';
 
 // Условия настроенного профиля: у нового профиля они пустые (20).
 const DEFAULT_CONDITIONS: Conditions = {
@@ -98,7 +99,7 @@ test('06 MR-13: вакансия на украинском отсеиваетс�
     while (worker.inFlight > 0) await new Promise((r) => setTimeout(r, 1));
   }
   assert.equal(calls, 1, 'анализ — только у английской');
-  const [uk] = repo.queryVacancies(db, "v.status = 'rejected'", []);
+  const [uk] = repo.listVacancies(db, 'rejected');
   assert.equal(uk.verdict, 'no');
   assert.match(uk.reasons[0].requirement, /Язык текста: вакансия написана на украинском/);
   assert.ok(UK.includes(uk.reasons[0].quote));
@@ -200,7 +201,8 @@ test('06 версия 1.18: роль и условия в прежнем вид�
   assert.ok(!('juniorStop' in s.role) && !('otherProfessions' in s.role)); // прежние поля, 06 версия 1.18
 
   repo.updateSettings(db, { timeZone: 'Asia/Yerevan' });
-  const stored = repo.getSetting<{ conditions: object; role: object }>(db, 'settings')!;
+  const stored = repo.getSetting(db, 'settings');
+  assert.ok(isRecord(stored) && isRecord(stored.conditions) && isRecord(stored.role));
   assert.deepEqual(Object.keys(stored.conditions).sort(), ['anyFormat', 'languages', 'regionEdits', 'regions', 'remoteOnly'], 'после записи прежних полей условий в базе нет');
   assert.ok(!('juniorStop' in stored.role) && !('otherProfessions' in stored.role), 'после записи прежних полей роли в базе нет'); // 06 версия 1.18
   assert.deepEqual(repo.getSettings(db).role, s.role, 'повторное чтение ничего не дублирует');

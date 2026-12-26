@@ -57,7 +57,12 @@
               { "name": "node:sqlite", "message": "базу открывает только db.ts" },
               { "name": "node:child_process", "message": "процессы запускают claude.ts, resume-pdf.ts, secrets.ts и stt.ts" }
             ],
-            "patterns": [{ "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" }]
+            "patterns": [
+              { "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" },
+              { "group": ["**/db.ts"], "importNames": ["raw", "Row", "Param"], "message": "запросы пишутся только в src/server/data/ (ADR 0017)" },
+              { "group": ["**/db.ts"], "importNames": ["openDb", "openReadOnly", "OpenDb"], "message": "базу открывают запуск, проверка и восстановление; остальным хватает Db" },
+              { "group": ["**/data/**"], "message": "данные берут через repo.ts (ADR 0017)" }
+            ]
           }
         ]
       }
@@ -86,8 +91,50 @@
         "no-restricted-imports": [
           "error",
           {
-            "paths": [{ "name": "node:child_process", "message": "процессы запускают claude.ts, resume-pdf.ts, secrets.ts и stt.ts" }],
-            "patterns": [{ "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" }]
+            "paths": [
+              { "name": "node:child_process", "message": "процессы запускают claude.ts, resume-pdf.ts, secrets.ts и stt.ts" }
+            ],
+            "patterns": [
+              { "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" },
+              { "group": ["**/data/**"], "message": "данные берут через repo.ts (ADR 0017)" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/server/main.ts", "src/server/restore.ts", "src/server/db-check.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              { "name": "node:sqlite", "message": "базу открывает только db.ts" },
+              { "name": "node:child_process", "message": "процессы запускают claude.ts, resume-pdf.ts, secrets.ts и stt.ts" }
+            ],
+            "patterns": [
+              { "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" },
+              { "group": ["**/db.ts"], "importNames": ["raw", "Row", "Param"], "message": "запросы пишутся только в src/server/data/ (ADR 0017)" },
+              { "group": ["**/data/**"], "message": "данные берут через repo.ts (ADR 0017)" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/server/repo.ts", "src/server/data/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              { "name": "node:sqlite", "message": "базу открывает только db.ts" },
+              { "name": "node:child_process", "message": "процессы запускают claude.ts, resume-pdf.ts, secrets.ts и stt.ts" }
+            ],
+            "patterns": [
+              { "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" },
+              { "group": ["**/db.ts"], "importNames": ["openDb", "openReadOnly", "OpenDb"], "message": "базу открывают запуск, проверка и восстановление; остальным хватает Db" }
+            ]
           }
         ]
       }
@@ -98,8 +145,15 @@
         "no-restricted-imports": [
           "error",
           {
-            "paths": [{ "name": "node:sqlite", "message": "базу открывает только db.ts" }],
-            "patterns": [{ "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" }]
+            "paths": [
+              { "name": "node:sqlite", "message": "базу открывает только db.ts" }
+            ],
+            "patterns": [
+              { "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" },
+              { "group": ["**/db.ts"], "importNames": ["raw", "Row", "Param"], "message": "запросы пишутся только в src/server/data/ (ADR 0017)" },
+              { "group": ["**/db.ts"], "importNames": ["openDb", "openReadOnly", "OpenDb"], "message": "базу открывают запуск, проверка и восстановление; остальным хватает Db" },
+              { "group": ["**/data/**"], "message": "данные берут через repo.ts (ADR 0017)" }
+            ]
           }
         ]
       }

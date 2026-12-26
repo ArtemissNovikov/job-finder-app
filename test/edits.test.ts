@@ -32,7 +32,7 @@ function setup() {
     db, sandboxDir: dir, dataDir: dir, proximityMapPath: join(dir, 'map.md'), storiesPath: join(dir, 'stories.md'),
     hirifyKey: async () => null, wake: () => undefined, filterNumbers: () => ({ found: 1, kept: 1, notRole: 0, notGrade: 0 }),
   };
-  const conv = agent.conversationId(db, null, true)!;
+  const conv = repo.openConversation(db, null);
   const act = (type: AgentActionType, params: unknown, vacancyId: number | null = null) =>
     agent.handleActions(deps, { convId: conv, vacancyId }, [{ op: 'do', type, proposal: null, summary: type, params_json: JSON.stringify(params) }], { allowed: [type], immediate: [type] });
   const edit = async (type: AgentActionType, params: unknown, vacancyId: number | null = null): Promise<number> => {

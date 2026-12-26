@@ -7,9 +7,11 @@ import { DEFAULT_ROLE } from './role.ts';
 import type { Role } from './role.ts';
 import type { ResumeHeader } from './resume.ts';
 import type { ResumeStyle } from './resume-style.ts';
+import { oneOf } from './read.ts';
 
-/** Вердикт (06 раздел 2, MR-01): по худшему уровню причин; считает приложение, а не модель. */
-export type Verdict = 'ok' | 'caveats' | 'no';
+/** Вердикт (06 раздел 2, MR-01): по худшему уровню причин; считает приложение, а не модель. От лучшего к худшему. */
+export const VERDICTS = ['ok', 'caveats', 'no'] as const;
+export type Verdict = (typeof VERDICTS)[number];
 
 export const VERDICT_LABEL: Record<Verdict, string> = {
   ok: 'Подходит',
@@ -17,34 +19,19 @@ export const VERDICT_LABEL: Record<Verdict, string> = {
   no: 'Не подходит',
 };
 
-/** Вердикты от лучшего к худшему (06, MR-01). */
-export const VERDICTS: Verdict[] = ['ok', 'caveats', 'no'];
-
-const FORMER_VERDICT: Record<string, Verdict> = { match: 'ok', weak_gap: 'caveats', strong_gap: 'no', stop: 'no' };
+const FORMER_VERDICT = new Map<string, Verdict>([['match', 'ok'], ['weak_gap', 'caveats'], ['strong_gap', 'no'], ['stop', 'no']]);
 
 export function toVerdict(value: unknown): Verdict | null {
   if (typeof value !== 'string') return null;
-  if ((VERDICTS as string[]).includes(value)) return value as Verdict;
-  return FORMER_VERDICT[value] ?? null;
+  return oneOf(VERDICTS, value) ?? FORMER_VERDICT.get(value) ?? null;
 }
 
 export function isPositiveVerdict(verdict: Verdict | null | undefined): boolean {
   return verdict === 'ok' || verdict === 'caveats';
 }
 
-export type VacancyStatus =
-  | 'new'
-  | 'to_decide'
-  | 'rejected'
-  | 'skipped'
-  | 'applied'
-  | 'ignored'
-  | 'reply'
-  | 'screen'
-  | 'tech'
-  | 'fit'
-  | 'offer'
-  | 'declined';
+export const STATUSES = ['new', 'to_decide', 'rejected', 'skipped', 'applied', 'ignored', 'reply', 'screen', 'tech', 'fit', 'offer', 'declined'] as const;
+export type VacancyStatus = (typeof STATUSES)[number];
 
 export const STATUS_LABEL: Record<VacancyStatus, string> = {
   new: 'Новая',
@@ -61,7 +48,7 @@ export const STATUS_LABEL: Record<VacancyStatus, string> = {
   declined: 'Отказ',
 };
 
-export function verdictStatus(verdict: Verdict): VacancyStatus {
+export function verdictStatus(verdict: Verdict): 'to_decide' | 'rejected' {
   return isPositiveVerdict(verdict) ? 'to_decide' : 'rejected';
 }
 
@@ -73,13 +60,15 @@ export const FINISHED_STATUSES: VacancyStatus[] = ['offer', 'declined'];
 export const AFTER_APPLY_STATUSES: VacancyStatus[] = [...ACTIVE_STATUSES, ...FINISHED_STATUSES];
 
 /** Канал отклика (D-10): не выбирается — проставляется по публикатору вакансии (2026-11-03). */
-export type Channel = 'direct' | 'agency';
+export const CHANNELS = ['direct', 'agency'] as const;
+export type Channel = (typeof CHANNELS)[number];
 export const CHANNEL_LABEL: Record<Channel, string> = {
   direct: 'работодатель',
   agency: 'агентство',
 };
 
-export type ContactType = 'telegram' | 'linkedin' | 'email' | 'phone' | 'other';
+export const CONTACT_TYPES = ['telegram', 'linkedin', 'email', 'phone', 'other'] as const;
+export type ContactType = (typeof CONTACT_TYPES)[number];
 export const CONTACT_TYPE_LABEL: Record<ContactType, string> = {
   telegram: 'Telegram',
   linkedin: 'LinkedIn',
@@ -96,7 +85,8 @@ export interface Contact {
   createdAt: string;
 }
 
-export type MessageFormat = 'email' | 'telegram' | 'linkedin' | 'site';
+export const MESSAGE_FORMATS = ['email', 'telegram', 'linkedin', 'site'] as const;
+export type MessageFormat = (typeof MESSAGE_FORMATS)[number];
 export const MESSAGE_FORMAT_LABEL: Record<MessageFormat, string> = {
   email: 'Письмо',
   telegram: 'Telegram',
@@ -141,6 +131,9 @@ export interface VacancyCard {
 }
 
 /** Человек, найденный поиском контактов (TP-3a, CR-08, CR-09) — кандидат, а не контакт отклика. */
+export const EMAIL_KINDS = ['published', 'guessed'] as const;
+export const CONFIDENCES = ['high', 'medium', 'low'] as const;
+
 export interface ContactCandidate {
   id: number;
   name: string;
@@ -150,12 +143,12 @@ export interface ContactCandidate {
   why: string | null;
   linkedinUrl: string | null;
   email: string | null;
-  emailKind: 'published' | 'guessed' | null;
+  emailKind: (typeof EMAIL_KINDS)[number] | null;
   emailEvidenceUrl: string | null;
   emailPattern: string | null;
   telegram: string | null;
   sourceUrl: string;
-  confidence: 'high' | 'medium' | 'low' | null;
+  confidence: (typeof CONFIDENCES)[number] | null;
   foundAt: string;
 }
 
@@ -174,7 +167,8 @@ export interface ApplicationRow extends VacancyRow {
   updatedAt: string;
 }
 
-export type ReasonLevel = 'refusal' | 'caveat' | 'covered';
+export const REASON_LEVELS = ['refusal', 'caveat', 'covered'] as const;
+export type ReasonLevel = (typeof REASON_LEVELS)[number];
 
 export type RefusalKind = 'condition' | 'experience' | 'other_profession';
 
@@ -194,8 +188,10 @@ export interface Reason {
   uncounted?: boolean;
 }
 
-export type RequirementKind = 'domain' | 'tool' | 'skill' | 'role' | 'condition';
-export type Assessment = 'covered' | 'near' | 'far' | 'other_profession' | 'condition';
+export const REQUIREMENT_KINDS = ['domain', 'tool', 'skill', 'role', 'condition'] as const;
+export type RequirementKind = (typeof REQUIREMENT_KINDS)[number];
+export const ASSESSMENTS = ['covered', 'near', 'far', 'other_profession', 'condition'] as const;
+export type Assessment = (typeof ASSESSMENTS)[number];
 
 export const ASSESSMENT_LABEL: Record<Assessment, string> = {
   covered: 'есть',
@@ -247,7 +243,8 @@ export interface AnalysisDetails {
   durationMs: number | null;
 }
 
-export type ProximityKind = 'skill' | 'tool' | 'domain' | 'role';
+export const PROXIMITY_KINDS = ['skill', 'tool', 'domain', 'role'] as const;
+export type ProximityKind = (typeof PROXIMITY_KINDS)[number];
 export interface StoriesView {
   updatedAt: string | null;
   places: { heading: string; intro: string[]; stories: StoryView[] }[];
@@ -262,7 +259,8 @@ export interface StoryView {
   bullets: { en: string; ru: string; only: number | null }[];
 }
 
-export type ProximityLevel = 'have' | 'near' | 'far';
+export const PROXIMITY_LEVELS = ['have', 'near', 'far'] as const;
+export type ProximityLevel = (typeof PROXIMITY_LEVELS)[number];
 
 export interface ProximityEntry {
   id: number;
@@ -300,7 +298,8 @@ export interface VacancyRow {
   ready: TaskKind | null;
 }
 
-export type TaskKind = 'message' | 'contacts' | 'resume' | 'review';
+export const TASK_KINDS = ['message', 'contacts', 'resume', 'review'] as const;
+export type TaskKind = (typeof TASK_KINDS)[number];
 
 export interface DuplicateRow {
   publicationId: number;
@@ -346,7 +345,8 @@ export interface SourceProbe {
 
 export type LinkedinState = 'idle' | 'collecting' | 'needs_login' | 'login_window';
 
-export type PauseReason = 'limit' | 'cap';
+export const PAUSE_REASONS = ['limit', 'cap'] as const;
+export type PauseReason = (typeof PAUSE_REASONS)[number];
 
 export interface WorkerPause {
   reason: PauseReason;
@@ -374,7 +374,6 @@ export interface AppState {
   /** Первичная настройка пройдена (25 FL-07): нет — показывается только экран настройки. */
   setupPassed: boolean;
 }
-
 
 export interface Settings {
   autoContinue: boolean;
@@ -501,27 +500,29 @@ export interface UsageSummary {
   }[];
 }
 
-export type AgentActionType =
-  | 'settings'
-  | 'disagree'
-  | 'recheck'
-  | 'map_set'
-  | 'map_delete'
-  | 'story_set'
-  | 'place_set'
-  | 'resume_style_set'
-  | 'filters_set'
-  | 'filter_approve'
-  | 'map_fill'
-  | 'requirements_set'
-  | 'requirements_mark'
-  | 'interview_set'
-  | 'conditions_set'
-  | 'region_edit'
-  | 'role_set'
-  | 'resume_rules_set'
-  | 'message_rules_set'
-  | 'resume_build';
+export const AGENT_ACTIONS = [
+  'settings',
+  'disagree',
+  'recheck',
+  'map_set',
+  'map_delete',
+  'story_set',
+  'place_set',
+  'resume_style_set',
+  'filters_set',
+  'filter_approve',
+  'map_fill',
+  'requirements_set',
+  'requirements_mark',
+  'interview_set',
+  'conditions_set',
+  'region_edit',
+  'role_set',
+  'resume_rules_set',
+  'message_rules_set',
+  'resume_build',
+] as const;
+export type AgentActionType = (typeof AGENT_ACTIONS)[number];
 
 export const IMMEDIATE_ACTIONS: AgentActionType[] = ['settings', 'disagree', 'recheck', 'resume_build', 'filter_approve'];
 
@@ -573,8 +574,8 @@ export interface EditRow {
 }
 
 /** Этапов пять (IV-02): «другое» — со своим названием (stageName). */
-export type InterviewStage = 'screen' | 'tech' | 'fit' | 'manager' | 'other';
-export const INTERVIEW_STAGES: InterviewStage[] = ['screen', 'tech', 'fit', 'manager', 'other'];
+export const INTERVIEW_STAGES = ['screen', 'tech', 'fit', 'manager', 'other'] as const;
+export type InterviewStage = (typeof INTERVIEW_STAGES)[number];
 export const INTERVIEW_STAGE_LABEL: Record<InterviewStage, string> = { screen: 'Первичное', tech: 'Техническое', fit: 'Фит', manager: 'С менеджером', other: 'Другое' };
 export const STAGE_STATUS: Partial<Record<InterviewStage, VacancyStatus>> = { screen: 'screen', tech: 'tech', fit: 'fit' };
 
@@ -592,7 +593,8 @@ export function interviewTitle(i: { stage: InterviewStage; stageName: string | n
   return i.stage === 'manager' ? 'Интервью с менеджером' : `${INTERVIEW_STAGE_LABEL[i.stage]} интервью`;
 }
 
-export type InterviewOutcome = 'next' | 'declined';
+export const INTERVIEW_OUTCOMES = ['next', 'declined'] as const;
+export type InterviewOutcome = (typeof INTERVIEW_OUTCOMES)[number];
 
 export interface Interview {
   id: number;

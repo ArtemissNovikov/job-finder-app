@@ -15,8 +15,8 @@ function freshDb() {
 test('секрет шифруется DPAPI и читается обратно', { skip: process.platform !== 'win32' }, async () => {
   const db = freshDb();
   await saveSecret(db, 'test', 'ключ-123 ✓');
-  const stored = repo.getSetting<string>(db, 'secret:test');
-  assert.ok(stored && !stored.includes('ключ'));
+  const stored = repo.getSetting(db, 'secret:test');
+  assert.ok(typeof stored === 'string' && stored && !stored.includes('ключ'));
   assert.equal(await readSecret(db, 'test'), 'ключ-123 ✓');
 });
 

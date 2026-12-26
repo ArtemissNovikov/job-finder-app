@@ -1,3 +1,5 @@
+import { record, records, strings, text } from './read.ts';
+
 /** Колонки грейда (06 GR-02). Слова вакансии с колонками соотносит модель — списка слов грейда в коде нет. */
 export const GRADES = ['intern', 'junior', 'middle', 'senior', 'lead'] as const;
 export type Grade = (typeof GRADES)[number];
@@ -59,30 +61,26 @@ const VERDICT_WORDS = /^(не\s+подходит|подходит|не\s+бер�
 function gradeCell(v: unknown): GradeCell {
   if (typeof v === 'boolean') return { fits: v, condition: '' };
   if (typeof v === 'string') {
-    const text = v.trim();
-    return { fits: !/^(не\s|нет|no\b)/i.test(text), condition: text.replace(VERDICT_WORDS, '').trim() };
+    const words = v.trim();
+    return { fits: !/^(не\s|нет|no\b)/i.test(words), condition: words.replace(VERDICT_WORDS, '').trim() };
   }
-  if (v && typeof v === 'object') {
-    const o = v as Record<string, unknown>;
-    return { fits: o.fits !== false, condition: typeof o.condition === 'string' ? o.condition.trim() : '' };
-  }
-  return { fits: true, condition: '' };
+  const { fits, condition } = record(v);
+  return { fits: fits !== false, condition: text(condition).trim() };
 }
 
 /** Таблица из правки: строки без названия отбрасываются; одна и та же роль дважды — остаётся последняя. */
 function roleRows(v: unknown): RoleRow[] | null {
   if (!Array.isArray(v)) return null;
   const rows = new Map<string, RoleRow>();
-  for (const item of v) {
-    const o = (item ?? {}) as Record<string, unknown>;
-    const name = typeof o.name === 'string' ? o.name.trim() : '';
+  for (const row of records(v)) {
+    const name = text(row.name).trim();
     if (!name) continue;
-    const cells = (o.grades && typeof o.grades === 'object' ? o.grades : {}) as Record<string, unknown>;
+    const { intern, junior, middle, senior, lead } = record(row.grades);
     rows.set(name.toLowerCase(), {
-      id: typeof o.id === 'string' ? o.id.trim() : '',
+      id: text(row.id).trim(),
       name,
-      aliases: strList(o.aliases) ?? [],
-      grades: Object.fromEntries(GRADES.map((g) => [g, gradeCell(cells[g])])) as Record<Grade, GradeCell>,
+      aliases: strList(row.aliases) ?? [],
+      grades: { intern: gradeCell(intern), junior: gradeCell(junior), middle: gradeCell(middle), senior: gradeCell(senior), lead: gradeCell(lead) },
     });
   }
   return [...rows.values()];
@@ -111,9 +109,9 @@ export function withRoleIds(rows: RoleRow[], current: RoleRow[]): RoleRow[] {
 
 /** Проверка правки роли — общая для агента и загрузки из файла; неверные поля отбрасываются. */
 export function sanitizeRole(body: unknown): Partial<Role> {
-  const b = (body ?? {}) as Record<string, unknown>;
+  const b = record(body);
   const patch: Partial<Role> = {};
-  for (const key of TEXTS) if (typeof b[key] === 'string') patch[key] = (b[key] as string).trim();
+  for (const key of TEXTS) if (typeof b[key] === 'string') patch[key] = b[key].trim();
   for (const key of LISTS) {
     const list = strList(b[key]);
     if (list) patch[key] = LOWER.includes(key) ? [...new Set(list.map((x) => x.toLowerCase()))] : list;
@@ -132,14 +130,12 @@ const LEGACY_GRADE = 'gradeRule';
 const LEGACY_TITLES = { target: 'targetTitles', stop: 'stopTitles' } as const;
 
 export function upgradeRole(raw: unknown, extraStops: unknown = []): Record<string, unknown> {
-  const b = { ...((raw ?? {}) as Record<string, unknown>) };
-  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
-  const others = list(b[LEGACY.others]);
-  const notMine = [...list(b[LEGACY_TITLES.stop]), ...others];
-  let grade = typeof b[LEGACY_GRADE] === 'string' ? (b[LEGACY_GRADE] as string).trim() : '';
+  const b = { ...record(raw) };
+  const notMine = [...strings(b[LEGACY_TITLES.stop]), ...strings(b[LEGACY.others])];
+  let grade = text(b[LEGACY_GRADE]).trim();
   if (b[LEGACY.junior] === true && !/junior|джун|стаж|intern|trainee/i.test(grade)) grade = [JUNIOR_GRADE_RULE, grade].filter(Boolean).join(' ');
-  const stops = list(extraStops).map((s) => s.trim()).filter(Boolean);
-  const rules = [...list(b.memoRules), ...stops.map((s) => `${s} — не подходит`)];
+  const stops = strings(extraStops).map((s) => s.trim()).filter(Boolean);
+  const rules = [...strings(b.memoRules), ...stops.map((s) => `${s} — не подходит`)];
   if (grade) rules.push(`${GRADE_RULE_PREFIX}${grade}`);
   if (rules.length) b.memoRules = rules;
   if (b.foreignProfessions === undefined && notMine.length) b.foreignProfessions = notMine;
@@ -188,7 +184,7 @@ export function roleValue(r: Role, key: keyof Role): string {
   if (key === 'roles') return r.roles.length ? r.roles.map(roleRowText).join(' | ') : '—';
   const v = r[key];
   if (Array.isArray(v)) return v.length ? v.join(key === 'memoRules' ? '; ' : ', ') : '—';
-  return (v as string) || '—';
+  return v || '—';
 }
 
 export const roleIsEmpty = (r: Role): boolean => JSON.stringify(r) === JSON.stringify(DEFAULT_ROLE);
@@ -219,8 +215,8 @@ export function renderRoles(r: Role): string {
   return r.roles.map((row) => `- ${roleRowText(row)}.`).join('\n');
 }
 
-export function withRole(text: string, r: Role): string {
-  return text
+export function withRole(template: string, r: Role): string {
+  return template
     .split(FOREIGN_MARK)
     .join(r.foreignProfessions.length ? ` (${r.foreignProfessions.join(', ')})` : '')
     .split(ROLE_RULES_MARK)

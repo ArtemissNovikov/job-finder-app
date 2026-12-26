@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { Db } from './db.ts';
 import { getSetting, setSetting } from './repo.ts';
+import { orNull } from '../shared/read.ts';
 
 // Секреты (ключ hirify) — только этому пользователю на этом компьютере (NFR-10, 14 «Секреты»):
 // - Windows: в базе, зашифрованные DPAPI под текущим пользователем. Открытый текст — PowerShell через stdin
@@ -57,6 +58,7 @@ export function keychainValue(stdout: string): string | null {
 }
 
 const key = (name: string) => `secret:${name}`;
+const storedSecret = (db: Db, name: string): string | null => orNull(getSetting(db, key(name)));
 
 function unsupported(): never {
   throw new Error('ключи хранятся только на Windows и macOS');
@@ -72,7 +74,7 @@ export async function saveSecret(db: Db, name: string, value: string): Promise<v
 }
 
 export function deleteSecret(db: Db, name: string): void {
-  if (process.platform === 'darwin' && getSetting<string>(db, key(name)) === KEYCHAIN_MARK) {
+  if (process.platform === 'darwin' && storedSecret(db, name) === KEYCHAIN_MARK) {
     // Запись в Связке ключей убирается в фоне; отметка в базе — сразу: ключа для приложения больше нет.
     run('security', ['delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', name], '', 'Связка ключей').catch(() => undefined);
   }
@@ -80,11 +82,11 @@ export function deleteSecret(db: Db, name: string): void {
 }
 
 export function hasSecret(db: Db, name: string): boolean {
-  return getSetting<string>(db, key(name)) !== undefined;
+  return storedSecret(db, name) !== null;
 }
 
 export async function readSecret(db: Db, name: string): Promise<string | null> {
-  const stored = getSetting<string>(db, key(name));
+  const stored = storedSecret(db, name);
   if (!stored) return null;
   if (stored === KEYCHAIN_MARK) {
     if (process.platform !== 'darwin') return null;

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { TITLE_DECISIONS } from '../src/server/analysis/title-screen.ts';
 import { MIGRATIONS, migrate, openDb } from '../src/server/db.ts';
-import type { Db } from '../src/server/db.ts';
+import type { OpenDb } from '../src/server/db.ts';
 import { brokenRows, databaseReport } from '../src/server/db-check.ts';
 import { KIND_LABEL, LEVEL_LABEL } from '../src/server/profile.ts';
 import { RESUME_LANGS } from '../src/shared/resume.ts';
@@ -109,33 +109,33 @@ const RULES: { table: string; good: Row[]; bad: Row[] }[] = [
   { table: 'title_decisions', good: each('decision', TITLE_DECISIONS), bad: each('decision', ['drop']) },
 ];
 
-const fresh = (upTo?: number): Db => {
+const fresh = (upTo?: number): OpenDb => {
   const db = openDb(':memory:');
   migrate(db, upTo);
   return db;
 };
 
 /** Правила о значениях проверяются по одной таблице, без её родителей. */
-const loose = (upTo?: number): Db => {
+const loose = (upTo?: number): OpenDb => {
   const db = fresh(upTo);
   db.exec('PRAGMA foreign_keys = OFF');
   return db;
 };
 
-function insert(db: Db, table: string, row: Row = {}): number {
+function insert(db: OpenDb, table: string, row: Row = {}): number {
   const full = { ...ROWS[table], ...row };
   const columns = Object.keys(full);
   return Number(db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(...Object.values(full)).lastInsertRowid);
 }
 
-const update = (db: Db, table: string, row: Row) =>
+const update = (db: OpenDb, table: string, row: Row) =>
   db.prepare(`UPDATE ${table} SET ${Object.keys(row).map((c) => `${c} = ?`).join(', ')}`).run(...Object.values(row));
 
-const all = (db: Db, sql: string) => db.prepare(sql).all().map((row) => ({ ...row }));
+const all = (db: OpenDb, sql: string) => db.prepare(sql).all().map((row) => ({ ...row }));
 
-const tables = (db: Db) => all(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map((row) => String(row.name));
+const tables = (db: OpenDb) => all(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").map((row) => String(row.name));
 
-const countRows = (db: Db) => Object.fromEntries(tables(db).map((name) => [name, all(db, `SELECT COUNT(*) AS n FROM ${name}`)[0].n]));
+const countRows = (db: OpenDb) => Object.fromEntries(tables(db).map((name) => [name, all(db, `SELECT COUNT(*) AS n FROM ${name}`)[0].n]));
 
 test('NFR-40: значения из списков кода база принимает, остальные — нет, ни новой строкой, ни правкой', () => {
   for (const { table, good, bad } of RULES) {
@@ -274,7 +274,7 @@ test('NFR-40: npm run doctor считает строки против прави
   const root = mkdtempSync(join(tmpdir(), 'jf-check-'));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const path = join(root, 'jobfinder.db');
-  const write = (change: (db: Db) => void) => {
+  const write = (change: (db: OpenDb) => void) => {
     const db = openDb(path);
     change(db);
     db.close();

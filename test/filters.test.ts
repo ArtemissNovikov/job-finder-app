@@ -19,6 +19,7 @@ import { changeLists } from '../src/shared/country-lists.ts';
 import { countryMismatch, filterBlocked, filterState, filterTitle, levelHint, resetByRoleChange, sanitizeFilters, syncCountryFlags } from '../src/shared/filters.ts';
 import type { Filter } from '../src/shared/filters.ts';
 import { linkedinGeoId } from '../src/shared/linkedin-places.ts';
+import { isRecord } from '../src/shared/read.ts';
 import { levelKept, searchUrl } from '../src/server/sources/linkedin-page.ts';
 
 const roleOf = (rows: unknown[]): Role => {
@@ -309,7 +310,8 @@ test('25, раздел 4.2: прежние поиски LinkedIn и выбор �
   assert.deepEqual(s.hirifyLegacyFeeds, [7], 'выбор поисков hirify переводится при первой сверке с аккаунтом');
   assert.equal(countryMismatch(s.filters[0], LISTS), null, 'место из прежних настроек — без «!» по стране');
   repo.updateSettings(old, { timeZone: 'Europe/Belgrade' });
-  const stored = repo.getSetting<Record<string, unknown>>(old, 'settings')!;
+  const stored = repo.getSetting(old, 'settings');
+  assert.ok(isRecord(stored));
   assert.ok(!('linkedinSearches' in stored) && !('hirifyFeedIds' in stored), 'после записи прежних полей в базе нет');
   assert.equal(repo.getSettings(old).filters.length, 2);
 });

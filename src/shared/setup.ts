@@ -5,6 +5,7 @@ import type { Conversation, ProximityEntry } from './types.ts';
 import type { Filter, FilterSource } from './filters.ts';
 import type { Role } from './role.ts';
 import type { Conditions } from './conditions.ts';
+import { numberOrNull, oneOf, orNull, readable, record, text } from './read.ts';
 
 export const ONB_STEPS = ['resume', 'role', 'did', 'didnt', 'conditions', 'sources'] as const;
 export type OnbStep = (typeof ONB_STEPS)[number];
@@ -51,7 +52,8 @@ export interface Requirement {
   text: string;
   mark: RequirementMark | null;
 }
-export type RequirementMark = 'did' | 'similar' | 'didnt';
+const REQUIREMENT_MARKS = ['did', 'similar', 'didnt'] as const;
+export type RequirementMark = (typeof REQUIREMENT_MARKS)[number];
 export const MARK_LABEL: Record<RequirementMark, string> = { did: 'делал', similar: 'похожее', didnt: 'не делал' };
 
 export interface Onboarding {
@@ -65,34 +67,40 @@ export interface Onboarding {
   requirements: Requirement[];
 }
 
-const freshStep = (): StepState => ({ closed: false, stale: false, greeted: false });
+function readSteps(value: unknown): Record<OnbStep, StepState> {
+  const steps = record(value);
+  const read = (step: OnbStep): StepState => {
+    const { closed, stale, greeted } = record(steps[step]);
+    return { closed: closed === true, stale: stale === true, greeted: greeted === true };
+  };
+  return { resume: read('resume'), role: read('role'), did: read('did'), didnt: read('didnt'), conditions: read('conditions'), sources: read('sources') };
+}
+
 export const DEFAULT_ONBOARDING: Onboarding = {
   done: false,
   doneAt: null,
   started: false,
   openStep: 'resume',
-  steps: Object.fromEntries(ONB_STEPS.map((s) => [s, freshStep()])) as Record<OnbStep, StepState>,
+  steps: readSteps(null),
   requirements: [],
 };
 
+function readRequirement(value: unknown): Requirement | null {
+  const r = record(value);
+  const n = numberOrNull(r.n);
+  const line = text(r.text).trim();
+  return n !== null && Number.isInteger(n) && line ? { n, text: line, mark: oneOf(REQUIREMENT_MARKS, r.mark) } : null;
+}
+
 export function sanitizeOnboarding(raw: unknown): Onboarding {
-  const o = (raw ?? {}) as Partial<Onboarding>;
-  const steps = Object.fromEntries(
-    ONB_STEPS.map((s) => {
-      const st = (o.steps?.[s] ?? {}) as Partial<StepState>;
-      return [s, { closed: st.closed === true, stale: st.stale === true, greeted: st.greeted === true }];
-    }),
-  ) as Record<OnbStep, StepState>;
-  const requirements = (Array.isArray(o.requirements) ? o.requirements : [])
-    .filter((r) => r && Number.isInteger(r.n) && typeof r.text === 'string' && r.text.trim())
-    .map((r) => ({ n: r.n, text: r.text.trim(), mark: r.mark === 'did' || r.mark === 'similar' || r.mark === 'didnt' ? r.mark : null }));
+  const o = record(raw);
   const next: Onboarding = {
     done: o.done === true,
-    doneAt: typeof o.doneAt === 'string' ? o.doneAt : null,
+    doneAt: orNull(o.doneAt),
     started: o.started === true,
-    openStep: ONB_STEPS.includes(o.openStep as OnbStep) ? (o.openStep as OnbStep) : 'resume',
-    steps,
-    requirements,
+    openStep: oneOf(ONB_STEPS, o.openStep) ?? 'resume',
+    steps: readSteps(o.steps),
+    requirements: readable(o.requirements, readRequirement),
   };
   if (ONB_STEPS.indexOf(next.openStep) > ONB_STEPS.indexOf(farStep(next))) next.openStep = farStep(next);
   return next;
@@ -178,6 +186,8 @@ export interface ResumeContacts {
   linkedin: string;
   telegram: string;
 }
+
+export const CONTACT_FIELDS: (keyof ResumeContacts)[] = ['name', 'email', 'phone', 'linkedin', 'telegram'];
 
 export interface ResumeUploadBrief {
   id: string;

@@ -1,6 +1,7 @@
 import type { Db } from './db.ts';
 import { transaction } from './db.ts';
-import type { AgentActionType, EditRow, ProximityKind, ProximityLevel } from '../shared/types.ts';
+import type { AgentActionType, ProximityKind, ProximityLevel } from '../shared/types.ts';
+import { isRecord, orNull, record, strings, text } from '../shared/read.ts';
 import { INTERVIEW_STAGES } from '../shared/types.ts';
 import { sanitizeConditions } from '../shared/conditions.ts';
 import { sanitizeFilters } from '../shared/filters.ts';
@@ -14,6 +15,7 @@ import { log } from './log.ts';
 import { KIND_LABEL, LEVEL_LABEL, deleteMapEntry, exportProximityMap, exportStories, findMapEntry, getStoriesDoc, levelFor, replaceStoryBlock, setStoriesDoc, storyBlock, upsertMapEntry } from './profile.ts';
 import type { MapEntryInput } from './profile.ts';
 import * as repo from './repo.ts';
+import type { Edit } from './repo.ts';
 import { placeLines, replacePlaceLines } from './resume-bank.ts';
 import { nextStyle, styleOf } from '../shared/resume-style.ts';
 
@@ -32,45 +34,8 @@ export interface EditDeps {
   wake: () => void;
 }
 
-interface Edit {
-  id: number;
-  kind: string;
-  summary: string;
-  before: unknown;
-  after: unknown;
-  vacancyId: number | null;
-  createdAt: string;
-  undone: boolean;
-}
-
-const SELECT = 'SELECT id, kind, summary, before_json, after_json, vacancy_id, created_at, undone_at FROM edits';
-
-function toEdit(row: Record<string, unknown>): Edit {
-  const parse = (json: unknown): unknown => (typeof json === 'string' ? JSON.parse(json) : null);
-  return {
-    id: Number(row.id),
-    kind: String(row.kind),
-    summary: String(row.summary),
-    before: parse(row.before_json),
-    after: parse(row.after_json),
-    vacancyId: typeof row.vacancy_id === 'number' ? row.vacancy_id : null,
-    createdAt: String(row.created_at),
-    undone: row.undone_at !== null,
-  };
-}
-
 /** Звать в той же транзакции, что и саму правку. */
-export function logEdit(db: Db, edit: { kind: EditKind; summary: string; before: unknown; after: unknown; conversationId: number; vacancyId: number | null }): number {
-  return Number(
-    db
-      .prepare('INSERT INTO edits (kind, summary, before_json, after_json, conversation_id, vacancy_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(edit.kind, edit.summary, JSON.stringify(edit.before ?? null), JSON.stringify(edit.after ?? null), edit.conversationId, edit.vacancyId, new Date().toISOString()).lastInsertRowid,
-  );
-}
-
-export function undoneEdits(db: Db): Set<number> {
-  return new Set(db.prepare('SELECT id FROM edits WHERE undone_at IS NOT NULL').all().map((r) => Number(r.id)));
-}
+export const logEdit = (db: Db, edit: repo.NewEdit & { kind: EditKind }): number => repo.saveEdit(db, edit);
 
 export type ExportFile = 'map' | 'stories';
 
@@ -85,12 +50,6 @@ export function exportFile(deps: Pick<EditDeps, 'db' | 'proximityMapPath' | 'sto
     return `файл ${file === 'map' ? 'карты' : 'историй'} не обновился (${error instanceof Error ? error.message : String(error)}) — сама правка записана и отменяется`;
   }
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-const record = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-const orNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x) => typeof x === 'string') : []);
 
 /** Порядок полей не важен: в журнале и в базе он бывает разным. */
 function same(a: unknown, b: unknown): boolean {
@@ -181,15 +140,13 @@ function statusEventOf(db: Db, edit: Edit): number | null {
   const before = record(edit.before);
   if (typeof before.statusEvent === 'number') return before.statusEvent;
   if (before.statusChanged !== true && before.moved !== true) return null;
-  const event = db.prepare('SELECT MAX(id) AS id FROM status_events WHERE vacancy_id = ? AND at <= ?').get(edit.vacancyId, edit.createdAt);
-  return typeof event?.id === 'number' ? event.id : null;
+  return edit.vacancyId === null ? null : repo.lastStatusEvent(db, edit.vacancyId, edit.createdAt);
 }
 
 function undoStatus(db: Db, edit: Edit): void {
   const event = statusEventOf(db, edit);
   if (event === null || edit.vacancyId === null) return;
-  const shared = db.prepare("SELECT 1 FROM edits WHERE id <> ? AND undone_at IS NULL AND vacancy_id = ? AND json_extract(before_json, '$.statusEvent') = ?").get(edit.id, edit.vacancyId, event);
-  if (!shared) undoStatusEvent(db, edit.vacancyId, event);
+  if (!repo.sharesStatusEvent(db, edit, event)) undoStatusEvent(db, edit.vacancyId, event);
 }
 
 /** Вернуть то, что изменила правка. Возвращает, что сделать после записи. */
@@ -207,7 +164,7 @@ function revert(deps: EditDeps, kind: EditKind, edit: Edit): (() => void)[] {
     }
     case 'disagree':
       undoStatus(db, edit);
-      db.prepare('DELETE FROM disagreements WHERE id = ?').run(Number(before.disagreementId));
+      repo.deleteDisagreement(db, Number(before.disagreementId));
       return [];
     case 'map_set':
     case 'map_delete': {
@@ -288,9 +245,8 @@ function revert(deps: EditDeps, kind: EditKind, edit: Edit): (() => void)[] {
 
 export async function undoEdit(deps: EditDeps, editId: number): Promise<void> {
   const { db } = deps;
-  const row = db.prepare(`${SELECT} WHERE id = ?`).get(editId);
-  if (!row) throw new ActionError('правка не найдена');
-  const edit = toEdit(row);
+  const edit = repo.findEdit(db, editId);
+  if (!edit) throw new ActionError('правка не найдена');
   const { kind } = edit;
   if (edit.undone) throw new ActionError('правка уже отменена');
   if (!isEditKind(kind)) throw new ActionError('эту правку отменить нельзя');
@@ -300,8 +256,7 @@ export async function undoEdit(deps: EditDeps, editId: number): Promise<void> {
   }
   const followUps = transaction(db, () => {
     requireLatest(db, kind, edit);
-    const { changes } = db.prepare('UPDATE edits SET undone_at = ? WHERE id = ? AND undone_at IS NULL').run(new Date().toISOString(), editId);
-    if (!changes) throw new ActionError('правка уже отменена');
+    if (!repo.markUndone(db, editId)) throw new ActionError('правка уже отменена');
     return revert(deps, kind, edit);
   });
   for (const followUp of followUps) followUp();
@@ -309,25 +264,6 @@ export async function undoEdit(deps: EditDeps, editId: number): Promise<void> {
 
 function requireLatest(db: Db, kind: EditKind, edit: Edit): void {
   const places = new Set(placesOf(kind, edit));
-  const later = db.prepare(`${SELECT} WHERE id > ? AND undone_at IS NULL ORDER BY id DESC`).all(edit.id).map(toEdit);
-  const blocker = later.find((e) => isEditKind(e.kind) && placesOf(e.kind, e).some((place) => places.has(place)));
+  const blocker = repo.laterEdits(db, edit.id).find((e) => isEditKind(e.kind) && placesOf(e.kind, e).some((place) => places.has(place)));
   if (blocker) throw new ActionError(`сначала отмените более позднюю правку того же: «${blocker.summary}» — иначе отмена сотрёт и её`);
-}
-
-export function listEdits(db: Db, limit = 200): EditRow[] {
-  const rows = db
-    .prepare(
-      `SELECT e.id, e.kind, e.summary, e.vacancy_id, v.title, e.created_at, e.undone_at
-       FROM edits e LEFT JOIN vacancies v ON v.id = e.vacancy_id ORDER BY e.id DESC LIMIT ?`,
-    )
-    .all(limit);
-  return rows.map((r) => ({
-    id: Number(r.id),
-    kind: String(r.kind),
-    summary: String(r.summary),
-    vacancyId: typeof r.vacancy_id === 'number' ? r.vacancy_id : null,
-    vacancyTitle: orNull(r.title),
-    createdAt: String(r.created_at),
-    undoneAt: orNull(r.undone_at),
-  }));
 }

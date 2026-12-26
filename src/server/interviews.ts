@@ -1,78 +1,26 @@
 import type { Db } from './db.ts';
 import { transaction } from './db.ts';
-import type { Interview, InterviewOutcome, InterviewStage, VacancyStatus } from '../shared/types.ts';
+import type { Interview, InterviewOutcome, InterviewStage } from '../shared/types.ts';
 import { ACTIVE_STATUSES, AFTER_APPLY_STATUSES, INTERVIEW_STAGES, STAGE_STATUS, interviewTitle, stageLabel } from '../shared/types.ts';
 import { ActionError, setStatus, undoStatusEvent } from './applications.ts';
+import * as repo from './repo.ts';
+import type { InterviewFields } from './repo.ts';
 import { parseLocal } from '../shared/time.ts';
 
-const now = () => new Date().toISOString();
+export { interviewsOf, listInterviews } from './repo.ts';
+export type { InterviewFields } from './repo.ts';
+
 const NOTE = 'интервью: ';
 const DECLINED = `${NOTE}отказ`;
 
-interface Row {
-  id: number;
-  vacancy_id: number;
-  title: string;
-  company: string | null;
-  status: VacancyStatus;
-  stage: InterviewStage;
-  stage_name: string | null;
-  starts_at: string;
-  duration_min: number;
-  employer_tz: string;
-  link: string | null;
-  in_calendar: number;
-  outcome: InterviewOutcome | null;
-}
-
-const SELECT = `SELECT i.id, i.vacancy_id, v.title, v.company, v.status, i.stage, i.stage_name, i.starts_at, i.duration_min, i.employer_tz, i.link, i.in_calendar, i.outcome
-  FROM interviews i JOIN vacancies v ON v.id = i.vacancy_id`;
-
-function toInterview(r: Row): Interview {
-  return {
-    id: r.id,
-    vacancyId: r.vacancy_id,
-    title: r.title,
-    company: r.company,
-    status: r.status,
-    stage: r.stage,
-    stageName: r.stage_name,
-    startsAt: r.starts_at,
-    durationMin: r.duration_min,
-    employerTz: r.employer_tz,
-    link: r.link,
-    inCalendar: r.in_calendar === 1,
-    outcome: r.outcome,
-  };
-}
-
-export function listInterviews(db: Db, from?: string, to?: string): Interview[] {
-  const where: string[] = [];
-  const params: string[] = [];
-  if (from) {
-    where.push('i.starts_at >= ?');
-    params.push(from);
-  }
-  if (to) {
-    where.push('i.starts_at < ?');
-    params.push(to);
-  }
-  const sql = `${SELECT}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY i.starts_at`;
-  return (db.prepare(sql).all(...params) as unknown as Row[]).map(toInterview);
-}
-
-export function interviewsOf(db: Db, vacancyId: number): Interview[] {
-  return (db.prepare(`${SELECT} WHERE i.vacancy_id = ? ORDER BY i.starts_at`).all(vacancyId) as unknown as Row[]).map(toInterview);
-}
-
 export function getInterview(db: Db, id: number): Interview {
-  const row = db.prepare(`${SELECT} WHERE i.id = ?`).get(id) as unknown as Row | undefined;
-  if (!row) throw new ActionError('интервью не найдено');
-  return toInterview(row);
+  const interview = repo.findInterview(db, id);
+  if (!interview) throw new ActionError('интервью не найдено');
+  return interview;
 }
 
 export function upcoming(db: Db, at = new Date()): { next: Interview[]; pending: Interview[] } {
-  const open = listInterviews(db).filter((i) => i.outcome === null);
+  const open = repo.listInterviews(db).filter((i) => i.outcome === null);
   const end = (i: Interview) => Date.parse(i.startsAt) + i.durationMin * 60_000;
   return {
     next: open.filter((i) => end(i) >= at.getTime()),
@@ -92,13 +40,15 @@ export interface InterviewInput {
   inCalendar: boolean;
 }
 
+const ownStageName = (i: { stage: InterviewStage; stageName?: string | null }): string | null => (i.stage === 'other' ? (i.stageName?.trim() ?? null) : null);
+
 /** Проверка до записи: соискатель подтверждает то, что приложение запишет (ADR 0012). */
 export function checkInput(db: Db, input: InterviewInput): void {
-  const v = db.prepare('SELECT status FROM vacancies WHERE id = ?').get(input.vacancyId) as { status: VacancyStatus } | undefined;
-  if (!v) throw new ActionError('вакансия не найдена');
-  if (!ACTIVE_STATUSES.includes(v.status)) throw new ActionError('интервью — только у активного отклика («Мои отклики»)');
+  const status = repo.vacancyHead(db, input.vacancyId)?.status;
+  if (!status) throw new ActionError('вакансия не найдена');
+  if (!ACTIVE_STATUSES.includes(status)) throw new ActionError('интервью — только у активного отклика («Мои отклики»)');
   if (!INTERVIEW_STAGES.includes(input.stage)) throw new ActionError('неизвестный этап интервью');
-  if (input.stage === 'other' && !input.stageName?.trim()) throw new ActionError('у этапа «другое» нет названия — спросите у соискателя');
+  if (input.stage === 'other' && !ownStageName(input)) throw new ActionError('у этапа «другое» нет названия — спросите у соискателя');
   if (Number.isNaN(input.startsAt.getTime())) throw new ActionError('непонятное время интервью');
   if (!Number.isInteger(input.durationMin) || input.durationMin < 5 || input.durationMin > 480) {
     throw new ActionError('нет длительности интервью — спросите у соискателя');
@@ -125,51 +75,15 @@ export function saveInterview(db: Db, input: InterviewInput): Saved {
 function writeInterview(db: Db, input: InterviewInput): Saved {
   checkInput(db, input);
   const before = input.interviewId !== null ? getInterview(db, input.interviewId) : null;
-  const at = now();
-  const stageName = input.stage === 'other' ? (input.stageName?.trim() ?? null) : null;
   const { stage, durationMin, employerTz, link, inCalendar } = input;
-  const startsAt = input.startsAt.toISOString();
-  const id =
-    before?.id ??
-    Number(
-      db
-        .prepare('INSERT INTO interviews (vacancy_id, stage, stage_name, starts_at, duration_min, employer_tz, link, in_calendar, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(input.vacancyId, stage, stageName, startsAt, durationMin, employerTz, link, inCalendar ? 1 : 0, at, at).lastInsertRowid,
-    );
-  if (before) writeFields(db, id, { stage, stageName, startsAt, durationMin, employerTz, link, inCalendar, outcome: null });
-  const { status } = db.prepare('SELECT status FROM vacancies WHERE id = ?').get(input.vacancyId) as { status: VacancyStatus };
+  const fields = { stage, stageName: ownStageName(input), startsAt: input.startsAt.toISOString(), durationMin, employerTz, link, inCalendar };
+  if (before) repo.updateInterview(db, before.id, { ...fields, outcome: null });
+  const id = before?.id ?? repo.insertInterview(db, input.vacancyId, fields);
   // IV-05: статус ставят только этапы воронки; «с менеджером» и «другое» его не трогают.
-  const target = STAGE_STATUS[input.stage];
-  const statusChanged = !!target && status !== target;
-  if (target && statusChanged) setStatus(db, input.vacancyId, target, `${NOTE}${stageLabel({ stage, stageName }).toLowerCase()}`);
-  return { id, before, saved: getInterview(db, id), statusEvent: target ? stageEvent(db, input.vacancyId, target) : null, statusChanged };
-}
-
-function stageEvent(db: Db, vacancyId: number, status: VacancyStatus): number | null {
-  const event = db
-    .prepare(
-      `SELECT MAX(e.id) AS id FROM status_events e WHERE e.vacancy_id = ? AND e.status = ? AND e.note LIKE ?
-         AND NOT EXISTS (SELECT 1 FROM status_events l WHERE l.vacancy_id = e.vacancy_id AND l.id > e.id AND l.status <> e.status)`,
-    )
-    .get(vacancyId, status, `${NOTE}%`);
-  return typeof event?.id === 'number' ? event.id : null;
-}
-
-export type InterviewFields = Pick<Interview, 'stage' | 'stageName' | 'startsAt' | 'durationMin' | 'employerTz' | 'link' | 'inCalendar' | 'outcome'>;
-
-function writeFields(db: Db, id: number, f: InterviewFields): void {
-  db.prepare('UPDATE interviews SET stage = ?, stage_name = ?, starts_at = ?, duration_min = ?, employer_tz = ?, link = ?, in_calendar = ?, outcome = ?, updated_at = ? WHERE id = ?').run(
-    f.stage,
-    f.stageName,
-    f.startsAt,
-    f.durationMin,
-    f.employerTz,
-    f.link,
-    f.inCalendar ? 1 : 0,
-    f.outcome,
-    now(),
-    id,
-  );
+  const target = STAGE_STATUS[stage];
+  const statusChanged = !!target && repo.vacancyHead(db, input.vacancyId)?.status !== target;
+  if (target && statusChanged) setStatus(db, input.vacancyId, target, `${NOTE}${stageLabel(fields).toLowerCase()}`);
+  return { id, before, saved: getInterview(db, id), statusEvent: target ? repo.standingEvent(db, input.vacancyId, target, NOTE) : null, statusChanged };
 }
 
 /**
@@ -191,35 +105,38 @@ export function pastStart(date: string, time: string | null, tz: string, now = n
  * Статус отклика не меняется: это запись о прошлом, а не новый этап.
  */
 export function addPast(db: Db, input: { vacancyId: number; stage: InterviewStage; stageName: string | null; startsAt: Date; employerTz: string }): number {
-  const v = db.prepare('SELECT status FROM vacancies WHERE id = ?').get(input.vacancyId) as { status: VacancyStatus } | undefined;
-  if (!v) throw new ActionError('вакансия не найдена');
-  if (!AFTER_APPLY_STATUSES.includes(v.status)) throw new ActionError('интервью — только у отклика');
+  const status = repo.vacancyHead(db, input.vacancyId)?.status;
+  if (!status) throw new ActionError('вакансия не найдена');
+  if (!AFTER_APPLY_STATUSES.includes(status)) throw new ActionError('интервью — только у отклика');
   if (!INTERVIEW_STAGES.includes(input.stage)) throw new ActionError('неизвестный этап интервью');
-  if (input.stage === 'other' && !input.stageName?.trim()) throw new ActionError('назовите этап');
+  if (input.stage === 'other' && !ownStageName(input)) throw new ActionError('назовите этап');
   if (Number.isNaN(input.startsAt.getTime())) throw new ActionError('непонятная дата интервью');
   if (input.startsAt.getTime() > Date.now()) throw new ActionError('транскрипт — у прошедшего интервью: дата в будущем');
-  const at = now();
-  return Number(
-    db
-      .prepare('INSERT INTO interviews (vacancy_id, stage, stage_name, starts_at, duration_min, employer_tz, link, in_calendar, created_at, updated_at) VALUES (?, ?, ?, ?, 60, ?, NULL, 1, ?, ?)')
-      .run(input.vacancyId, input.stage, input.stage === 'other' ? input.stageName!.trim() : null, input.startsAt.toISOString(), input.employerTz, at, at).lastInsertRowid,
-  );
+  return repo.insertInterview(db, input.vacancyId, {
+    stage: input.stage,
+    stageName: ownStageName(input),
+    startsAt: input.startsAt.toISOString(),
+    durationMin: 60,
+    employerTz: input.employerTz,
+    link: null,
+    inCalendar: true,
+  });
 }
 
 /** Отмена созданного: вместе с интервью каскадом пропали бы транскрипт и разбор. */
 export function removeInterview(db: Db, id: number): void {
   if (getInterview(db, id).outcome !== null) throw new ActionError('у интервью уже отмечено «Как прошло?» — сначала снимите отметку');
-  if (db.prepare('SELECT 1 FROM interview_reviews WHERE interview_id = ?').get(id)) throw new ActionError('к интервью загружен транскрипт — отмена удалила бы и его');
-  db.prepare('DELETE FROM interviews WHERE id = ?').run(id);
+  if (repo.findReview(db, id)) throw new ActionError('к интервью загружен транскрипт — отмена удалила бы и его');
+  repo.deleteInterview(db, id);
 }
 
 export function changeInterview(db: Db, id: number, patch: Partial<InterviewFields>): void {
-  writeFields(db, id, { ...getInterview(db, id), ...patch });
+  repo.updateInterview(db, id, { ...getInterview(db, id), ...patch });
 }
 
 export function setInCalendar(db: Db, id: number, inCalendar: boolean): void {
   getInterview(db, id);
-  db.prepare('UPDATE interviews SET in_calendar = ?, updated_at = ? WHERE id = ?').run(inCalendar ? 1 : 0, now(), id);
+  repo.markInterviewInCalendar(db, id, inCalendar);
 }
 
 export function setOutcome(db: Db, id: number, outcome: InterviewOutcome): void {
@@ -235,9 +152,9 @@ export function undoOutcome(db: Db, id: number): void {
   const { vacancyId } = getInterview(db, id);
   transaction(db, () => {
     changeInterview(db, id, { outcome: null });
-    if (interviewsOf(db, vacancyId).some((i) => i.outcome === 'declined')) return;
-    const last = db.prepare('SELECT id, note FROM status_events WHERE vacancy_id = ? ORDER BY id DESC LIMIT 1').get(vacancyId);
-    if (last?.note === DECLINED && typeof last.id === 'number') undoStatusEvent(db, vacancyId, last.id);
+    if (repo.interviewsOf(db, vacancyId).some((i) => i.outcome === 'declined')) return;
+    const last = repo.statusHistory(db, vacancyId).at(-1);
+    if (last?.note === DECLINED) undoStatusEvent(db, vacancyId, last.id);
   });
 }
 

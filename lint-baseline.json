@@ -1,8 +1,7 @@
 {
   "disable-without-reason": {},
   "eslint(no-control-regex)": {
-    "prototype/fake-claude.ts": 1,
-    "src/server/resume-upload.ts": 1
+    "prototype/fake-claude.ts": 1
   },
   "eslint(no-unused-vars)": {
     "src/server/app.ts": 1,
@@ -14,16 +13,10 @@
   "eslint(no-useless-escape)": {
     "test/platform.test.ts": 4
   },
-  "import(no-cycle)": {
-    "src/server/applications.ts": 1,
-    "src/server/interviews.ts": 1
-  },
+  "import(no-cycle)": {},
   "typescript(no-base-to-string)": {
     "src/server/agent.ts": 2,
-    "src/server/resume.ts": 1,
-    "src/server/settings.ts": 1,
     "src/server/sources/hirify.ts": 1,
-    "src/shared/filters.ts": 1,
     "src/web/Card.tsx": 3
   },
   "typescript(no-floating-promises)": {
@@ -57,24 +50,13 @@
     "prototype/fake-claude.ts": 11,
     "prototype/server.ts": 9,
     "prototype/transcript.ts": 1,
-    "src/server/agent-setup.ts": 3,
-    "src/server/agent.ts": 2,
+    "src/server/agent.ts": 1,
     "src/server/analysis/claude.ts": 2,
     "src/server/app.ts": 3,
-    "src/server/applications.ts": 1,
-    "src/server/interview-review.ts": 1,
-    "src/server/interviews.ts": 1,
-    "src/server/profile.ts": 2,
-    "src/server/repo.ts": 1,
-    "src/server/resume-bank.ts": 3,
-    "src/server/settings.ts": 2,
     "src/server/sources/hirify.ts": 3,
     "src/server/sources/linkedin-page.ts": 1,
     "src/server/sources/linkedin.ts": 1,
     "src/server/worker.ts": 2,
-    "src/shared/country-lists.ts": 1,
-    "src/shared/resume-style.ts": 3,
-    "src/shared/resume.ts": 1,
     "src/web/App.tsx": 7,
     "src/web/Card.tsx": 3,
     "src/web/Chat.tsx": 2,
@@ -93,12 +75,6 @@
     "src/server/agent.ts": 3,
     "src/server/app.ts": 1,
     "src/server/filters.ts": 1,
-    "src/server/profile.ts": 1,
-    "src/server/resume-bank.ts": 1,
-    "src/server/transcript.ts": 1,
-    "src/shared/filters.ts": 3,
-    "src/shared/resume-style.ts": 3,
-    "src/shared/role.ts": 3,
     "src/web/App.tsx": 3,
     "src/web/Resume.tsx": 1,
     "test/agent.test.ts": 3,
@@ -114,17 +90,14 @@
     "test/sources-probe.test.ts": 2
   },
   "typescript(no-unsafe-argument)": {
-    "scripts/doctor.mjs": 3,
-    "src/server/resume-file.ts": 1
+    "scripts/doctor.mjs": 3
   },
   "typescript(no-unsafe-assignment)": {
     "scripts/doctor.mjs": 30,
     "scripts/shortcut.mjs": 6,
-    "src/server/agent-setup.ts": 1,
-    "src/server/agent.ts": 2,
+    "src/server/agent.ts": 1,
     "src/server/analysis/claude.ts": 1,
     "src/server/app.ts": 3,
-    "src/server/repo.ts": 1,
     "src/web/Chat.tsx": 1
   },
   "typescript(no-unsafe-call)": {
@@ -133,9 +106,7 @@
   },
   "typescript(no-unsafe-member-access)": {
     "scripts/doctor.mjs": 50,
-    "scripts/shortcut.mjs": 13,
-    "src/server/agent-setup.ts": 1,
-    "src/server/contacts.ts": 1
+    "scripts/shortcut.mjs": 13
   },
   "typescript(no-unsafe-return)": {
     "scripts/doctor.mjs": 3,
@@ -145,40 +116,17 @@
     "e2e/fake-claude.ts": 1,
     "prototype/fake-claude.ts": 6,
     "prototype/server.ts": 1,
-    "src/server/agent-setup.ts": 2,
-    "src/server/agent.ts": 16,
+    "src/server/agent-setup.ts": 1,
+    "src/server/agent.ts": 11,
     "src/server/analysis/claude.ts": 3,
     "src/server/analysis/prefilter.ts": 2,
     "src/server/analysis/title-screen.ts": 4,
-    "src/server/app.ts": 12,
-    "src/server/applications.ts": 15,
-    "src/server/contacts.ts": 13,
-    "src/server/db.ts": 1,
+    "src/server/app.ts": 10,
     "src/server/filters.ts": 1,
-    "src/server/interview-review.ts": 13,
-    "src/server/interviews.ts": 6,
     "src/server/main.ts": 1,
-    "src/server/messages.ts": 1,
-    "src/server/profile.ts": 3,
-    "src/server/repo.ts": 22,
-    "src/server/resume-bank.ts": 1,
-    "src/server/resume-design.ts": 8,
-    "src/server/resume-file.ts": 1,
-    "src/server/resume-pdf.ts": 1,
-    "src/server/resume-upload.ts": 2,
-    "src/server/resume.ts": 5,
-    "src/server/settings.ts": 2,
     "src/server/sources/hirify.ts": 7,
     "src/server/sources/linkedin-page.ts": 1,
-    "src/server/transcript.ts": 1,
-    "src/server/usage.ts": 3,
-    "src/shared/conditions.ts": 1,
-    "src/shared/country-lists.ts": 3,
-    "src/shared/filters.ts": 3,
-    "src/shared/resume-style.ts": 7,
-    "src/shared/role.ts": 6,
-    "src/shared/setup.ts": 4,
-    "src/shared/types.ts": 1,
+    "src/server/usage.ts": 1,
     "src/web/App.tsx": 1,
     "src/web/Applications.tsx": 2,
     "src/web/Calendar.tsx": 1,
@@ -203,7 +151,6 @@
     "test/sources-probe.test.ts": 1
   },
   "typescript(require-array-sort-compare)": {
-    "src/server/settings.ts": 1,
     "test/contacts.test.ts": 2,
     "test/filter-check.test.ts": 1,
     "test/hirify.test.ts": 2,
@@ -224,8 +171,7 @@
     "prototype/data.ts": 9
   },
   "unicorn(no-useless-fallback-in-spread)": {
-    "src/server/app.ts": 2,
-    "src/shared/resume-style.ts": 1
+    "src/server/app.ts": 2
   },
   "unused-directive": {}
 }

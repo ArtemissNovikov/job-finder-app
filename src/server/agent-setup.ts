@@ -3,8 +3,7 @@ import * as repo from './repo.ts';
 import { log } from './log.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import {
-  FILTER_RULES, actionHelp, addMessage, conversationId, filterPlacesContext, filtersContext, handleActions, hirifyContext, renderConversation, schemaFor,
-  stepScope, storedMessages,
+  FILTER_RULES, actionHelp, filterPlacesContext, filtersContext, handleActions, hirifyContext, renderConversation, schemaFor,
 } from './agent.ts';
 import type { AgentDeps } from './agent.ts';
 import { connectedSources } from './filters.ts';
@@ -138,21 +137,13 @@ const failed = new Map<OnbStep, TurnReason>();
 export const isThinking = (step: OnbStep): boolean => thinking.has(step);
 export const failedTurn = (step: OnbStep): TurnReason | null => failed.get(step) ?? null;
 
-function markEventsSeen(db: Db, convId: number): void {
-  const rows = db.prepare("SELECT id, data_json FROM conversation_messages WHERE conversation_id = ? AND role = 'event'").all(convId) as { id: number; data_json: string | null }[];
-  for (const row of rows) {
-    const data = row.data_json ? JSON.parse(row.data_json) : {};
-    if (!data.seen) db.prepare('UPDATE conversation_messages SET data_json = ? WHERE id = ?').run(JSON.stringify({ ...data, seen: true }), row.id);
-  }
-}
-
 export function addEvent(db: Db, step: OnbStep, text: string): void {
   if (step === 'resume') return;
-  addMessage(db, conversationId(db, null, true, stepScope(step))!, 'event', text, { seen: false });
+  repo.addMessage(db, repo.openConversation(db, null, repo.stepScope(step)), 'event', text, { seen: false });
 }
 
 export function addUserMessage(db: Db, step: OnbStep, text: string): void {
-  addMessage(db, conversationId(db, null, true, stepScope(step))!, 'user', text);
+  repo.addMessage(db, repo.openConversation(db, null, repo.stepScope(step)), 'user', text);
 }
 
 /**
@@ -164,10 +155,10 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
   const { db } = deps;
   thinking.add(step);
   failed.delete(step);
-  const convId = conversationId(db, null, true, stepScope(step))!;
+  const convId = repo.openConversation(db, null, repo.stepScope(step));
   try {
     const settings = repo.getSettings(db);
-    const history = storedMessages(db, convId);
+    const history = repo.storedMessages(db, convId);
     const allowed = ALLOWED[step];
     const system = [
       COMMON(step),
@@ -195,21 +186,21 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
           ? `Лимит подписки исчерпан${read.resetAt ? `, сбросится в ${read.resetAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : ''}. Всё сделанное сохранено — после сброса нажмите «Повторить». Править щелчком можно и сейчас.`
           : `Агент не ответил: ${read.message}. Ничего не изменилось — нажмите «Повторить». Править щелчком можно и без агента.`;
       log('warn', `агент шага «${STEP_TITLE[step]}»: ${read.kind === 'limit' ? 'лимит подписки' : read.message}`);
-      addMessage(db, convId, 'app', text);
+      repo.addMessage(db, convId, 'app', text);
       failed.set(step, reason);
       return false;
     }
     const output = read.output as { reply?: string; actions?: { op: string; type: string; proposal: number | null; summary: string; params_json: string }[] };
     const data = await handleActions(deps, { convId, vacancyId: null }, output.actions ?? [], { allowed, immediate: reason === 'reply' ? allowed : (SELF[step] ?? []) });
-    markEventsSeen(db, convId);
-    addMessage(db, convId, 'agent', String(output.reply ?? '').trim() || '…', data);
+    repo.markEventsSeen(db, convId);
+    repo.addMessage(db, convId, 'agent', String(output.reply ?? '').trim() || '…', data);
     const onboarding = repo.getSettings(db).onboarding;
     repo.updateSettings(db, { onboarding: { ...onboarding, steps: { ...onboarding.steps, [step]: { ...onboarding.steps[step], greeted: true, stale: false } } } });
     after();
     return true;
   } catch (error) {
     log('error', `агент шага «${STEP_TITLE[step]}»: сбой`, error);
-    addMessage(db, convId, 'app', `Агент не ответил: ${error instanceof Error ? error.message : String(error)}. Ничего не изменилось — нажмите «Повторить».`);
+    repo.addMessage(db, convId, 'app', `Агент не ответил: ${error instanceof Error ? error.message : String(error)}. Ничего не изменилось — нажмите «Повторить».`);
     failed.set(step, reason);
     return false;
   } finally {
