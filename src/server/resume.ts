@@ -1,3 +1,4 @@
+import { transaction } from './db.ts';
 import type { Db } from './db.ts';
 import type { Reason, Settings, VacancyCard } from '../shared/types.ts';
 import { isPositiveVerdict } from '../shared/types.ts';
@@ -120,16 +121,18 @@ export function getView(db: Db, vacancyId: number): ResumeView {
 function addVersion(db: Db, vacancyId: number, lang: ResumeLang, doc: ResumeDoc, edited: boolean): void {
   const settings = repo.getSettings(db);
   const at = now();
-  db.prepare('DELETE FROM resumes WHERE vacancy_id = ? AND lang != ?').run(vacancyId, lang);
-  db.prepare("DELETE FROM resumes WHERE vacancy_id = ? AND kind = 'error'").run(vacancyId);
-  const list = versions(db, vacancyId);
-  const index = list.findIndex((v) => v.current);
-  for (const future of list.slice(index + 1)) db.prepare('DELETE FROM resumes WHERE id = ?').run(future.id);
-  db.prepare("UPDATE resumes SET current = 0 WHERE vacancy_id = ? AND kind = 'version'").run(vacancyId);
-  db.prepare("INSERT INTO resumes (vacancy_id, lang, kind, doc_json, edited, current, data_hash, created_at, updated_at) VALUES (?, ?, 'version', ?, ?, 1, ?, ?, ?)")
-    .run(vacancyId, lang, JSON.stringify(doc), edited ? 1 : 0, dataHash(db, settings, lang), at, at);
-  const kept = versions(db, vacancyId);
-  for (const old of kept.slice(0, Math.max(0, kept.length - MAX_VERSIONS))) db.prepare('DELETE FROM resumes WHERE id = ?').run(old.id);
+  transaction(db, () => {
+    db.prepare('DELETE FROM resumes WHERE vacancy_id = ? AND lang != ?').run(vacancyId, lang);
+    db.prepare("DELETE FROM resumes WHERE vacancy_id = ? AND kind = 'error'").run(vacancyId);
+    const list = versions(db, vacancyId);
+    const index = list.findIndex((v) => v.current);
+    for (const future of list.slice(index + 1)) db.prepare('DELETE FROM resumes WHERE id = ?').run(future.id);
+    db.prepare("UPDATE resumes SET current = 0 WHERE vacancy_id = ? AND kind = 'version'").run(vacancyId);
+    db.prepare("INSERT INTO resumes (vacancy_id, lang, kind, doc_json, edited, current, data_hash, created_at, updated_at) VALUES (?, ?, 'version', ?, ?, 1, ?, ?, ?)")
+      .run(vacancyId, lang, JSON.stringify(doc), edited ? 1 : 0, dataHash(db, settings, lang), at, at);
+    const kept = versions(db, vacancyId);
+    for (const old of kept.slice(0, Math.max(0, kept.length - MAX_VERSIONS))) db.prepare('DELETE FROM resumes WHERE id = ?').run(old.id);
+  });
 }
 
 export function saveDraft(db: Db, vacancyId: number, lang: ResumeLang, doc: ResumeDoc): void {
@@ -140,8 +143,10 @@ export function saveDraft(db: Db, vacancyId: number, lang: ResumeLang, doc: Resu
 function saveError(db: Db, vacancyId: number, lang: ResumeLang, message: string): void {
   if (versions(db, vacancyId).length) return;
   const at = now();
-  db.prepare("DELETE FROM resumes WHERE vacancy_id = ? AND kind = 'error'").run(vacancyId);
-  db.prepare("INSERT INTO resumes (vacancy_id, lang, kind, error, created_at, updated_at) VALUES (?, ?, 'error', ?, ?, ?)").run(vacancyId, lang, message, at, at);
+  transaction(db, () => {
+    db.prepare("DELETE FROM resumes WHERE vacancy_id = ? AND kind = 'error'").run(vacancyId);
+    db.prepare("INSERT INTO resumes (vacancy_id, lang, kind, error, created_at, updated_at) VALUES (?, ?, 'error', ?, ?, ?)").run(vacancyId, lang, message, at, at);
+  });
 }
 
 /** RV-08: «Обновить PDF» в окне правки — ручная правка становится новой версией; меняет только это резюме, не банк пунктов. */
@@ -161,8 +166,10 @@ export function step(db: Db, vacancyId: number, direction: -1 | 1): void {
   const index = list.findIndex((v) => v.current);
   const next = list[index + direction];
   if (index < 0 || !next) throw new ActionError(direction < 0 ? 'раньше версий нет' : 'это последняя версия');
-  db.prepare("UPDATE resumes SET current = 0 WHERE vacancy_id = ? AND kind = 'version'").run(vacancyId);
-  db.prepare('UPDATE resumes SET current = 1, updated_at = ? WHERE id = ?').run(now(), next.id);
+  transaction(db, () => {
+    db.prepare("UPDATE resumes SET current = 0 WHERE vacancy_id = ? AND kind = 'version'").run(vacancyId);
+    db.prepare('UPDATE resumes SET current = 1, updated_at = ? WHERE id = ?').run(now(), next.id);
+  });
 }
 
 export function storiesOfResume(db: Db, vacancyId: number): string[] {

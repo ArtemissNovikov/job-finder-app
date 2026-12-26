@@ -9,6 +9,9 @@ import { parseBullets } from './resume-bank.ts';
 const KINDS: Record<string, ProximityKind> = { навык: 'skill', инструмент: 'tool', домен: 'domain', роль: 'role' };
 const LEVELS: Record<string, ProximityLevel> = { есть: 'have', близко: 'near', далеко: 'far' };
 
+/** 06 MR-11: домен не бывает «далеко». */
+export const levelFor = (kind: ProximityKind, level: ProximityLevel): ProximityLevel => (kind === 'domain' && level === 'far' ? 'near' : level);
+
 export const KIND_LABEL: Record<ProximityKind, string> = { skill: 'навык', tool: 'инструмент', domain: 'домен', role: 'роль' };
 export const LEVEL_LABEL: Record<ProximityLevel, string> = { have: 'есть', near: 'близко', far: 'далеко' };
 
@@ -28,7 +31,7 @@ export function parseProximityMarkdown(markdown: string): Omit<ProximityEntry, '
     const level = LEVELS[cells[2].toLowerCase()];
     if (!kind || !level) continue;
     const evidence = cells[3] === '—' ? null : cells[3];
-    entries.push({ subject: cells[0], kind, level, evidence, aliases: null, source: 'seeker', section });
+    entries.push({ subject: cells[0], kind, level: levelFor(kind, level), evidence, aliases: null, source: 'seeker', section });
   }
   return entries;
 }

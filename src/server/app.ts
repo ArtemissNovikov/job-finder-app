@@ -38,7 +38,7 @@ import type { InterviewStage } from '../shared/types.ts';
 import { generateMessage } from './messages.ts';
 import * as resume from './resume.ts';
 import * as resumePdf from './resume-pdf.ts';
-import type { ResumeDoc } from '../shared/resume.ts';
+import { readResumeDoc } from '../shared/resume.ts';
 import { track, workingCount } from './tasks.ts';
 import { sanitizeSettings } from './settings.ts';
 import type { ContactType, MessageFormat, VacancyCard, VacancyStatus } from '../shared/types.ts';
@@ -328,9 +328,10 @@ export function buildApp(deps: AppDeps) {
     const text = outcome.kind === 'limit' ? `лимит подписки: ${outcome.message}` : outcome.message;
     return reply.code(outcome.kind === 'limit' ? 429 : 400).send({ error: text });
   });
-  app.put<IdParams & { Body: { doc?: ResumeDoc } }>('/api/vacancies/:id/resume', async (request) => {
-    if (!request.body?.doc) throw new applications.ActionError('нет содержимого резюме');
-    resume.editDraft(db, id(request), request.body.doc);
+  app.put<IdParams & { Body: { doc?: unknown } }>('/api/vacancies/:id/resume', async (request) => {
+    const doc = readResumeDoc(request.body?.doc);
+    if (!doc) throw new applications.ActionError('это не содержимое резюме');
+    resume.editDraft(db, id(request), doc);
     return resume.getView(db, id(request));
   });
   app.post<IdParams>('/api/vacancies/:id/resume/pdf', async (request, reply) => {

@@ -36,6 +36,44 @@ export interface ResumeDoc {
   coverage: { requirement: string; covered: string | null }[];
 }
 
+const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? { ...value } : {});
+
+function listOf<T>(value: unknown, read: (item: unknown) => T | null): T[] | null {
+  if (!Array.isArray(value)) return null;
+  const items = value.map(read).filter((item) => item !== null);
+  return items.length === value.length ? items : null;
+}
+
+const textOf = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+function readPlace(value: unknown): ResumePlace | null {
+  const { title, company, domain, dates, bullets } = record(value);
+  const lines = listOf(bullets, textOf);
+  if (typeof title !== 'string' || typeof company !== 'string' || typeof domain !== 'string' || typeof dates !== 'string' || !lines) return null;
+  return { title, company, domain, dates, bullets: lines };
+}
+
+function readSkills(value: unknown): ResumeDoc['skills'][number] | null {
+  const { group, items } = record(value);
+  const names = listOf(items, textOf);
+  return typeof group === 'string' && names ? { group, items: names } : null;
+}
+
+function readCoverage(value: unknown): ResumeDoc['coverage'][number] | null {
+  const { requirement, covered } = record(value);
+  return typeof requirement === 'string' && (covered === null || typeof covered === 'string') ? { requirement, covered } : null;
+}
+
+/** Содержимое резюме из запроса или страницы; не того вида — null. Строк «Языки» и «Образование» нет у собранных до 2026-11-18. */
+export function readResumeDoc(value: unknown): ResumeDoc | null {
+  const { summary, places: rawPlaces, skills: rawSkills, languages = '', education = '', coverage: rawCoverage } = record(value);
+  const places = listOf(rawPlaces, readPlace);
+  const skills = listOf(rawSkills, readSkills);
+  const coverage = listOf(rawCoverage, readCoverage);
+  if (typeof summary !== 'string' || typeof languages !== 'string' || typeof education !== 'string' || !places || !skills || !coverage) return null;
+  return { summary, places, skills, languages, education, coverage };
+}
+
 /** 19 RS-06: сводка не длиннее 350 символов и без штампов — проверка без модели, только предупреждение. */
 export const SUMMARY_MAX_CHARS = 350;
 const CLICHES = [

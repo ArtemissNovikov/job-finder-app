@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from '@playwright/test';
 import type { Db } from './db.ts';
+import { readResumeDoc } from '../shared/resume.ts';
 import type { ResumeDoc } from '../shared/resume.ts';
 import * as repo from './repo.ts';
 import * as resume from './resume.ts';
@@ -58,7 +59,7 @@ async function withPrintPage<T>(selfUrl: string, vacancyId: number, fit: boolean
       overflow: document.body.dataset.resumeOverflow === '1',
       doc: (window as unknown as { __resumeDoc?: unknown }).__resumeDoc ?? null,
     }));
-    return await use(page, result as PrintResult);
+    return await use(page, { overflow: result.overflow, doc: readResumeDoc(result.doc) });
   } finally {
     await context.close().catch(() => undefined);
   }

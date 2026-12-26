@@ -132,7 +132,7 @@
     "scripts/shortcut.mjs": 21
   },
   "typescript(no-unsafe-member-access)": {
-    "scripts/doctor.mjs": 58,
+    "scripts/doctor.mjs": 50,
     "scripts/shortcut.mjs": 13,
     "src/server/agent-setup.ts": 1,
     "src/server/contacts.ts": 1
@@ -164,7 +164,7 @@
     "src/server/resume-bank.ts": 1,
     "src/server/resume-design.ts": 8,
     "src/server/resume-file.ts": 1,
-    "src/server/resume-pdf.ts": 2,
+    "src/server/resume-pdf.ts": 1,
     "src/server/resume-upload.ts": 2,
     "src/server/resume.ts": 5,
     "src/server/settings.ts": 2,

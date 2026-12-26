@@ -437,7 +437,7 @@ test('миграция 17: четыре вердикта → три; уровн�
   assert.equal(migrated[2].quote, 'level: stop', 'текст цитаты миграция не трогает');
 });
 
-test('карта близости: разбор файла карты, импорт и текст для промпта', () => {
+test('карта близости: разбор файла карты, импорт и текст для промпта; домен не бывает «далеко» (06 MR-11)', () => {
   const db = freshDb();
   const markdown = [
     '# Карта близости',
@@ -450,9 +450,10 @@ test('карта близости: разбор файла карты, импо�
     '| SOAP, XML | инструмент | близко | Разбирал сообщения |',
     '## Домены',
     '| Payroll | домен | близко | HR-данные в Brightsoft |',
+    '| Страхование | домен | далеко | — |',
     '| ГОСТ 34 / 19 | навык | далеко | — |',
   ].join('\n');
-  assert.equal(importProximityMap(db, markdown), 4);
+  assert.equal(importProximityMap(db, markdown), 5);
   const entries = listProximityMap(db);
   assert.deepEqual(
     entries.map((e) => [e.subject, e.kind, e.level, e.section]),
@@ -460,18 +461,19 @@ test('карта близости: разбор файла карты, импо�
       ['Kafka', 'tool', 'have', 'Интеграции и API'],
       ['SOAP, XML', 'tool', 'near', 'Интеграции и API'],
       ['Payroll', 'domain', 'near', 'Домены'],
+      ['Страхование', 'domain', 'near', 'Домены'],
       ['ГОСТ 34 / 19', 'skill', 'far', 'Домены'],
     ],
   );
-  assert.equal(entries[3].evidence, null);
+  assert.equal(entries[4].evidence, null);
   const text = renderProximityMap(entries);
   assert.match(text, /### Интеграции и API\n- Kafka \[инструмент\] — есть: Shopline и Brightsoft/);
   // Для анализа — с номерами: агент ссылается на запись номером (ADR 0004, 2026-10-28).
   assert.match(renderProximityMap(entries, true), /^- \[1\] /m);
 
   // Повторный импорт заменяет записи соискателя, а не дублирует.
-  assert.equal(importProximityMap(db, markdown), 4);
-  assert.equal(listProximityMap(db).length, 4);
+  assert.equal(importProximityMap(db, markdown), 5);
+  assert.equal(listProximityMap(db).length, 5);
 });
 
 test('карта демо-профиля импортируется целиком', () => {

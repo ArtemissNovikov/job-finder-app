@@ -13,7 +13,7 @@ import { listBackups, restoreBackup } from '../src/server/restore.ts';
 const notes = (path: string): unknown[] => {
   const db = openDb(path);
   try {
-    return db.prepare('SELECT value FROM settings ORDER BY key').all().map((row) => row.value);
+    return db.prepare("SELECT value ->> '$' AS value FROM settings ORDER BY key").all().map((row) => row.value);
   } finally {
     db.close();
   }
@@ -30,11 +30,11 @@ async function crashed(t: TestContext) {
   mkdirSync(live);
   const db = openDb(join(live, 'x.db'));
   migrate(db);
-  db.prepare("INSERT INTO settings (key, value) VALUES ('note', 'старое')").run();
+  db.prepare("INSERT INTO settings (key, value) VALUES ('note', '\"старое\"')").run();
   const copy = await backupOnStart(join(live, 'x.db'), backupDir);
   assert.ok(copy);
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-  db.prepare("UPDATE settings SET value = 'новое'").run();
+  db.prepare("UPDATE settings SET value = '\"новое\"'").run();
   copyFileSync(join(live, 'x.db'), dbPath);
   copyFileSync(join(live, 'x.db-wal'), `${dbPath}-wal`);
   db.close();

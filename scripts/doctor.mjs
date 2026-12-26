@@ -134,6 +134,8 @@ if (canImport) {
 
   // 9. Данные.
   report('ok', 'Папка данных', existsSync(config.dataDir) ? config.dataDir : `${config.dataDir} — появится при первом запуске`);
+  const { databaseReport } = await import('../src/server/db-check.ts');
+  results.push({ title: 'База', ...databaseReport() });
 }
 
 // 10. Ярлык (NFR-25).

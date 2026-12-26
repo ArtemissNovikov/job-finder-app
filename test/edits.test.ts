@@ -211,6 +211,20 @@ test('08 IV-05: запись журнала до обновления — соб
   assert.deepEqual([statusOf(db, id), historyOf(db, id).slice(-2)], ['tech', ['applied', 'tech']]);
 });
 
+test('06 MR-11: отмена старой правки не возвращает домену «далеко»', async () => {
+  const { db, edit, undo } = setup();
+  const insurance = { subject: 'Страхование', kind: 'domain', evidence: null, aliases: null, section: 'Домены' };
+  const recorded = await edit('map_set', { ...insurance, level: 'have', replaces: null });
+  db.prepare('UPDATE edits SET before_json = ? WHERE id = ?').run(JSON.stringify({ ...insurance, level: 'far', source: 'seeker' }), recorded);
+  await undo(recorded);
+  assert.equal(findMapEntry(db, 'Страхование')?.level, 'near');
+
+  const old = await edit('map_set', { ...insurance, level: 'near', evidence: 'курс', replaces: null });
+  db.prepare('UPDATE edits SET after_json = ? WHERE id = ?').run(JSON.stringify({ ...insurance, level: 'far', evidence: 'курс', source: 'seeker' }), old);
+  await undo(old);
+  assert.equal(findMapEntry(db, 'Страхование')?.evidence, null, 'уровень исправило обновление, а не человек: отменить можно');
+});
+
 test('ADR 0012, «Отмена»: интервью с транскриптом или исходом не удаляется; перенос возвращает время, а не щелчки', async () => {
   const { db, edit, undo } = setup();
   const id = vacancy(db, 1);

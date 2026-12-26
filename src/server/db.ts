@@ -1,8 +1,32 @@
 import { DatabaseSync, backup } from 'node:sqlite';
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 export type Db = DatabaseSync;
+
+/** Колонки, от которых зависит правило, и условие, при котором новое значение не годится. */
+type Rule = [columns: string, broken: string];
+
+const oneOf = (column: string, ...values: string[]): Rule => [column, `NEW.${column} NOT IN (${values.map((v) => `'${v}'`).join(', ')})`];
+const json = (column: string, kind: 'object' | 'array'): Rule => [column, `iif(json_valid(NEW.${column}), json_type(NEW.${column}) <> '${kind}', NEW.${column} IS NOT NULL)`];
+const anyJson = (column: string): Rule => [column, `NOT json_valid(NEW.${column})`];
+
+/** Правка проверяет только то, что меняет: старая строка, которая нарушает правило, остаётся рабочей. */
+function guard(table: string, ...rules: Rule[]): string {
+  const checks = (condition: (rule: Rule) => string) =>
+    rules.map((rule) => `    SELECT RAISE(ABORT, '${table}.${rule[0]}: такого значения база не принимает') WHERE ${condition(rule)};\n`).join('');
+  const changed = (columns: string) => columns.split(', ').map((c) => `NEW.${c} IS NOT OLD.${c}`).join(' OR ');
+  return `
+  CREATE TRIGGER ${table}_insert AFTER INSERT ON ${table} BEGIN
+${checks(([, broken]) => broken)}  END;
+  CREATE TRIGGER ${table}_update AFTER UPDATE ON ${table} BEGIN
+${checks(([columns, broken]) => `CASE WHEN ${changed(columns)} THEN ${broken} END`)}  END;
+  `;
+}
+
+const STATUSES_20 = ['new', 'to_decide', 'rejected', 'skipped', 'applied', 'ignored', 'reply', 'screen', 'tech', 'fit', 'offer', 'declined'];
+const VERDICTS_20 = ['ok', 'caveats', 'no'];
 
 /** Миграции применяются по порядку; уже выпущенные не правятся — только новые в конец. */
 export const MIGRATIONS: readonly string[] = [
@@ -358,6 +382,62 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE conversations ADD COLUMN scope TEXT;
   CREATE UNIQUE INDEX conversations_scope ON conversations(scope) WHERE scope IS NOT NULL;
   `,
+  `
+  UPDATE vacancies SET status_owner = 'user' WHERE status_owner = 'system'
+    AND status IN ('skipped', 'applied', 'ignored', 'reply', 'screen', 'tech', 'fit', 'offer', 'declined');
+  UPDATE publications SET is_copy = 1, copy_reason = 'исправлено при обновлении'
+    WHERE is_copy = 0 AND id NOT IN (SELECT MIN(id) FROM publications WHERE is_copy = 0 GROUP BY vacancy_id);
+  UPDATE resumes SET current = 0
+    WHERE kind = 'version' AND current = 1 AND id NOT IN (SELECT MAX(id) FROM resumes WHERE kind = 'version' AND current = 1 GROUP BY vacancy_id);
+  UPDATE proximity_map SET level = 'near' WHERE kind = 'domain' AND level = 'far';
+  UPDATE conversation_messages SET conversation_id = (SELECT MIN(id) FROM conversations WHERE vacancy_id IS NULL AND scope IS NULL)
+    WHERE conversation_id IN (SELECT id FROM conversations WHERE vacancy_id IS NULL AND scope IS NULL);
+  UPDATE edits SET conversation_id = (SELECT MIN(id) FROM conversations WHERE vacancy_id IS NULL AND scope IS NULL)
+    WHERE conversation_id IN (SELECT id FROM conversations WHERE vacancy_id IS NULL AND scope IS NULL);
+  DELETE FROM conversations WHERE vacancy_id IS NULL AND scope IS NULL
+    AND id <> (SELECT MIN(id) FROM conversations WHERE vacancy_id IS NULL AND scope IS NULL);
+
+  CREATE UNIQUE INDEX publications_original ON publications(vacancy_id) WHERE is_copy = 0;
+  CREATE UNIQUE INDEX resumes_current ON resumes(vacancy_id) WHERE kind = 'version' AND current = 1;
+  CREATE UNIQUE INDEX conversations_general ON conversations((vacancy_id IS NULL)) WHERE vacancy_id IS NULL AND scope IS NULL;
+  ` +
+    guard(
+      'vacancies',
+      oneOf('status', ...STATUSES_20),
+      oneOf('status_owner', 'system', 'user'),
+      ['status, status_owner', "iif(NEW.status_owner = 'system', NEW.status NOT IN ('new', 'to_decide', 'rejected'), NEW.status = 'new')"],
+      oneOf('verdict', ...VERDICTS_20),
+      oneOf('channel', 'direct', 'agency'),
+      oneOf('ready_result', 'message', 'contacts', 'resume', 'review'),
+    ) +
+    guard('status_events', oneOf('status', ...STATUSES_20), oneOf('actor', 'system', 'user'), [
+      'status, actor',
+      "NEW.actor = 'system' AND NEW.status NOT IN ('new', 'to_decide', 'rejected', 'ignored')",
+    ]) +
+    guard('analyses', oneOf('verdict', ...VERDICTS_20), json('reasons_json', 'array'), json('result_json', 'object')) +
+    guard('disagreements', oneOf('system_verdict', ...VERDICTS_20), oneOf('correct_verdict', ...VERDICTS_20)) +
+    guard('publications', ['is_copy', 'NEW.is_copy NOT IN (0, 1)'], json('hints_json', 'object')) +
+    guard('jobs', oneOf('state', 'pending', 'running', 'done', 'failed')) +
+    guard('proximity_map', oneOf('kind', 'skill', 'tool', 'domain', 'role'), oneOf('level', 'have', 'near', 'far'), oneOf('source', 'seeker', 'agent'), [
+      'kind, level',
+      "NEW.kind = 'domain' AND NEW.level = 'far'",
+    ]) +
+    guard('contacts', oneOf('type', 'telegram', 'linkedin', 'email', 'phone', 'other')) +
+    guard('messages', oneOf('format', 'email', 'telegram', 'linkedin', 'site'), json('stories_json', 'array'), json('gaps_json', 'array')) +
+    guard('conversation_messages', oneOf('role', 'user', 'agent', 'app', 'event'), json('data_json', 'object')) +
+    guard('interviews', oneOf('stage', 'screen', 'tech', 'fit', 'manager', 'other'), oneOf('outcome', 'next', 'declined'), [
+      'duration_min',
+      "typeof(NEW.duration_min) <> 'integer' OR NEW.duration_min NOT BETWEEN 5 AND 480",
+    ]) +
+    guard('resumes', oneOf('lang', 'en', 'ru'), oneOf('kind', 'version', 'error'), ['current', 'NEW.current NOT IN (0, 1)'], json('doc_json', 'object'), [
+      'kind, doc_json',
+      "NEW.kind = 'version' AND NEW.doc_json IS NULL",
+    ]) +
+    guard('interview_reviews', oneOf('error_kind', 'limit', 'error'), json('turns_json', 'array'), json('analysis_json', 'object')) +
+    guard('edits', anyJson('before_json'), anyJson('after_json')) +
+    guard('check_runs', json('results_json', 'array')) +
+    guard('settings', anyJson('value')) +
+    guard('title_decisions', oneOf('decision', 'keep', 'drop_role', 'drop_grade')),
 ];
 
 export function openDb(path: string): Db {
@@ -369,6 +449,13 @@ export function openDb(path: string): Db {
     throw error;
   }
   return db;
+}
+
+/** Не оставляет рядом файлов: `-wal` нет — базу никто не держит, и SQLite не нужно заводить его ради чтения. */
+export function openReadOnly(path: string): Db {
+  const url = pathToFileURL(path);
+  if (!existsSync(`${path}-wal`)) url.searchParams.set('immutable', '1');
+  return new DatabaseSync(url, { readOnly: true });
 }
 
 export class NewerDatabaseError extends Error {

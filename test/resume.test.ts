@@ -9,7 +9,7 @@ import * as repo from '../src/server/repo.ts';
 import * as resume from '../src/server/resume.ts';
 import * as agent from '../src/server/agent.ts';
 import type { Verdict } from '../src/shared/types.ts';
-import { summaryWarnings, trimOne } from '../src/shared/resume.ts';
+import { readResumeDoc, summaryWarnings, trimOne } from '../src/shared/resume.ts';
 import { setStoriesDoc } from '../src/server/profile.ts';
 import { applyBank, experienceBlock, monthsOf, parseBank, titleAllowed } from '../src/server/resume-bank.ts';
 
@@ -135,6 +135,42 @@ test('08 RV-08, RV-09: история версий — сборки и прав�
   view = resume.getView(db, id);
   assert.equal(view.history.total, resume.MAX_VERSIONS);
   assert.equal(view.draft?.doc.summary, 'build 11');
+});
+
+test('08 RV-09: сбой посреди записи не оставляет резюме без текущей версии, а блок — без причины ошибки', async () => {
+  const { db, id } = setup();
+  resume.saveDraft(db, id, 'en', doc('v1'));
+  resume.editDraft(db, id, doc('v2'));
+  resume.step(db, id, -1);
+  const before = resume.getView(db, id);
+  db.exec("CREATE TEMP TRIGGER disk_full_insert BEFORE INSERT ON resumes BEGIN SELECT RAISE(ABORT, 'диск полон'); END");
+  assert.throws(() => resume.editDraft(db, id, doc('v3')), /диск полон/);
+  assert.deepEqual(resume.getView(db, id), before, '«будущая» версия и текущая на месте');
+  db.exec("CREATE TEMP TRIGGER disk_full_update BEFORE UPDATE ON resumes WHEN NEW.current = 1 BEGIN SELECT RAISE(ABORT, 'диск полон'); END");
+  assert.throws(() => resume.step(db, id, 1), /диск полон/);
+  assert.deepEqual(resume.getView(db, id), before);
+
+  const empty = setup();
+  repo.updateSettings(empty.db, { resumeHeaders: { en: header, ru: null } });
+  const build = (message: string) => resume.buildResume({ db: empty.db, sandboxDir: '', run: async () => ({ kind: 'error', message }) }, empty.id);
+  await build('первая причина');
+  empty.db.exec("CREATE TEMP TRIGGER disk_full BEFORE INSERT ON resumes BEGIN SELECT RAISE(ABORT, 'диск полон'); END");
+  await assert.rejects(build('вторая причина'), /диск полон/);
+  assert.equal(resume.getView(empty.db, empty.id).error, 'первая причина');
+});
+
+test('08 RV-08: содержимое резюме — только целиком и нужного вида; старое без строк «Языки» и «Образование» годится', () => {
+  const full = { ...doc('сводка'), skills: [{ group: 'Tools', items: ['SQL'] }], coverage: [{ requirement: 'SQL', covered: null }, { requirement: 'BPMN', covered: 'Built' }] };
+  assert.deepEqual(readResumeDoc(full), full);
+  assert.deepEqual(readResumeDoc({ ...full, лишнее: 1 }), full);
+  assert.deepEqual(readResumeDoc({ ...full, languages: undefined, education: undefined }), { ...full, languages: '', education: '' });
+  const [place] = full.places;
+  const broken: unknown[] = [
+    'строка', null, [], {}, { ...full, summary: 1 }, { ...full, places: 'Lumen Pay' }, { ...full, places: [null] }, { ...full, places: [{ ...place, dates: undefined }] },
+    { ...full, places: [{ ...place, bullets: [1] }] }, { ...full, skills: [{ group: 'Tools' }] }, { ...full, coverage: undefined }, { ...full, coverage: [{ requirement: 'SQL', covered: 1 }] },
+    { ...full, languages: 5 }, { ...full, education: [] },
+  ];
+  for (const value of broken) assert.equal(readResumeDoc(value), null, JSON.stringify(value));
 });
 
 test('ADR 0012: «Агент» пересобирает резюме сразу — resume_build с пожеланием; без вакансии — нельзя', async () => {

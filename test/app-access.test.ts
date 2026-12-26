@@ -4,7 +4,9 @@ import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { migrate, openDb } from '../src/server/db.ts';
+import { ingest } from '../src/server/collector.ts';
 import * as repo from '../src/server/repo.ts';
+import * as resume from '../src/server/resume.ts';
 import { buildApp, isLocalHost, isLocalOrigin } from '../src/server/app.ts';
 import type { Worker } from '../src/server/worker.ts';
 
@@ -78,6 +80,29 @@ test('CN-02, RL-02: форма настроек меняет только сво
     });
     assert.equal(reply.statusCode, 200);
     assert.deepEqual(repo.getSettings(db), { ...before, perWindowCap: 7 });
+  } finally {
+    await app.close();
+  }
+});
+
+test('08 RV-08: строка вместо содержимого резюме не принимается, прежнее резюме остаётся', async () => {
+  const { app, db } = localApp();
+  try {
+    ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title: 'System Analyst', company: 'Acme', description: 'REST, SQL, BPMN.', publishedAt: null });
+    const [job] = repo.claimJobs(db, 1);
+    repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+    const doc = { summary: 'v1', places: [], skills: [], languages: '', education: '', coverage: [] };
+    resume.saveDraft(db, job.vacancyId, 'en', doc);
+    const before = resume.getView(db, job.vacancyId);
+    const put = (payload: object) => app.inject({ method: 'PUT', url: `/api/vacancies/${job.vacancyId}/resume`, headers: { host: '127.0.0.1:47821' }, payload });
+    for (const payload of [{ doc: 'строка' }, { doc: { summary: 'v2' } }, {}]) {
+      const reply = await put(payload);
+      assert.equal(reply.statusCode, 400, JSON.stringify(payload));
+      assert.match(reply.body, /не содержимое резюме/);
+    }
+    assert.deepEqual(resume.getView(db, job.vacancyId), before);
+    assert.equal((await put({ doc: { ...doc, summary: 'v2' } })).statusCode, 200);
+    assert.equal(resume.getView(db, job.vacancyId).draft?.doc.summary, 'v2');
   } finally {
     await app.close();
   }

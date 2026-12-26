@@ -11,7 +11,7 @@ import { returnFeeds, saveFilters, withoutEdit, withoutRoleEdit } from './filter
 import { changeInterview, getInterview, removeInterview } from './interviews.ts';
 import type { InterviewFields } from './interviews.ts';
 import { log } from './log.ts';
-import { KIND_LABEL, LEVEL_LABEL, deleteMapEntry, exportProximityMap, exportStories, findMapEntry, getStoriesDoc, replaceStoryBlock, setStoriesDoc, storyBlock, upsertMapEntry } from './profile.ts';
+import { KIND_LABEL, LEVEL_LABEL, deleteMapEntry, exportProximityMap, exportStories, findMapEntry, getStoriesDoc, levelFor, replaceStoryBlock, setStoriesDoc, storyBlock, upsertMapEntry } from './profile.ts';
 import type { MapEntryInput } from './profile.ts';
 import * as repo from './repo.ts';
 import { placeLines, replacePlaceLines } from './resume-bank.ts';
@@ -122,7 +122,7 @@ const isLevel = (value: unknown): value is ProximityLevel => typeof value === 's
 function mapEntry(value: unknown): MapEntryInput | null {
   const e = record(value);
   if (typeof e.subject !== 'string' || !isKind(e.kind) || !isLevel(e.level)) return null;
-  return { subject: e.subject, kind: e.kind, level: e.level, evidence: orNull(e.evidence), aliases: orNull(e.aliases), source: e.source === 'agent' ? 'agent' : 'seeker', section: orNull(e.section) };
+  return { subject: e.subject, kind: e.kind, level: levelFor(e.kind, e.level), evidence: orNull(e.evidence), aliases: orNull(e.aliases), source: e.source === 'agent' ? 'agent' : 'seeker', section: orNull(e.section) };
 }
 
 function interviewFields(value: unknown): InterviewFields | null {
