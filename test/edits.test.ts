@@ -34,7 +34,7 @@ function setup() {
   };
   const conv = agent.conversationId(db, null, true)!;
   const act = (type: AgentActionType, params: unknown, vacancyId: number | null = null) =>
-    agent.handleActions(deps, conv, vacancyId, [], [{ op: 'do', type, proposal: null, summary: type, params_json: JSON.stringify(params) }], { allowed: [type], immediate: [type] });
+    agent.handleActions(deps, { convId: conv, vacancyId }, [{ op: 'do', type, proposal: null, summary: type, params_json: JSON.stringify(params) }], { allowed: [type], immediate: [type] });
   const edit = async (type: AgentActionType, params: unknown, vacancyId: number | null = null): Promise<number> => {
     const done = await act(type, params, vacancyId);
     assert.deepEqual(done.errors, []);

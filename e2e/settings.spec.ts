@@ -20,16 +20,16 @@ test('NFR-39: «Сохранить» в моделях не стирает ша�
   await header.getByLabel('Город').first().fill('Тбилиси');
   await header.getByRole('button', { name: 'Сохранить' }).click();
   await expect(header.getByText('Сохранено.')).toBeVisible();
-  await page.request.put('/api/settings', { data: { agentHistoryLimit: 77, telegramMaxChars: 777 } });
+  await page.request.put('/api/settings', { data: { resumeSummaryMaxChars: 777, emailMaxChars: 1777 } });
 
   await models.getByRole('button', { name: 'Сохранить' }).click();
   await expect(models.getByText('Сохранено.')).toBeVisible();
   const settings = await saved(page);
   expect(settings.concurrency).toBe(3);
   expect(settings.resumeHeaders).toMatchObject({ en: { city: 'Тбилиси' } });
-  expect(settings).toMatchObject({ agentHistoryLimit: 77, telegramMaxChars: 777 });
+  expect(settings).toMatchObject({ resumeSummaryMaxChars: 777, emailMaxChars: 1777 });
   await expect(models.getByLabel('Одновременно вакансий')).toHaveValue('3');
-  await expect(models.getByLabel('Telegram — не больше символов')).toHaveValue('777');
+  await expect(models.getByLabel('Письмо — не больше символов')).toHaveValue('1777');
 });
 
 test('NFR-39: «Шапка резюме» отправляет свою правку поверх текущей шапки, а не той, что была при открытии', async ({ page }) => {

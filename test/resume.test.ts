@@ -308,7 +308,6 @@ test('19 RS-18: правила резюме — через «Агента» по
   const systems: string[] = [];
   const replies: unknown[] = [
     { reply: 'Предлагаю.', actions: [{ op: 'propose', type: 'resume_rules_set', proposal: null, summary: 'Правила', params_json: JSON.stringify({ rules: ['Сводку начинай с роли и стажа в ней', ' '] }) }] },
-    { reply: 'Записал.', actions: [{ op: 'apply', type: 'resume_rules_set', proposal: 1, summary: 'Правила', params_json: '{}' }] },
     { reply: 'Ничего.', actions: [{ op: 'propose', type: 'resume_rules_set', proposal: null, summary: 'Правила', params_json: JSON.stringify({ rules: ['Сводку начинай с роли и стажа в ней'] }) }] },
   ];
   const deps: agent.AgentDeps = {

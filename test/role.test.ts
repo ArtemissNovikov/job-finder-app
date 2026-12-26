@@ -137,7 +137,6 @@ test('RL-02: роль меняет только агент — предложе�
   table.push({ name: 'Delivery Manager', aliases: [], grades: { senior: 'не подходит', lead: 'не подходит, если нет своей команды' } });
   const replies: unknown[] = [
     { reply: 'Сразу?', actions: [action('do', 'role_set', { roles: table })] },
-    { reply: 'Применяю.', actions: [action('apply', 'role_set', {}, 1)] },
   ];
   const deps: agent.AgentDeps = {
     db,
@@ -210,7 +209,6 @@ test('16 MS-02: правила сообщений меняет только аг
   const prompts: string[] = [];
   const replies: unknown[] = [
     { reply: 'Сразу?', actions: [action('do', 'message_rules_set', { rules: ['Подпись: Алекс Демин', 'Не упоминать трекеры задач'] })] },
-    { reply: 'Применяю.', actions: [action('apply', 'message_rules_set', {}, 1)] },
   ];
   const deps: agent.AgentDeps = {
     db,

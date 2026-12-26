@@ -117,7 +117,7 @@ test('25 FL-01, FL-07: обязательное для закрытия шага
 test('25 UC-01, UC-05, UC-07: первое открытие — пустой шаг «Резюме» без модели; после контактов агент сам начинает шаг «Роль» и только предлагает', async () => {
   const w = world([
     { reply: 'По резюме предлагаю таблицу.', actions: [action('do', 'role_set', { name: 'повар', roles: ROLE_ROWS, foreignProfessions: ['pastry chef'] })] },
-    { reply: 'Записал.', actions: [action('apply', 'role_set', {}, 1)] },
+    { reply: 'Есть и смежные роли.', actions: [] },
   ]);
   let view = setup.viewOf(w.deps);
   assert.deepEqual([view.passed, view.openStep, view.far, view.conversation, view.resume], [false, 'resume', 'resume', null, null]);
@@ -143,10 +143,11 @@ test('25 UC-01, UC-05, UC-07: первое открытие — пустой ш�
   assert.equal(repo.getSettings(w.db).role.roles.length, 0);
   assert.equal(view.steps[1].canClose, false);
 
-  setup.say(w.deps, 'role', 'да');
+  await setup.say(w.deps, 'role', 'да');
+  assert.equal(repo.getSettings(w.db).role.roles[0].name, 'Line cook', 'записано до ответа модели');
   await w.settle();
   view = setup.viewOf(w.deps);
-  assert.equal(view.role.roles[0].name, 'Line cook');
+  assert.match(w.calls.at(-1)!.prompt, /применено предложение 1[\s\S]*приложение его уже записало/, 'агент шага продолжает разговор');
   assert.equal(view.steps[1].canClose, true);
   assert.equal(view.steps[1].summary, '1 роль, 1 чужая профессия');
   setup.closeStep(w.deps, 'role');
@@ -172,7 +173,7 @@ test('25 UC-09, UC-10: записи карты из резюме одним сп
   let view = setup.viewOf(w.deps);
   assert.deepEqual(view.records.map((r) => [r.n, r.section, r.subject]), [[1, 'Общее', 'Опыт на кухне'], [2, 'Навыки', 'Гриль'], [3, 'Инструменты', 'HACCP']], 'черновик списка агент составляет сам — он показан на шаге');
   assert.deepEqual(w.calls[0].types, ['map_fill', 'map_set', 'map_delete']);
-  setup.say(w.deps, 'did', 'третье убери');
+  await setup.say(w.deps, 'did', 'третье убери');
   await w.settle();
   assert.match(w.calls[1].system, /<records>\n1\. \[Общее\] Опыт на кухне — 6 лет/);
   view = setup.viewOf(w.deps);
@@ -183,7 +184,7 @@ test('25 UC-09, UC-10: записи карты из резюме одним сп
   await w.settle();
   view = setup.viewOf(w.deps);
   assert.deepEqual([view.openStep, view.requirements.length], ['didnt', 5]);
-  setup.say(w.deps, 'didnt', 'делал 1, похожее 2, остальное не делал');
+  await setup.say(w.deps, 'didnt', 'делал 1, похожее 2, остальное не делал');
   await w.settle();
   view = setup.viewOf(w.deps);
   assert.deepEqual(view.requirements.map((r) => r.mark), ['did', 'similar', 'didnt', 'didnt', 'didnt']);
@@ -218,7 +219,7 @@ test('25 UC-08, UC-03, FL-02, FL-05: галочка грейда — сразу,
   assert.deepEqual([view.far, view.openStep, view.steps[1].closed, view.steps[5].available], ['role', 'role', false, false]);
   assert.equal(repo.getSettings(w.db).onboarding.steps.did.closed, true, 'шаги после дальнего сохраняют отметки и данные');
   // Агент видит событие со следующей репликой, после ответа оно отмечено прочитанным.
-  setup.say(w.deps, 'role', 'верни middle');
+  await setup.say(w.deps, 'role', 'верни middle');
   await w.settle();
   assert.match(w.calls.at(-1)!.prompt, /\[событие\] Вы выключили Middle у роли «Line cook»/);
 });
@@ -249,7 +250,7 @@ test('25 UC-14…UC-19: источник подключён — агент пр�
       { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия', remote: false },
       { source: 'linkedin', role: 'Line cook', keywords: 'cook', place: '', remote: true },
     ] })] },
-    { reply: 'Создал.', actions: [action('apply', 'filters_set', {}, 1)] },
+    { reply: 'Нажмите «Проверить фильтры».', actions: [] },
     { reply: 'В первом взято 1 из 2.', actions: [] },
     { reply: 'Добавил чужую профессию.', actions: [action('do', 'role_set', { foreignProfessions: ['pastry chef'] })] },
   ]);
@@ -270,7 +271,7 @@ test('25 UC-14…UC-19: источник подключён — агент пр�
   view = setup.viewOf(w.deps);
   assert.deepEqual(view.conversation!.messages.slice(-2).map((m) => [m.role, m.proposals.length]), [['event', 0], ['agent', 1]]);
   assert.equal(view.filters.length, 0, 'до «да» фильтров нет');
-  setup.say(w.deps, 'sources', 'да');
+  await setup.say(w.deps, 'sources', 'да');
   await w.settle();
   view = setup.viewOf(w.deps);
   assert.deepEqual(view.filters.map((f) => [f.title, f.state, f.numbers]), [['line cook · Middle, Senior · Serbia', 'new', null], ['cook · Middle, Senior · Worldwide · удалённо', 'new', null]]);
@@ -291,7 +292,7 @@ test('25 UC-14…UC-19: источник подключён — агент пр�
   assert.match(w.calls.at(-1)!.system, /"numbers":\{"found":2,"kept":2/);
 
   // Чужая профессия: фильтры не сбрасываются, числа пересчитываются по тем же карточкам.
-  setup.say(w.deps, 'sources', 'pastry chef не моё');
+  await setup.say(w.deps, 'sources', 'pastry chef не моё');
   await w.settle();
   view = setup.viewOf(w.deps);
   assert.deepEqual(view.filters.map((f) => f.state), ['checked', 'checked']);
@@ -388,4 +389,39 @@ test('22, раздел 5; 25 FL-07: пока настройка не пройд�
 test('ON-08: в макет и тесты профиль владельца из прежней папки не переносится', () => {
   const main = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'main.ts'), 'utf8');
   assert.match(main, /if \(!process\.env\.JOBFINDER_DATA_DIR\) for \(const name of moveLegacyProfile\(config\)\)/);
+});
+
+test('ADR 0012, «Да» — без модели: на шаге настройки предложение записано и при сбое модели; после «Да» агент сам ничего не записывает', async () => {
+  const w = world([
+    { reply: 'По резюме предлагаю таблицу.', actions: [action('propose', 'role_set', { name: 'повар', roles: ROLE_ROWS })] },
+    { reply: 'И смежную роль.', actions: [action('do', 'role_set', { foreignProfessions: ['pastry chef'] })] },
+  ]);
+  await withResume(w);
+  const conversation = setup.viewOf(w.deps).conversation;
+  assert.ok(conversation);
+  const shown = conversation.messages.flatMap((m) => m.proposals).filter((p) => conversation.awaiting.includes(p.id));
+  w.failAgent('сеть недоступна');
+  await setup.confirm(w.deps, 'role', shown);
+  await w.settle();
+  assert.equal(repo.getSettings(w.db).role.roles[0].name, 'Line cook');
+  assert.equal(failedTurn('role'), 'confirmed');
+  await assert.rejects(setup.confirm(w.deps, 'role', shown), /больше не ждёт/);
+
+  w.failAgent(null);
+  setup.retry(w.deps, 'role');
+  await w.settle();
+  assert.deepEqual(repo.getSettings(w.db).role.foreignProfessions, DEFAULT_ROLE.foreignProfessions, '«сразу» без слов соискателя — предложение');
+  assert.equal(setup.viewOf(w.deps).conversation?.awaiting.length, 1);
+});
+
+test('25, раздел 6: на шаге настройки поправка словами применяется сразу и закрывает прежнее предложение', async () => {
+  const w = world([
+    { reply: 'По резюме предлагаю таблицу.', actions: [action('propose', 'role_set', { name: 'повар', roles: ROLE_ROWS })] },
+    { reply: 'Записал с поправкой.', actions: [action('do', 'role_set', { name: 'повар', roles: [{ ...ROLE_ROWS[0], name: 'Grill cook' }] })] },
+  ]);
+  await withResume(w);
+  await setup.say(w.deps, 'role', 'да, только название — Grill cook');
+  await w.settle();
+  assert.deepEqual(repo.getSettings(w.db).role.roles.map((r) => r.name), ['Grill cook']);
+  assert.deepEqual(setup.viewOf(w.deps).conversation?.awaiting, []);
 });

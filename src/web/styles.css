@@ -1010,11 +1010,6 @@ label.check {
   text-decoration: line-through;
 }
 
-.applied .diff {
-  background: var(--diff-bg);
-  color: var(--text);
-}
-
 .recheck {
   margin-top: 8px;
   color: var(--warn);
@@ -1247,10 +1242,6 @@ main.with-agent .list-pane {
   color: var(--text);
   border-color: var(--border-strong);
 }
-.chat-confirm {
-  margin: 0 0 8px;
-}
-
 /* --- Интервью и календарь (08 TP-5b) — цвет этапа: первичное — синий, техническое — жёлтый, фит — зелёный, с менеджером — фиолетовый, другое — серый --- */
 
 .interview-box {
@@ -1812,6 +1803,9 @@ button.grade:hover {
 .history-meter { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-top: 4px; }
 .history-cut { text-align: center; color: var(--muted); border-top: 1px dashed var(--border); padding-top: 4px; margin: 6px 0; }
 .proposal-no { color: var(--muted); font-variant-numeric: tabular-nums; }
+.proposal-line { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.proposal-line + .proposal-line { margin-top: 6px; }
+.proposal-yes { margin-top: 8px; }
 
 /* Резюме файлом: найденные контакты на проверку (08 ON-04). */
 .resume-contacts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 10px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--raised); }

@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import type { ChatMessage, Conversation, VacancyStatus, Verdict } from '../shared/types.ts';
+import type { AgentProposal, ChatMessage, Conversation, VacancyStatus, Verdict } from '../shared/types.ts';
 import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import { disagreeText } from './common.tsx';
 import { ACTIVE_STATUSES, isPositiveVerdict } from '../shared/types.ts';
+import { ProposalList, awaitingOf } from './Proposals.tsx';
 import { api } from './api.ts';
 import { MAX_RECORD_MS, Recorder, micError } from './voice.ts';
 
@@ -25,6 +26,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [input, setInput] = useState('');
   const [waiting, setWaiting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mic, setMic] = useState<MicState>('idle');
   const [elapsed, setElapsed] = useState(0);
@@ -71,9 +73,9 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
     [vacancyId],
   );
 
-  const send = async (override?: string) => {
-    const text = (override ?? input).trim();
-    if (!text || waiting) return;
+  const send = async () => {
+    const text = input.trim();
+    if (!text || waiting || saving) return;
     setWaiting(true);
     setError(null);
     setConversation((c) => (c ? { ...c, messages: [...c.messages, localMessage(text)] } : c));
@@ -85,11 +87,17 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       if (last?.applied.length) onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-      if (override === undefined) setInput(text);
+      setInput(text);
       api.conversation(vacancyId).then(setConversation, () => undefined);
     } finally {
       setWaiting(false);
     }
+  };
+
+  const sayYes = async (agreed: AgentProposal[]) => {
+    setSaving(true);
+    await refresh(() => api.sayYes(vacancyId, agreed));
+    setSaving(false);
   };
 
   const stopRecording = async () => {
@@ -181,6 +189,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      api.conversation(vacancyId).then(setConversation, () => undefined);
     }
   };
 
@@ -189,13 +198,12 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       ? 'Видит: отклики и интервью, карту, истории и пункты резюме, места работы, мои условия, роль, правила и оформление резюме, правила сообщений, настройки, поиски hirify · Меняет: то же'
       : 'Видит: вакансию, разбор, резюме вакансии, отклики, карту, истории, мои условия, правила резюме, настройки, поиски hirify · Меняет: интервью, резюме, карту, истории, мои условия, правила резюме, несогласия, настройки, поиски hirify';
 
+  const awaiting = awaitingOf(conversation);
   const hints = chatHints(vacancyId, context);
   const hint = (text: string) => {
     setInput(text);
     field.current?.focus();
   };
-  const lastAgent = conversation?.messages.at(-1);
-  const canConfirm = !waiting && lastAgent?.role === 'agent' && lastAgent.proposals.length > 0;
 
   return (
     <section className="chat">
@@ -223,16 +231,9 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
         {conversation?.messages.map((m, i) => (
           <Fragment key={m.id}>
             {i > 0 && i === conversation.messages.length - conversation.historyLimit && <div className="history-cut small">выше — сообщения, которые агент уже не видит</div>}
-            <Message message={m} onUndo={(id) => refresh(() => api.undoEdit(id))} onRecheck={(ids) => refresh(() => api.recheck(ids))} />
+            <Message message={m} awaiting={awaiting} busy={waiting || saving} onYes={sayYes} onUndo={(id) => refresh(() => api.undoEdit(id))} onRecheck={(ids) => refresh(() => api.recheck(ids))} />
           </Fragment>
         ))}
-        {canConfirm && (
-          <div className="chat-confirm">
-            <button className="primary" onClick={() => send('да')}>
-              Да
-            </button>
-          </div>
-        )}
         {waiting && <p className="muted chat-wait">Агент отвечает…</p>}
         <div ref={bottom} />
       </div>
@@ -284,7 +285,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
             </>
           )}
           <span className="spacer" />
-          <button className="primary" disabled={!input.trim() || waiting || mic !== 'idle'} onClick={() => send()}>
+          <button className="primary" disabled={!input.trim() || waiting || saving || mic !== 'idle'} onClick={() => send()}>
             Отправить
           </button>
         </div>
@@ -294,7 +295,16 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
   );
 }
 
-function Message({ message: m, onUndo, onRecheck }: { message: ChatMessage; onUndo: (editId: number) => void; onRecheck: (ids: number[]) => void }) {
+interface MessageProps {
+  message: ChatMessage;
+  awaiting: AgentProposal[];
+  busy: boolean;
+  onYes: (agreed: AgentProposal[]) => void;
+  onUndo: (editId: number) => void;
+  onRecheck: (ids: number[]) => void;
+}
+
+function Message({ message: m, awaiting, busy, onYes, onUndo, onRecheck }: MessageProps) {
   if (m.role === 'user') return <div className="msg user">{m.text}</div>;
   if (m.role === 'app') return <div className="msg app warn-text small">{m.text}</div>;
   return (
@@ -303,19 +313,13 @@ function Message({ message: m, onUndo, onRecheck }: { message: ChatMessage; onUn
       {m.proposals.length > 0 && (
         <div className="proposal">
           <div className="muted small">Предлагаю:</div>
-          {m.proposals.map((p) => (
-            <div key={p.id}>
-              {/* Номер — чтобы поправить словами: «седьмое убери» (08 ON-10). */}
-              <span className="proposal-no">{p.id}.</span> {p.detail}
-            </div>
-          ))}
+          <ProposalList proposals={m.proposals} awaiting={awaiting} busy={busy} onYes={onYes} />
         </div>
       )}
       {m.applied.map((a, i) => (
         <div key={i} className={a.undone ? 'applied undone' : 'applied'}>
           {a.undone ? 'Отменено: ' : '✓ Применено: '}
           {a.summary}
-          {a.diff.length > 0 && <span className="diff"> · иначе, чем в предложении: {a.diff.join('; ')}</span>}
           {a.editId !== null && !a.undone && (
             <>
               {' · '}

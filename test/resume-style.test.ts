@@ -98,7 +98,6 @@ test('ON-08: оформление из резюме — картинка ухо�
   const prompts: string[] = [];
   const replies: unknown[] = [
     { reply: 'Предлагаю как у вас.', actions: [{ op: 'do', type: 'resume_style_set', proposal: null, summary: 'Оформление', params_json: JSON.stringify(design!.style) }] },
-    { reply: 'Готово.', actions: [{ op: 'apply', type: 'resume_style_set', proposal: 1, summary: 'Оформление', params_json: '{}' }] },
   ];
   const deps: agent.AgentDeps = {
     db,

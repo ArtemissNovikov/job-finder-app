@@ -97,21 +97,18 @@ if (has('requirements') && has('map_proposals')) {
   const replicas = prompt.split(/\r?\n/).filter((l) => l.startsWith('[соискатель] ')).map((l) => l.slice(13));
   const said = (replicas.at(-1) ?? '').toLowerCase();
   const self = !/Ответь на последнюю реплику соискателя/.test(prompt);
-  const yes = /^(да|давай|ок|согласен|создавай|верно)/.test(said.trim());
-  const appliedIds = new Set([...prompt.matchAll(/\(применено предложение (\d+)/g)].map((m) => Number(m[1])));
-  const open = [...prompt.matchAll(/\(предложение (\d+), (\w+)/g)].map((m) => ({ id: Number(m[1]), type: m[2] })).filter((p) => !appliedIds.has(p.id));
+  const confirmed = /приложение его уже записало/.test(prompt);
   const act = (op: string, type: string, params: unknown, proposal: number | null = null) => ({ op, type, proposal, summary: type, params_json: JSON.stringify(params) });
-  const applyOpen = () => open.map((p) => act('apply', p.type, {}, p.id));
   const role = JSON.parse(/<role>\s*(\{[\s\S]*?\})\s*<\/role>/.exec(system)?.[1] ?? '{}') as { roles?: { id: string; name: string; aliases: string[]; grades: Record<string, string> }[]; foreignProfessions?: string[]; memoRules?: string[] };
   const nums = (text: string) => [...text.matchAll(/\d+/g)].map((m) => Number(m[0]));
   const ADJACENT = { name: 'Product Owner', aliases: ['владелец продукта'], grades: { intern: 'не подходит', junior: 'подходит', middle: 'подходит', senior: 'не подходит', lead: 'не подходит' } };
   if (step === 'Роль') {
-    if (self && !role.roles?.length) {
+    if (confirmed) {
+      output = { reply: 'По резюме вы могли бы претендовать ещё на одну роль. Какие добавить?\n1. Product Owner, до Middle — вели бэклог платёжного сервиса\nНазовите номера или скажите «не надо».', actions: [] };
+    } else if (self && !role.roles?.length) {
       output = { reply: 'По резюме предлагаю такую роль и грейды — строка появится в таблице после вашего «да». Какие грейды вы рассматриваете и какие похожие профессии не ваши? (демо макета: предложение одно и то же для любого резюме)', actions: [act('propose', 'role_set', { name: 'Бизнес- и системный аналитик', roles: [DEMO_ROLE_ROW], foreignProfessions: ['data analyst', 'devops-инженер'] })] };
     } else if (self) {
       output = { reply: 'Резюме заменено. Сверьте таблицу ролей с новым текстом: если роли и грейды те же — ничего менять не нужно.', actions: [] };
-    } else if (yes && open.length) {
-      output = { reply: 'Записал. По резюме вы могли бы претендовать ещё на одну роль. Какие добавить?\n1. Product Owner, до Middle — вели бэклог платёжного сервиса\nНазовите номера или скажите «не надо».', actions: applyOpen() };
     } else if (/бер[уё]|первую|^1\b|добав/.test(said)) {
       output = { reply: 'Добавил Product Owner до Middle — строка в таблице выше. Грейды можно включать и выключать галочками. Если всё верно — нажмите «Роль готова, дальше».', actions: [act('do', 'role_set', { roles: [...(role.roles ?? []), ADJACENT] })] };
     } else {
@@ -158,12 +155,12 @@ if (has('requirements') && has('map_proposals')) {
       output = { reply: /остальн/.test(said) ? 'Отметил всё. Нажмите «Отметки верны, дальше».' : 'Отметил. Остальное можно одной фразой: «остальное не делал».', actions: [act('do', 'requirements_mark', params)] };
     }
   } else if (step === 'Условия') {
-    if (self) {
+    if (confirmed) {
+      output = { reply: 'Если всё верно — нажмите «Условия верны, дальше».', actions: [] };
+    } else if (self) {
       output = { reply: 'Языки из резюме: английский, русский — верно? И про страны:\n1. Где готовы жить и работать в любом формате — офис, гибрид, удалёнка?\n2. Где готовы жить, но работать только удалённо?\n3. В каких отраслях и типах компаний не хотите работать?\n4. Что ещё точно не подходит?\nМожно называть регионы — «ЕС», «страны Залива»: я разверну их в страны, лишние уберёте.', actions: [] };
     } else if (/ирак/.test(said)) {
       output = { reply: 'В «Странах Персидского залива» у меня шесть стран Совета сотрудничества, Ирака среди них нет. Добавить Ирак в этот регион? Тогда он появится и в списке, где регион стоит.', actions: [act('propose', 'region_edit', { region: 'страны Залива', country: 'Ирак', op: 'add' })] };
-    } else if (yes && open.length) {
-      output = { reply: 'Добавил.', actions: applyOpen() };
     } else {
       output = {
         reply: 'Записал. «ЕС» развернул в страны, Францию убрал, Португалию записал в «Только удалённо» вместе со странами Залива. Гемблинг записал в особые правила. Удалёнка без привязки к стране подходит всегда. Что-то поправить? (демо макета: запись одна и та же для любого ответа)',
@@ -180,8 +177,8 @@ if (has('requirements') && has('map_proposals')) {
     const first = role.roles?.[0]?.name ?? 'Бизнес- и системный аналитик';
     if (!connected) {
       output = { reply: 'Последний шаг — источники. Фильтр — это один поиск в источнике; по подходящим фильтрам приложение потом и будет искать вакансии. Подключите источник: войдите в LinkedIn или введите ключ hirify в таблице — и я предложу фильтры по вашим ролям, грейдам и странам.', actions: [] };
-    } else if (yes && open.length) {
-      output = { reply: 'Создал — строки в таблице, пока «не проверен». Нажмите «Проверить фильтры»: посмотрим, сколько вакансий по ним приходит.', actions: applyOpen() };
+    } else if (confirmed) {
+      output = { reply: 'Строки — в таблице, пока «не проверен». Нажмите «Проверить фильтры»: посмотрим, сколько вакансий по ним приходит.', actions: [] };
     } else if (/Проверка фильтров закончилась/.test(prompt)) {
       const checked = filters.filter((f) => f.numbers);
       const wide = checked.find((f) => f.numbers!.kept * 3 < f.numbers!.found);
@@ -213,10 +210,6 @@ if (has('requirements') && has('map_proposals')) {
   const replicas = lines.filter((l) => l.startsWith('[соискатель] ')).map((l) => l.slice(13));
   const said = (replicas.at(-1) ?? '').toLowerCase();
   const talk = replicas.join(' ').toLowerCase();
-  const appliedIds = new Set([...prompt.matchAll(/\(применено предложение (\d+)/g)].map((m) => Number(m[1])));
-  const open = [...prompt.matchAll(/\(предложение (\d+), (interview_set|conditions_set|role_set|resume_rules_set|resume_style_set)/g)]
-    .map((m) => ({ id: Number(m[1]), type: m[2] }))
-    .filter((p) => !appliedIds.has(p.id));
   const role = JSON.parse(/<role>\s*(\{[\s\S]*?\})\s*<\/role>/.exec(system)?.[1] ?? '{}') as { memoRules?: string[] };
   const country = ['Польша', 'Литва', 'Латвия', 'Болгария', 'Сербия', 'Турция', 'Кипр', 'Армения'].find((c) => said.includes(c.toLowerCase().slice(0, 5)));
   const inVacancy = /<vacancy id="(\d+)">/.test(prompt);
@@ -242,10 +235,10 @@ if (has('requirements') && has('map_proposals')) {
       reply: `Пересобираю резюме${lang ? (lang === 'ru' ? ' на русском' : ' на английском') : ''}: «${wish}». Оно обновится в карточке через несколько секунд.`,
       actions: [{ op: 'do', type: 'resume_build', proposal: null, summary: 'Резюме', params_json: JSON.stringify({ wish, lang }) }],
     };
-  } else if (/^(да|давай|ок|записывай)/.test(said.trim()) && open.length) {
-    const last = open.reduce((a, b) => (b.id > a.id ? b : a));
-    const done = { interview_set: 'Записал.', role_set: 'Поправил роль. На новые вакансии — сразу, разобранные — по перепроверке.', resume_rules_set: 'Записал правило. Действует на новые сборки; собранные резюме — «могло устареть».', resume_style_set: 'Готово: резюме собираются в новом оформлении — образец в «Настройки → Профиль → Оформление резюме».' } as Record<string, string>;
-    output = { reply: done[last.type] ?? 'Поправил условия. На новые вакансии — сразу, разобранные — по перепроверке.', actions: [{ op: 'apply', type: last.type, proposal: last.id, summary: 'Применить', params_json: '{}' }] };
+  } else if (country && /не подходит/.test(said)) {
+    // Две правки сразу: «Да» у каждой и «Да, всё» (ADR 0012, «„Да“ — без модели»).
+    const what = /([^;.,]+) не подходит/.exec(said)?.[1]?.trim() ?? 'это';
+    output = { reply: 'Две правки — проверьте каждую.', actions: [propose('conditions_set', 'Условия', { anyFormat: { add: [country] } }), propose('role_set', 'Роль', { memoRules: [...(role.memoRules ?? []), `${what} — не подходит`] })] };
   } else if (country && /удал[её]нно|формат|не работа|стран/.test(said)) {
     // 06 CN-02: правка «Моих условий» — предложение, применяется после «Да».
     const remove = /убер|удали|исключ|не работа/.test(said);

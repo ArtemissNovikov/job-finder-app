@@ -151,19 +151,22 @@ test('ADR 0012: правка карты — сначала предложени�
   analyzed(ctx.db, 3, 'ok', 'BPMN');
   const { deps, prompts } = fakeAgent(ctx, [
     { reply: 'Похоже на слабый гэп. Предлагаю поправить карту.', actions: [action('propose', 'map_set', bitrix)] },
-    { reply: 'Готово.', actions: [action('apply', 'map_set', { evidence: 'Webcraft, 1,5 года — процессы' }, 1), action('do', 'disagree', { verdict: 'caveats', comment: 'Salesforce есть' })] },
+    { reply: 'Поправил, проверьте.', actions: [action('propose', 'map_set', { ...bitrix, evidence: 'Webcraft, 1,5 года — процессы' }, 1), action('do', 'disagree', { verdict: 'caveats', comment: 'Salesforce есть' })] },
   ]);
 
-  let conv = (await agent.sendMessage(deps, id, 'Не согласен. Salesforce у меня есть.')) as { conversation: { messages: { proposals: unknown[]; applied: { diff: string[]; editId: number | null }[]; recheck: { vacancyIds: number[] } | null }[] } };
+  let conv = (await agent.sendMessage(deps, id, 'Не согласен. Salesforce у меня есть.')) as { conversation: { messages: { proposals: unknown[]; applied: { editId: number | null }[]; recheck: { vacancyIds: number[] } | null }[] } };
   const proposed = conv.conversation.messages.at(-1)!;
   assert.equal(proposed.proposals.length, 1);
   assert.equal(findMapEntry(ctx.db, 'Salesforce')!.level, 'far', 'предложение карту не меняет');
   assert.ok(prompts[0].includes('Нужна настройка Salesforce'), 'агент видит текст вакансии');
 
   conv = (await agent.sendMessage(deps, id, 'Да, только 1,5 года — процессы.')) as typeof conv;
+  const corrected = conv.conversation.messages.at(-1)!;
+  assert.deepEqual([corrected.proposals.length, corrected.applied.length], [1, 1]);
+  assert.equal(findMapEntry(ctx.db, 'Salesforce')!.level, 'far', 'поправленное показано ещё раз и ждёт «да»');
+  conv = await agent.sendMessage(deps, id, 'Да');
   const done = conv.conversation.messages.at(-1)!;
-  assert.equal(done.applied.length, 2);
-  assert.match(done.applied[0].diff[0], /^evidence:/, 'поправка против предложения видна');
+  assert.equal(prompts.length, 2, '«да» записывает приложение, без модели');
   const entry = findMapEntry(ctx.db, 'Salesforce')!;
   assert.equal(entry.level, 'have');
   assert.equal(entry.section, 'Процессы, BPM, CRM', 'раздел сохраняется');
@@ -180,7 +183,7 @@ test('ADR 0012: правка карты — сначала предложени�
   assert.equal(findMapEntry(ctx.db, 'Salesforce')!.level, 'far');
   assert.equal(agent.listEdits(ctx.db).find((e) => e.kind === 'map_set')!.undoneAt !== null, true);
   // Отмена несогласия возвращает вакансию.
-  await agent.undoEdit(deps, done.applied[1].editId!);
+  await agent.undoEdit(deps, corrected.applied[0].editId!);
   assert.equal(app.getCard(ctx.db, id).row.status, 'rejected');
   assert.equal((ctx.db.prepare('SELECT COUNT(*) AS n FROM disagreements').get() as { n: number }).n, 0);
 });
@@ -189,14 +192,14 @@ test('ADR 0012: правку карты нельзя применить без �
   const ctx = setup();
   const id = analyzed(ctx.db, 1, 'no', 'Salesforce');
   const { deps } = fakeAgent(ctx, [
-    // «do» по карте превращается в предложение; «apply» несуществующего предложения отклоняется.
+    // «do» по карте превращается в предложение; операции «применить» у модели нет.
     { reply: 'Ставлю всё в «есть».', actions: [action('do', 'map_set', bitrix), action('apply', 'map_set', bitrix, 7)] },
   ]);
   const out = (await agent.sendMessage(deps, id, 'Что скажешь?')) as { conversation: { messages: { proposals: unknown[]; applied: unknown[]; errors: string[] }[] } };
   const last = out.conversation.messages.at(-1)!;
   assert.equal(last.proposals.length, 1);
   assert.equal(last.applied.length, 0);
-  assert.match(last.errors[0], /нет такого предложения/);
+  assert.match(last.errors[0], /неизвестная операция «apply»/);
   assert.equal(findMapEntry(ctx.db, 'Salesforce')!.level, 'far');
 });
 
@@ -287,7 +290,6 @@ test('ADR 0012: история — новая в раздел компании, 
         action('propose', 'story_set', { code: 'PR-01', result: 'в 3 раза больше игроков сняли блокировку' }),
       ],
     },
-    { reply: 'Записал.', actions: [action('apply', 'story_set', {}, 1), action('apply', 'story_set', {}, 2)] },
   ]);
   await agent.sendMessage(deps, null, 'Добавь страхового клиента и поправь результат PR-01.');
   assert.ok(prompts[0].includes('next_code="PR-03"'));
@@ -313,9 +315,7 @@ test('ADR 0012, дополнение 2026-11-09: пункты резюме у и
   ];
   const { deps } = fakeAgent(ctx, [
     { reply: 'Предлагаю.', actions: [action('propose', 'story_set', { code: 'PR-01', bullets }), action('propose', 'place_set', place)] },
-    { reply: 'Записал.', actions: [action('apply', 'story_set', {}, 1), action('apply', 'place_set', {}, 2)] },
     { reply: 'Предлагаю.', actions: [action('propose', 'story_set', { code: 'PR-01', result: 'в 4 раза больше' }), action('propose', 'story_set', { code: 'PR-02', bullets: [{ en: 'x'.repeat(441), ru: 'y' }] }), action('propose', 'story_set', { code: 'PR-02', bullets: [{ en: 'a', ru: 'б', only: 1 }] })] },
-    { reply: 'Записал.', actions: [action('apply', 'story_set', {}, 3)] },
   ]);
   await agent.sendMessage(deps, null, 'Пункты резюме: …');
   let out = (await agent.sendMessage(deps, null, 'Да.')) as { conversation: { messages: { proposals: unknown[]; applied: { editId: number }[]; errors: string[] }[] } };
@@ -400,10 +400,12 @@ test('миграция 12: «проекты» → «истории» — док�
 
   const dir = mkdtempSync(join(tmpdir(), 'jf-mig-'));
   const ctx = { db, dir, files: { proximityMapPath: join(dir, 'map.md'), storiesPath: join(dir, 'stories.md') } };
-  // Старая правка отменяется, незакрытое предложение из старого разговора применяется после «да».
-  const { deps } = fakeAgent(ctx, [{ reply: 'Записал.', actions: [action('apply', 'story_set', {}, 1)] }]);
+  // Старая правка отменяется; незакрытое предложение из старого разговора описано прежними словами — после «да» показано заново.
+  const { deps } = fakeAgent(ctx, []);
   await agent.undoEdit(deps, 1);
   assert.equal(storyBlock(getStoriesDoc(db), 'PR-01'), before);
+  const again = (await agent.sendMessage(deps, null, 'Да.')).conversation.messages.at(-1);
+  assert.match(again?.proposals[0]?.detail ?? '', /^Истории · изменить PR-02/);
   const out = (await agent.sendMessage(deps, null, 'Да.')) as { conversation: { messages: { errors: string[] }[] } };
   assert.deepEqual(out.conversation.messages.at(-1)!.errors, []);
   assert.match(storyBlock(getStoriesDoc(db), 'PR-02')!, /карта блокируется за секунду/);
@@ -427,7 +429,6 @@ test('08 TP-5b: интервью через агента — предложен�
   const { deps, prompts } = fakeAgent(ctx, [
     { reply: 'Сколько длится?', actions: [action('propose', 'interview_set', { vacancy_id: id, stage: 'tech', local: '2026-11-12T10:00', tz: 'Europe/Belgrade', link: null, in_calendar: true })] },
     { reply: 'Проверьте.', actions: [action('propose', 'interview_set', { vacancy_id: id, interview_id: null, stage: 'tech', local: '2026-11-12T10:00', tz: 'Europe/Belgrade', duration_min: 60, link: null, in_calendar: true })] },
-    { reply: 'Записал.', actions: [action('apply', 'interview_set', {}, 1)] },
   ]);
 
   // Без вакансии агент видит активные отклики и время соискателя.
@@ -493,14 +494,13 @@ test('ADR 0012: предложение применяется один раз �
   const id = analyzed(ctx.db, 1, 'no', 'Salesforce');
   const { deps } = fakeAgent(ctx, [
     { reply: 'Предлагаю.', actions: [action('do', 'map_set', bitrix)] },
-    { reply: 'Готово.', actions: [action('apply', 'map_set', {}, 1), action('apply', 'map_set', {}, 1)] },
-    { reply: 'Ещё раз.', actions: [action('apply', 'map_set', {}, 1)] },
+    { reply: 'Уже записано.', actions: [] },
   ]);
   const edits = () => ctx.db.prepare('SELECT COUNT(*) AS n FROM edits').get()?.n;
   await agent.sendMessage(deps, id, 'Есть опыт');
   assert.equal(edits(), 0);
   await agent.sendMessage(deps, id, 'Да');
-  assert.equal(edits(), 1, 'дважды в одном ответе');
+  assert.equal(edits(), 1);
   await agent.sendMessage(deps, id, 'Да');
-  assert.equal(edits(), 1, 'в следующем ответе');
+  assert.equal(edits(), 1, 'предложение больше не ждёт — «да» ушло модели');
 });

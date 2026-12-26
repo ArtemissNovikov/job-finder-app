@@ -9,7 +9,8 @@ import { FILTER_SOURCES, SOURCE_LABEL } from '../shared/filters.ts';
 import type { FilterSource } from '../shared/filters.ts';
 import { MAP_SECTIONS, MARK_LABEL, STEP_BUTTON, STEP_HINT, STEP_TITLE, WELCOME, hasAgent } from '../shared/setup.ts';
 import type { FilterRow, OnbStep, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
-import type { ChatMessage } from '../shared/types.ts';
+import type { AgentProposal, ChatMessage } from '../shared/types.ts';
+import { ProposalList, awaitingOf } from './Proposals.tsx';
 
 // Экран первичной настройки (22, раздел 5; 25 UC-01…UC-19): слева — шаги, справа — объект шага и разговор только этого
 // шага. Простое — щелчком, без агента; каждое такое действие попадает в разговор шага серой строкой. Пока настройка
@@ -614,6 +615,7 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
   const recorder = useRef<Recorder | null>(null);
   const bottom = useRef<HTMLDivElement | null>(null);
   const messages = view.conversation?.messages ?? [];
+  const awaiting = awaitingOf(view.conversation);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' });
@@ -622,13 +624,13 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
 
   if (!hasAgent(step)) return null;
 
-  const send = async (text = input) => {
-    const clean = text.trim();
+  const send = async () => {
+    const clean = input.trim();
     if (!clean || busy || view.thinking) return;
     setInput('');
     // 25 ER-MOD-01: реплика не теряется — при сбое она возвращается в поле.
     const ok = await act(() => api.onbSay(step, clean));
-    if (!ok && text === input) setInput(clean);
+    if (!ok) setInput(clean);
   };
 
   const toggleMic = async () => {
@@ -658,22 +660,12 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
     }
   };
 
-  const last = messages[messages.length - 1];
-  const canConfirm = !view.thinking && last?.role === 'agent' && last.proposals.length > 0;
-
   return (
     <>
       <div className="onb-chat" aria-live="polite">
         {messages.map((m) => (
-          <ChatLine key={m.id} message={m} />
+          <ChatLine key={m.id} message={m} awaiting={awaiting} busy={busy || view.thinking} onYes={(agreed) => act(() => api.onbYes(step, agreed))} />
         ))}
-        {canConfirm && (
-          <div className="onb-confirm">
-            <button type="button" className="primary" disabled={busy} onClick={() => send('да')}>
-              Да
-            </button>
-          </div>
-        )}
         {view.thinking && <p className="muted small">Агент отвечает…</p>}
         {view.agentFailed && !view.thinking && (
           <div className="onb-confirm">
@@ -710,17 +702,18 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
   );
 }
 
-function ChatLine({ message }: { message: ChatMessage }): ReactNode {
+function ChatLine({ message, awaiting, busy, onYes }: { message: ChatMessage; awaiting: AgentProposal[]; busy: boolean; onYes: (agreed: AgentProposal[]) => void }): ReactNode {
   if (message.role === 'event') return <p className="onb-event">{message.text}</p>;
   if (message.role === 'app') return <p className="onb-app warn-text small">{message.text}</p>;
   return (
     <div className={message.role === 'user' ? 'onb-msg me' : 'onb-msg ag'}>
       <div className="onb-text">{message.text}</div>
-      {message.proposals.map((p) => (
-        <div key={p.id} className="onb-proposal small">
-          <span className="muted">Предложение {p.id}:</span> {p.detail}
+      {message.proposals.length > 0 && (
+        <div className="onb-proposal small">
+          <div className="muted">Предлагаю:</div>
+          <ProposalList proposals={message.proposals} awaiting={awaiting} busy={busy} onYes={onYes} />
         </div>
-      ))}
+      )}
       {message.applied.map((a, i) => (
         <div key={i} className="onb-applied small">
           ✓ {a.summary}

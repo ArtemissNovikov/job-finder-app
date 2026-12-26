@@ -28,6 +28,7 @@ import { usageSummary } from './usage.ts';
 import { deleteSecret, hasSecret, readSecret, saveSecret } from './secrets.ts';
 import { getStoriesView, listProximityMap } from './profile.ts';
 import * as agent from './agent.ts';
+import { readShown } from './approval.ts';
 import { termHints, transcribe } from './stt.ts';
 import * as applications from './applications.ts';
 import * as interviews from './interviews.ts';
@@ -452,7 +453,11 @@ export function buildApp(deps: AppDeps) {
     return { ...view(), finished };
   });
   app.post<{ Body: { step?: string; text?: string } }>('/api/onboarding/say', async (request) => {
-    setup.say(setupDeps, stepOf(request.body?.step), String(request.body?.text ?? ''));
+    await setup.say(setupDeps, stepOf(request.body?.step), String(request.body?.text ?? ''));
+    return view();
+  });
+  app.post<{ Body: { step?: string; proposals?: unknown } }>('/api/onboarding/confirm', async (request) => {
+    await setup.confirm(setupDeps, stepOf(request.body?.step), readShown(request.body?.proposals));
     return view();
   });
   app.post<{ Body: { step?: string } }>('/api/onboarding/retry', async (request) => {
@@ -507,6 +512,10 @@ export function buildApp(deps: AppDeps) {
     if (outcome.kind === 'limit') return reply.code(429).send(outcome.conversation);
     return outcome.conversation;
   });
+
+  app.post<{ Params: { target: string }; Body: { proposals?: unknown } }>('/api/agent/:target/confirm', async (request) =>
+    agent.confirmProposals(agentDeps, chatTarget(request.params.target), readShown(request.body?.proposals)),
+  );
 
   app.get('/api/resume-preview', async () => resume.bankPreview(db));
 

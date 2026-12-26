@@ -532,13 +532,14 @@ export interface AgentProposal {
   /** Что именно изменится — строкой, собранной приложением, а не агентом. */
   detail: string;
   params: Record<string, unknown>;
+  /** Номер прежнего предложения, вместо которого это. */
+  replaces?: number;
 }
 
 export interface AgentApplied {
   editId: number | null;
   type: AgentActionType;
   summary: string;
-  diff: string[];
   undone: boolean;
 }
 
@@ -556,6 +557,8 @@ export interface ChatMessage {
 export interface Conversation {
   vacancyId: number | null;
   messages: ChatMessage[];
+  /** Номера предложений, у которых работает «Да». */
+  awaiting: number[];
   historyLimit: number;
 }
 

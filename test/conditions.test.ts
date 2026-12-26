@@ -143,7 +143,6 @@ const action = (op: string, type: string, params: unknown, proposal: number | nu
 test('06 CN-02: условия меняет только агент — предложение, «да», журнал, отмена; сразу и через settings — нельзя', async () => {
   const { db, deps, prompts } = agentSetup([
     { reply: 'Сразу?', actions: [action('do', 'conditions_set', { anyFormat: { add: ['Польша'] } }), action('do', 'settings', { patch: { conditions: { ...DEFAULT_CONDITIONS, languages: ['ru'] } } })] },
-    { reply: 'Применяю.', actions: [action('apply', 'conditions_set', {}, 1)] },
   ]);
   type Conv = { conversation: { messages: { proposals: { detail: string }[]; applied: { editId: number | null; summary: string }[]; errors: string[] }[] } };
   let conv = (await agent.sendMessage(deps, null, 'Готов работать в Польше в любом формате')) as Conv;
@@ -200,10 +199,8 @@ test('06 версия 1.18: роль и условия в прежнем вид�
 test('06 LR-03, 25 UC-11…UC-13: агент называет страны и регионы словами — приложение разворачивает регион и держит страну в одном списке', async () => {
   const { db, deps } = agentSetup([
     { reply: 'Записываю.', actions: [action('propose', 'conditions_set', { anyFormat: { add: ['ЕС', 'Сербия'], remove: ['Франция'] }, remoteOnly: { add: ['Португалия', 'страны Залива'] } })] },
-    { reply: 'Применяю.', actions: [action('apply', 'conditions_set', {}, 1)] },
     { reply: 'Не знаю.', actions: [action('propose', 'conditions_set', { anyFormat: { add: ['Атлантида'] } })] },
     { reply: 'Добавить?', actions: [action('propose', 'region_edit', { region: 'страны Залива', country: 'Ирак', op: 'add' })] },
-    { reply: 'Добавил.', actions: [action('apply', 'region_edit', {}, 2)] },
   ]);
   repo.updateSettings(db, { conditions: { ...EMPTY_CONDITIONS, languages: ['ru', 'en'] } });
   type Conv = { conversation: { messages: { proposals: { detail: string }[]; applied: { editId: number | null }[]; errors: string[] }[] } };

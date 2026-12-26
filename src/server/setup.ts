@@ -2,8 +2,9 @@ import type { Db } from './db.ts';
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 import { ActionError } from './applications.ts';
-import { getConversation, stepScope } from './agent.ts';
+import { agreedTo, confirmProposals, conversationId, getConversation, stepScope } from './agent.ts';
 import type { AgentDeps } from './agent.ts';
+import type { Shown } from './approval.ts';
 import { addEvent, addUserMessage, failedTurn, isThinking, stepTurn } from './agent-setup.ts';
 import type { TurnReason } from './agent-setup.ts';
 import { connectedSources, deleteFilter, saveFilters } from './filters.ts';
@@ -197,17 +198,33 @@ function finish(deps: SetupDeps): void {
   }
 }
 
-export function say(deps: SetupDeps, step: OnbStep, text: string): void {
-  const { db } = deps;
-  guardOpen(db);
+function guardTalk(deps: SetupDeps, step: OnbStep): void {
+  guardOpen(deps.db);
   guardCheck(deps);
   if (!hasAgent(step)) throw new ActionError('на шаге «Резюме» разговора с агентом нет');
-  if (!stepAvailable(repo.getSettings(db).onboarding, step)) throw new ActionError('шаг ещё не открыт');
+  if (!stepAvailable(repo.getSettings(deps.db).onboarding, step)) throw new ActionError('шаг ещё не открыт');
   if (isThinking(step)) throw new ActionError('агент ещё отвечает — дождитесь ответа');
+}
+
+export async function say(deps: SetupDeps, step: OnbStep, text: string): Promise<void> {
+  const { db } = deps;
+  guardTalk(deps, step);
   const clean = text.trim();
   if (!clean) throw new ActionError('пустая реплика');
+  const convId = conversationId(db, null, false, stepScope(step));
+  const agreed = convId === null ? [] : agreedTo(db, convId, clean);
+  if (agreed.length) return confirm(deps, step, agreed, clean);
   addUserMessage(db, step, clean);
   turn(deps, step, 'reply');
+}
+
+/** «Да» на предложение шага: записывает приложение; записалось — агент продолжает разговор шага (25, раздел 6). */
+export async function confirm(deps: SetupDeps, step: OnbStep, shown: Shown[], said?: string): Promise<void> {
+  guardTalk(deps, step);
+  const { messages } = await confirmProposals(agentDeps(deps), null, shown, { scope: stepScope(step), ...(said ? { said } : {}) });
+  recheckSteps(deps.db);
+  const last = messages.findLast((m) => m.role === 'agent');
+  if (last?.applied.length && !last.proposals.length) turn(deps, step, 'confirmed');
 }
 
 export function retry(deps: SetupDeps, step: OnbStep): void {

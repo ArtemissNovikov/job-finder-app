@@ -250,12 +250,9 @@ test('25 UC-14, UC-18: фильтры создаёт и меняет агент 
       { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия', remote: false },
       { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Грузия', remote: false },
     ] })] },
-    { reply: 'Создал.', actions: [action('apply', 'filters_set', {}, 1)] },
     { reply: 'Меняю.', actions: [action('propose', 'filters_set', { filters: [{ id: 'f1', keywords: 'cook' }, { id: 'f2', delete: true }] })] },
-    { reply: 'Поменял.', actions: [action('apply', 'filters_set', {}, 2)] },
     { reply: 'Отмечаю.', actions: [action('do', 'filter_approve', { ids: ['f1'], approved: true })] },
     { reply: 'Добавляю грейд.', actions: [action('propose', 'role_set', { roles: [{ id: ROLE.roles[0].id, name: 'Line cook', aliases: ['cook'], grades: { intern: false, junior: true, middle: true, senior: true, lead: false } }, { ...ROLE.roles[1] }] })] },
-    { reply: 'Готово.', actions: [action('apply', 'role_set', {}, 3)] },
   ]);
   let conv = (await agent.sendMessage(deps, null, 'какие фильтры LinkedIn нужны?')) as Conv;
   assert.match(prompts[0], /<filters>\nфильтров нет\n<\/filters>/);
@@ -268,7 +265,7 @@ test('25 UC-14, UC-18: фильтры создаёт и меняет агент 
   assert.deepEqual(filters.map((f) => [f.id, f.roleIds[0], f.approved, f.enabled, f.countryFlagged]), [['f1', ROLE.roles[0].id, false, false, false], ['f2', ROLE.roles[0].id, false, false, true]], 'Грузии нет в списках — у фильтра сразу «!»');
 
   await agent.sendMessage(deps, null, 'первый — просто cook, второй убери');
-  assert.match(prompts[2], /"id":"f2".*"notes":\["! Грузия — нет в ваших странах"/);
+  assert.match(prompts[1], /"id":"f2".*"notes":\["! Грузия — нет в ваших странах"/);
   conv = (await agent.sendMessage(deps, null, 'да')) as Conv;
   const changed = conv.conversation.messages.at(-1)!.applied[0].editId!;
   filters = repo.getSettings(db).filters;
