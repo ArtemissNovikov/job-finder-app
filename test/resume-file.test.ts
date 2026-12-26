@@ -130,11 +130,17 @@ test('ON-04: загрузка → проверка контактов → шап
   assert.equal(header.phone, '+374 55 000-000');
   assert.equal(header.linkedin, 'linkedin.com/in/demo-alex');
   assert.equal(header.city, '', 'город и языки человек дописывает в форме шапки');
-  assert.match(message, /^Моё резюме — файл «cv\.txt», контакты убраны приложением:/);
+  assert.match(message, /^Моё резюме из файла, контакты убраны приложением:/);
   for (const value of ['Alex Demin', 'alex.demo@example.com', '+374 55 000 000', 'demo-alex', '@demo_alex']) assert.ok(!message.includes(value), `агенту не уходит «${value}»`);
 
   await assert.rejects(resumeUpload.receive(dir, new Uint8Array(Buffer.from('скан', 'utf8')), 'scan.txt'), /нет текста — похоже, это скан/);
   assert.throws(() => resumeUpload.confirm(db, 'нет-такой', brief.found, 'en'), /устарела/);
+});
+
+test('25 FL-06: период работы и круглое число — не телефон', () => {
+  for (const line of ['01.2019 - 03.2021 Lumen Pay', '2019-01 - 2021-03 Lumen Pay', '01/2019 - 03/2021 Lumen Pay', 'Processed 1 500 000 000 payments']) assert.equal(findContacts(line).phone, '', line);
+  for (const phone of ['8 (900) 123-45-67', '+374 55 000 000', '+1 500 000 0000', '374 55 012 345']) assert.equal(findContacts(`тел. ${phone}`).phone, phone);
+  assert.equal(findContacts('01.2019 - 03.2021 Lumen Pay\n+374 55 000 000').phone, '+374 55 000 000', 'телефон ниже периода находится');
 });
 
 test('25 FL-06: контакт вырезается по сути, а не по написанию — ник, цифры телефона, регистр', () => {

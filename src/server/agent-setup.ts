@@ -9,6 +9,7 @@ import {
 import type { AgentDeps } from './agent.ts';
 import { connectedSources } from './filters.ts';
 import { listProximityMap } from './profile.ts';
+import { resumeForModel } from './resume-file.ts';
 import { roleForAgent } from '../shared/role.ts';
 import { regionCountries } from '../shared/country-lists.ts';
 import { REGIONS } from '../shared/regions.ts';
@@ -92,7 +93,7 @@ const RESUME_LIMIT = 24_000;
 
 async function stepContext(deps: AgentDeps, step: AgentStep, settings: Settings): Promise<string[]> {
   const { db } = deps;
-  const resume = `<resume>\n${settings.profileText.trim().slice(0, RESUME_LIMIT) || 'резюме не загружено'}\n</resume>`;
+  const resume = `<resume>\n${resumeForModel(settings).text.slice(0, RESUME_LIMIT) || 'резюме не загружено'}\n</resume>`;
   const role = `<role>\n${JSON.stringify(roleForAgent(settings.role))}\n</role>`;
   const records = () =>
     `<records>\n${haveList(listProximityMap(db)).map((r) => `${r.n}. [${r.section}] ${r.entry.subject}${r.entry.evidence ? ` — ${r.entry.evidence}` : ''}`).join('\n') || 'записей нет'}\n</records>`;

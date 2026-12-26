@@ -90,7 +90,7 @@
   "typescript(no-unnecessary-type-assertion)": {
     "prototype/fake-claude.ts": 1,
     "prototype/server.ts": 1,
-    "src/server/agent.ts": 4,
+    "src/server/agent.ts": 3,
     "src/server/app.ts": 1,
     "src/server/filters.ts": 1,
     "src/server/profile.ts": 1,
@@ -146,7 +146,7 @@
     "prototype/fake-claude.ts": 6,
     "prototype/server.ts": 1,
     "src/server/agent-setup.ts": 2,
-    "src/server/agent.ts": 19,
+    "src/server/agent.ts": 16,
     "src/server/analysis/claude.ts": 3,
     "src/server/analysis/prefilter.ts": 2,
     "src/server/analysis/title-screen.ts": 4,

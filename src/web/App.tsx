@@ -281,7 +281,7 @@ function TopBar({ state, onChange, onAgent }: { state: AppState; onChange: () =>
         />
         дорабатывать очередь
       </label>
-      <label className="cap" title="Не больше N вакансий за 5-часовое окно; пусто — без ограничения">
+      <label className="cap" title="Не больше N вакансий на анализ за 5-часовое окно, повтор после ошибки считается ещё раз; пусто — без ограничения">
         не больше
         <input
           value={cap}
@@ -1485,7 +1485,7 @@ function SettingsForm({ settings, onSaved }: { settings: Settings; onSaved: () =
         />
       </label>
       <label className="wide">
-        Резюме — необязательно: опыт целиком в карте близости; если вставить, уйдёт агенту дополнением
+        Резюме — необязательно: опыт целиком в карте близости; если вставить, уйдёт агенту дополнением, контакты приложение уберёт само
         <textarea rows={6} value={draft.profileText} onChange={(e) => set('profileText', e.target.value)} />
       </label>
 

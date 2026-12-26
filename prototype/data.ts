@@ -1,7 +1,7 @@
 // Демо-данные макета (13): вымышленные вакансии, по которым видны все состояния интерфейса.
 // Разбор каждой — заранее заданный ответ подставного Claude (prototype/fake-claude.ts); сохраняется через настоящий воркер.
 import type { Verdict } from '../src/shared/types.ts';
-import { titleAllowed, type BankPlace } from '../src/server/resume-bank.ts';
+import { placeDates, titleAllowed, type BankPlace } from '../src/server/resume-bank.ts';
 
 export interface DemoRequirement {
   quote: string;
@@ -391,13 +391,6 @@ export const DEMO_NEXT: DemoVacancy[] = [
 export const ALL_DEMO = [...DEMO, ...DEMO_NEXT];
 
 /** Периоды мест на языке резюме — модель переводит их из заголовка места, демо-сборка берёт готовые. */
-const DEMO_DATES: Record<string, { en: string; ru: string }> = {
-  'Lumen Pay': { en: 'March 2024 — Present', ru: 'март 2024 — по настоящее время' },
-  Shopline: { en: 'June 2022 — February 2024', ru: 'июнь 2022 — февраль 2024' },
-  Brightsoft: { en: 'January 2020 — May 2022', ru: 'январь 2020 — май 2022' },
-  Webcraft: { en: 'September 2018 — December 2019', ru: 'сентябрь 2018 — декабрь 2019' },
-};
-
 /**
  * Резюме под вакансию (08 TP-3b): демо-сборка по банку пунктов из списка историй (19 RS-16) — первые пункты каждого места;
  * название — из вакансии в границах места (RS-07…RS-09).
@@ -412,7 +405,7 @@ export function demoResume(vacancyTitle: string, lang: 'en' | 'ru', bank: BankPl
       title: titleAllowed(wanted, place) ? wanted : (place.official ?? core),
       company: place.company,
       domain: place.domain?.[lang] ?? '',
-      dates: DEMO_DATES[place.company]?.[lang] ?? '',
+      dates: placeDates(place, lang),
       bullets: place.bullets.slice(0, take[i] ?? 1).map((b) => b[lang]),
     };
   });

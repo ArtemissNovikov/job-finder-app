@@ -6,6 +6,7 @@ import { getCard, saveMessage } from './applications.ts';
 import { getStoriesDoc, listProximityMap, renderProximityMap } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import { storiesOfResume } from './resume.ts';
+import { resumeForModel } from './resume-file.ts';
 
 const SCHEMA = {
   type: 'object',
@@ -144,7 +145,7 @@ export async function generateMessage(
     `<style>\n${readFileSync(stylePath, 'utf8')}\n</style>`,
     tagged('seeker_rules', settings.messageRules.map((r) => `- ${r}`).join('\n')),
     `<proximity_map>\n${renderProximityMap(entries)}\n</proximity_map>`,
-    tagged('resume', settings.profileText.trim() || readOptional(resumePath)),
+    tagged('resume', resumeForModel(settings, () => readOptional(resumePath)).text),
     tagged('stories', storiesText),
   ]
     .filter(Boolean)

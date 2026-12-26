@@ -10,6 +10,8 @@ export interface Parsed {
 
 interface Raw {
   speaker: string | null;
+  /** Говорящего назвал сам файл: меткой, полем или временем у имени, а не просто «Слово: …». */
+  marked: boolean;
   t: number | null;
   text: string;
 }
@@ -80,7 +82,7 @@ function fromJson(text: string): Raw[] | null {
     if (typeof time === 'number') t = time > 36_000 ? time / 1000 : time;
     else if (typeof time === 'string' && new RegExp(`^${TIME}$`).test(time.trim())) t = seconds(time.trim().replace(/[.,]\d+$/, ''));
     else if (typeof time === 'string' && time.trim() && !Number.isNaN(Number(time))) t = Number(time);
-    return { speaker: typeof speaker === 'string' ? cleanName(speaker) || null : null, t: t === null ? null : Math.round(t), text: body ?? '' };
+    return { speaker: typeof speaker === 'string' ? cleanName(speaker) || null : null, marked: true, t: t === null ? null : Math.round(t), text: body ?? '' };
   });
 }
 
@@ -103,7 +105,7 @@ function fromCues(text: string): Raw[] {
         body = named[2];
       }
     }
-    out.push({ speaker, t: start ? seconds(start[1]) : null, text: body });
+    out.push({ speaker, marked: voice !== null, t: start ? seconds(start[1]) : null, text: body });
   }
   return out;
 }
@@ -122,7 +124,7 @@ function fromLines(text: string): Raw[] {
   let blank = true;
   const known = new Set<string>();
   const open = (speaker: string | null, t: number | null, body: string) => {
-    current = { speaker: speaker ? cleanName(speaker) : null, t: t ?? pendingTime, text: body.trim() };
+    current = { speaker: speaker ? cleanName(speaker) : null, marked: t !== null, t: t ?? pendingTime, text: body.trim() };
     if (current.speaker) known.add(current.speaker);
     pendingTime = null;
     out.push(current);
@@ -147,16 +149,21 @@ function fromLines(text: string): Raw[] {
   return out;
 }
 
-/** Имя встретилось один раз среди настоящих говорящих — это «Note: …» в речи, а не говорящий: вернуть в прежнюю реплику. */
+/** «Важно: …» — слово из речи. Чего здесь нет, считается именем: лишний говорящий лучше имени, ушедшего модели (NFR-36). */
+const SPEECH = /^(?:note|important|question|answer|example|summary|p\.? ?s\.?|важно|вопрос|ответ|пример|например|кстати|примечание|внимание|итог|итого|плюс|минус|цель|задача|результат|проблема|решение|первое|второе|третье|во-первых|во-вторых|в-третьих)$/iu;
+const isSpeech = (label: string) => /^\p{Ll}/u.test(label) || SPEECH.test(label);
+
 function foldStray(turns: Raw[]): Raw[] {
   const count = new Map<string, number>();
   for (const t of turns) if (t.speaker) count.set(t.speaker, (count.get(t.speaker) ?? 0) + 1);
-  const real = [...count.values()].filter((n) => n >= 3).length;
-  if (real < 2) return turns;
+  const real = new Set([...count].filter(([, n]) => n >= 3).map(([name]) => name));
+  if (real.size < 2) return turns;
+  const realMarked = turns.every((t) => t.marked || !t.speaker || !real.has(t.speaker));
+  const fromSpeech = (t: Raw, label: string) => !t.marked && ((realMarked && t.t === null) || isSpeech(label));
   const out: Raw[] = [];
   for (const t of turns) {
     const prev = out.at(-1);
-    if (t.speaker && count.get(t.speaker) === 1 && prev) prev.text = `${prev.text} ${t.speaker}: ${t.text}`.trim();
+    if (t.speaker && count.get(t.speaker) === 1 && fromSpeech(t, t.speaker) && prev) prev.text = `${prev.text} ${t.speaker}: ${t.text}`.trim();
     else out.push({ ...t });
   }
   return out;
@@ -196,7 +203,7 @@ export function parseTranscript(input: string): Parsed {
   for (const r of raw) if (r.speaker) count.set(r.speaker, (count.get(r.speaker) ?? 0) + 1);
   const diarized = [...count.values()].filter((n) => n >= 2).length >= 2;
 
-  let merged: Raw[] = [];
+  let merged: Omit<Raw, 'marked'>[] = [];
   if (diarized) {
     // Подряд идущие куски одного говорящего — одна реплика (субтитры режут речь по строкам).
     let speaker: string | null = null;

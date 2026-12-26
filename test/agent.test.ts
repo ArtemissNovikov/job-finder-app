@@ -345,6 +345,35 @@ test('ADR 0012, дополнение 2026-11-09: пункты резюме у и
   assert.equal(lumen.official, null, 'отмена убирает описание места');
 });
 
+test('19 RS-09: период места агент записывает по «да»; непонятный — отклоняется, прежний не теряется, отмена возвращает', async () => {
+  const ctx = setup();
+  const place = { company: 'Lumen Pay', official: 'Business Analyst', domain_en: 'payments', domain_ru: 'платежи', functions: 'Анализ', banned: 'PM' };
+  setStoriesDoc(ctx.db, getStoriesDoc(ctx.db).replace(/^## Lumen Pay.*$/m, '## Lumen Pay'));
+  const { deps } = fakeAgent(ctx, [
+    { reply: 'Предлагаю.', actions: [action('propose', 'place_set', place), action('propose', 'place_set', { ...place, period: 'пару лет назад' })] },
+    { reply: 'Предлагаю.', actions: [action('propose', 'place_set', { ...place, period: 'март 2024 — сейчас' })] },
+    { reply: 'Предлагаю.', actions: [action('propose', 'place_set', { company: 'Lumen Pay', functions: 'Анализ, продукт' })] },
+  ]);
+  const ask = async (text: string) => (await agent.sendMessage(deps, null, text)).conversation.messages.at(-1)!;
+  const period = () => parseBank(getStoriesDoc(ctx.db))[0].period;
+
+  const refused = await ask('Опиши место');
+  assert.equal(refused.proposals.length, 0);
+  assert.match(refused.errors.join('\n'), /период/);
+  assert.equal(refused.errors.length, 2, 'и без периода, и с непонятным');
+
+  assert.match((await ask('март 2024 — сейчас')).proposals[0].detail, /март 2024 — сейчас/, 'человек видит, какой период записывает');
+  const first = (await ask('Да.')).applied[0];
+  assert.equal(period(), 'март 2024 — сейчас');
+  await ask('Ещё был продукт');
+  const second = (await ask('Да.')).applied[0];
+  assert.equal(period(), 'март 2024 — сейчас', 'правка других полей период сохраняет');
+
+  await agent.undoEdit(deps, second.editId!);
+  await agent.undoEdit(deps, first.editId!);
+  assert.equal(period(), '');
+});
+
 test('выгрузка карты: текст файла сохраняется, строки таблиц — из базы', () => {
   const ctx = setup();
   assert.equal(renderMapMarkdown(MAP, listProximityMap(ctx.db)), MAP, 'без правок файл не меняется');

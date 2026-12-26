@@ -206,6 +206,110 @@ test('LM-04: потолок N за окно', async () => {
   assert.equal(repo.getWorkerState(db).pause?.reason, 'cap');
 });
 
+const failed = (more: object = {}): AnalysisOutcome => ({ kind: 'error', message: 'модель ответила не по схеме', ...more });
+const many = (count: number, outcome: () => AnalysisOutcome) => Array.from({ length: count }, outcome);
+
+function queueOf(count: number, cap: number | null) {
+  const db = freshDb();
+  for (let i = 0; i < count; i++) ingest(db, 'demo', vacancy(String(i), `${i} ${LONG}`, `Co${i}`));
+  repo.updateSettings(db, { perWindowCap: cap });
+  return db;
+}
+
+test('LM-04: потолок держит и при ошибках — считаются обращения к модели, а не удачные анализы', async () => {
+  const db = queueOf(6, 1);
+  const analyzer = scripted(many(50, failed));
+  const worker = makeWorker(db, analyzer);
+  await drain(worker, 40);
+  assert.equal(analyzer.calls, 1, 'было 18: шесть вакансий по три попытки');
+  assert.equal(repo.getWorkerState(db).pause?.reason, 'cap');
+  assert.equal(repo.countJobs(db).pending, 6, 'очередь цела');
+
+  worker.resume();
+  worker.stop();
+  await drain(worker, 40);
+  assert.equal(analyzer.calls, 2, '«Продолжить» разрешает ещё столько же');
+  assert.equal(repo.getWorkerState(db).pause?.reason, 'cap');
+});
+
+test('LM-04: несколько анализов сразу потолок не перешагивают', async () => {
+  const db = queueOf(8, 3);
+  repo.updateSettings(db, { concurrency: 5 });
+  const analyzer = scripted(many(50, failed));
+  await drain(makeWorker(db, analyzer), 40);
+  assert.equal(analyzer.calls, 3);
+});
+
+test('LM-04: вакансия на отсеве уже держит место, законченный анализ его освобождает', async () => {
+  const db = queueOf(8, 4);
+  repo.updateSettings(db, { concurrency: 2 });
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+  const waiting: (() => void)[] = [];
+  let calls = 0;
+  const worker = new Worker(db, {
+    analyzer: { name: 'slow', analyze: () => new Promise((resolve) => { calls++; waiting.push(() => resolve(failed())); }) },
+    retryDelayMs: () => 60_000, sourceFlags: { demo: { prefilter: true } },
+    prefilter: { check: async () => { await tick(); return { kind: 'ok', stop: false, factor: null, quote: null, reason: '', model: 'haiku', durationMs: 1 }; } },
+  });
+  worker.stop();
+  const pass = async () => { for (let i = 0; i < 5; i++) { worker.step(); await tick(); await tick(); } };
+  await pass();
+  waiting.shift()?.();
+  await pass();
+  assert.equal(calls, 3, 'первая — одна, затем две сразу');
+  waiting.shift()?.();
+  await pass();
+  assert.equal(calls, 4, 'вторая ещё идёт, но последнее место потолка свободно');
+
+  const wide = queueOf(8, 3);
+  repo.updateSettings(wide, { concurrency: 5 });
+  let analyzed = 0;
+  const hurried = new Worker(wide, {
+    analyzer: { name: 'fast', analyze: async () => { analyzed++; return failed(); } },
+    retryDelayMs: () => 60_000, sourceFlags: { demo: { prefilter: true } },
+    prefilter: { check: async () => { await tick(); await tick(); return { kind: 'ok', stop: false, factor: null, quote: null, reason: '', model: 'haiku', durationMs: 1 }; } },
+  });
+  hurried.stop();
+  for (let round = 0; round < 2; round++) {
+    for (let i = 0; i < 40; i++) {
+      hurried.step();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    while (hurried.inFlight) await tick();
+  }
+  assert.equal(analyzed, 3, 'пока идёт отсев, лишние вакансии не берутся');
+});
+
+test('LM-04: закрытое посреди анализа приложение не забывает отправленное', async () => {
+  const db = queueOf(3, 2);
+  const worker = makeWorker(db, { name: 'silent', analyze: () => new Promise(() => undefined) });
+  worker.step();
+  await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.equal(repo.getWorkerState(db).windowCount, 1);
+});
+
+test('LM-04: не считается то, на что лимит не потрачен', async () => {
+  for (const [what, outcome] of [
+    ['ошибка до обращения к модели', failed({ unspent: true })],
+    ['лимит исчерпан', { kind: 'limit', resetAt: null, message: 'limit' }],
+  ] satisfies [string, AnalysisOutcome][]) {
+    const db = queueOf(1, 5);
+    const worker = makeWorker(db, scripted([outcome]));
+    await drain(worker, 1);
+    assert.equal(repo.getWorkerState(db).windowCount, 0, what);
+  }
+
+  const db = queueOf(3, 1);
+  const analyzer = scripted([]);
+  const worker = new Worker(db, {
+    analyzer, retryDelayMs: () => 0, sourceFlags: { demo: { prefilter: true } },
+    prefilter: { check: async (input) => ({ kind: 'ok', stop: !input.description.startsWith('2'), factor: 'language', quote: 'BPMN', reason: 'язык', model: 'haiku', durationMs: 1 }) },
+  });
+  worker.stop();
+  await drain(worker, 40);
+  assert.deepEqual([analyzer.calls, repo.countJobs(db).pending], [1, 0], 'отсев дешёвой моделью потолок не тратит');
+});
+
 test('NFR-06: зависшее задание после перезапуска возвращается в очередь', () => {
   const db = freshDb();
   ingest(db, 'demo', vacancy('1', LONG));
@@ -387,7 +491,7 @@ test('ADR 0004, пересмотр: в промпт уходит только п
   assert.ok(memo!.length < rules.length, 'в промпт уходит блок памятки, а не файл целиком');
   assert.doesNotMatch(memo!, /TR-01|SR-0|LR-0/, 'правил фильтров в памятке нет');
   assert.equal(extractMemo('без маркеров'), null);
-  const prompt = buildSystemPrompt(memo!, '- Kafka [инструмент] — есть', '');
+  const prompt = buildSystemPrompt(memo!, '- Kafka [инструмент] — есть', null);
   assert.match(prompt, /<memo>[\s\S]*<\/memo>/);
   assert.doesNotMatch(prompt, /<rules>|<resume>/);
 });

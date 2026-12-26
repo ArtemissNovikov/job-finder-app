@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { ResumeLang } from '../shared/resume.ts';
 import type { ResumeContacts } from '../shared/setup.ts';
+import type { Settings } from '../shared/types.ts';
 
 // Резюме файлом при первичной настройке (08 ON-04, NFR-35): текст достаёт приложение, без модели; контакты находит
 // регулярными выражениями, человек их проверяет, подтверждённое вырезается из текста до отправки агенту.
@@ -155,6 +156,9 @@ function zipEntry(zip: Buffer, name: string): Buffer | null {
 
 const SECTION_WORDS = /^(resume|cv|curriculum vitae|summary|profile|experience|резюме|о себе|опыт работы|контакты)$/i;
 
+/** «01.2019 - 03.2021», «2019-01 - 2021-03», «1 500 000 000»: период работы или круглое число. */
+const NOT_PHONE = /^(?:(?:0?[1-9]|1[0-2])[./-])?(?:19|20)\d{2}(?:[./-](?:0?[1-9]|1[0-2]))?\s*[–-]|^\d{1,3}(?: \d{3})* 000 000$/;
+
 export function findContacts(text: string): FoundContacts {
   const email = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(text)?.[0] ?? '';
   const linkedin = /(?:https?:\/\/)?(?:[\w-]+\.)?linkedin\.com\/in\/[\w%-]+\/?/i.exec(text)?.[0] ?? '';
@@ -165,6 +169,7 @@ export function findContacts(text: string): FoundContacts {
     '';
   let phone = '';
   for (const m of text.matchAll(/\+?\d[\d\s().\-–]{7,}\d/g)) {
+    if (NOT_PHONE.test(m[0].trim())) continue;
     const digits = m[0].replace(/\D/g, '');
     // Годы работы («2019 — 2023») — не телефон: у телефона 9–15 цифр и не только годы.
     if (digits.length >= 9 && digits.length <= 15 && !/^(19|20)\d{2}\s*[–-]\s*(19|20)\d{2}$/.test(m[0].trim())) {
@@ -246,4 +251,32 @@ export function stripContacts(text: string, sets: Partial<FoundContacts>[]): str
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+const stripped: unique symbol = Symbol('stripped');
+
+/** Текст резюме без контактов — только такой уходит модели (NFR-35). Создаётся только здесь: символ наружу не отдаётся. */
+export interface ContactFree {
+  readonly [stripped]: true;
+  readonly text: string;
+}
+
+const MAX_CONTACTS = 20;
+
+/** Вырезает известные контакты и всё, что похоже на почту, телефон, LinkedIn или Telegram. */
+export function withoutContacts(text: string, known: (Partial<FoundContacts> | null)[]): ContactFree {
+  let out = stripContacts(text, known.filter((set) => set !== null));
+  for (let i = 0; i < MAX_CONTACTS; i++) {
+    const next = stripContacts(out, [{ ...findContacts(out), name: '' }]);
+    if (next === out) break;
+    out = next;
+  }
+  return { [stripped]: true, text: out };
+}
+
+export function resumeForModel({ profileText, resumeHeaders, resumeFile }: Pick<Settings, 'profileText' | 'resumeHeaders' | 'resumeFile'>, fallback: () => string = () => ''): ContactFree {
+  const text = profileText.trim() || fallback();
+  // Загруженное файлом человек уже проверил: первая строка с большой буквы там — должность, а не имя.
+  const name = resumeFile ? '' : findContacts(text).name;
+  return withoutContacts(text, [resumeHeaders.en, resumeHeaders.ru, { name }]);
 }

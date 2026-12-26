@@ -63,6 +63,24 @@
       }
     },
     {
+      "files": ["src/server/**"],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          { "property": "profileText", "message": "текст резюме для модели — только resumeForModel из resume-file.ts (NFR-35)" },
+          { "property": "resumeHeaders", "message": "шапка резюме в модель не уходит (NFR-35): нужна резюме, загрузке или разбору интервью — добавьте файл в исключения осознанно" }
+        ]
+      }
+    },
+    {
+      "files": ["src/server/resume.ts", "src/server/interview-review.ts", "src/server/setup.ts"],
+      "rules": { "no-restricted-properties": ["error", { "property": "profileText", "message": "текст резюме для модели — только resumeForModel из resume-file.ts (NFR-35)" }] }
+    },
+    {
+      "files": ["src/server/settings.ts", "src/server/resume-file.ts", "src/server/resume-upload.ts"],
+      "rules": { "no-restricted-properties": "off" }
+    },
+    {
       "files": ["src/server/db.ts"],
       "rules": {
         "no-restricted-imports": [

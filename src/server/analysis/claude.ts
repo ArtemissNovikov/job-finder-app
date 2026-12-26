@@ -6,9 +6,11 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { Assessment, MapProposal, Reason, ReasonLevel, VacancyFacts } from '../../shared/types.ts';
 import { verdictOf } from '../../shared/types.ts';
-import type { Analyzer, AnalysisInput, AnalysisOutcome, AnalysisVersions } from './types.ts';
+import type { Analyzer, AnalysisInput, AnalysisOutcome, AnalysisVersions, CallError } from './types.ts';
 import type { Db } from '../db.ts';
 import { hashText, listProximityMap, renderProximityMap } from '../profile.ts';
+import { resumeForModel } from '../resume-file.ts';
+import type { ContactFree } from '../resume-file.ts';
 import { parseUsage } from '../usage.ts';
 import type { CallKind, CallRecord } from '../usage.ts';
 
@@ -127,9 +129,9 @@ export function buildArgs(
   ];
 }
 
-export function buildSystemPrompt(memo: string, map: string, resume: string): string {
+export function buildSystemPrompt(memo: string, map: string, resume: ContactFree | null): string {
   const parts = [INSTRUCTIONS, `<memo>\n${memo}\n</memo>`, `<proximity_map>\n${map}\n</proximity_map>`];
-  if (resume.trim()) parts.push(`<resume>\n${resume.trim()}\n</resume>`);
+  if (resume?.text) parts.push(`<resume>\n${resume.text}\n</resume>`);
   return parts.join('\n\n');
 }
 
@@ -177,7 +179,7 @@ function levelOf(r: RawRequirement): ReasonLevel {
 export type RunResult =
   | { kind: 'ok'; stdout: string }
   | { kind: 'limit'; resetAt: Date | null; message: string }
-  | { kind: 'error'; message: string };
+  | CallError;
 
 let callRecorder: ((call: CallRecord) => void) | null = null;
 export function setCallRecorder(recorder: ((call: CallRecord) => void) | null): void {
@@ -263,7 +265,7 @@ export function runClaude(options: {
     child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
     child.on('error', (error) => {
       clearTimeout(timer);
-      resolve({ kind: 'error', message: `не удалось запустить claude: ${error.message}` });
+      resolve({ kind: 'error', message: `не удалось запустить claude: ${error.message}`, unspent: true });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
@@ -302,10 +304,10 @@ export function streamResult(stdout: string): string {
 export type StructuredResult =
   | { kind: 'ok'; output: unknown }
   | { kind: 'limit'; resetAt: Date | null; message: string }
-  | { kind: 'error'; message: string };
+  | CallError;
 
 export function readStructured(stdout: string): StructuredResult {
-  let payload: { is_error?: boolean; result?: string; structured_output?: unknown };
+  let payload: { is_error?: boolean; result?: string; structured_output?: unknown; total_cost_usd?: number };
   try {
     payload = JSON.parse(stdout);
   } catch {
@@ -316,7 +318,8 @@ export function readStructured(stdout: string): StructuredResult {
   const resultText = String(payload.result ?? '');
   if (payload.is_error) {
     if (LIMIT_PATTERN.test(resultText)) return { kind: 'limit', resetAt: parseResetTime(resultText), message: resultText };
-    return { kind: 'error', message: resultText || 'CLI вернул ошибку' };
+    const message = resultText || 'CLI вернул ошибку';
+    return payload.total_cost_usd === 0 ? { kind: 'error', message, unspent: true } : { kind: 'error', message };
   }
   if (payload.structured_output === undefined) return { kind: 'error', message: 'нет structured_output по схеме' };
   return { kind: 'ok', output: payload.structured_output };
@@ -414,23 +417,23 @@ export function createClaudeAnalyzer(options: ClaudeAnalyzerOptions): Analyzer {
     analyze(input, settings) {
       const entries = listProximityMap(db);
       if (entries.length === 0) {
-        return Promise.resolve({ kind: 'error', message: 'карта близости пуста — дополните её в разговоре с агентом (Настройки → Профиль)' });
+        return Promise.resolve({ kind: 'error', unspent: true, message: 'карта близости пуста — дополните её в разговоре с агентом (Настройки → Профиль)' });
       }
       let rules: string;
       try {
         rules = readFileSync(rulesPath, 'utf8');
       } catch (error) {
-        return Promise.resolve({ kind: 'error', message: `не прочитаны правила rules/vacancy.md: ${(error as Error).message}` });
+        return Promise.resolve({ kind: 'error', unspent: true, message: `не прочитаны правила rules/vacancy.md: ${(error as Error).message}` });
       }
       const memo = extractMemo(rules);
-      if (!memo) return Promise.resolve({ kind: 'error', message: 'в rules/vacancy.md не найдена памятка анализа' });
+      if (!memo) return Promise.resolve({ kind: 'error', unspent: true, message: 'в rules/vacancy.md не найдена памятка анализа' });
       const conditionsBlock = extractConditionsBlock(rules);
-      if (!conditionsBlock) return Promise.resolve({ kind: 'error', message: 'в rules/vacancy.md не найден блок условий (06 CN-03)' });
+      if (!conditionsBlock) return Promise.resolve({ kind: 'error', unspent: true, message: 'в rules/vacancy.md не найден блок условий (06 CN-03)' });
       const map = renderProximityMap(entries, true);
       const mapSubjects = entries.map((e) => e.subject);
       // 06 CN-03, RL-03: блок условий — тот же, что у отсева; условия и роль соискателя — из настроек профиля.
       const filled = withRole(withConditions(memo, settings.conditions, conditionsBlock), settings.role);
-      const systemPrompt = buildSystemPrompt(filled, map, settings.profileText);
+      const systemPrompt = buildSystemPrompt(filled, map, resumeForModel(settings));
       const versions: AnalysisVersions = {
         promptHash: hashText(INSTRUCTIONS + JSON.stringify(SCHEMA)),
         rulesHash: hashText(filled),

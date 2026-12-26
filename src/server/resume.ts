@@ -8,7 +8,8 @@ import { getCard, ActionError } from './applications.ts';
 import * as repo from './repo.ts';
 import { getStoriesDoc, hashText, listProximityMap } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
-import { applyBank, bankMissing, experienceBlock, parseBank } from './resume-bank.ts';
+import { applyBank, bankMissing, experienceBlock, parseBank, placeDates } from './resume-bank.ts';
+import type { ChosenPlace } from './resume-bank.ts';
 import type { AnalysisOutcome } from './analysis/types.ts';
 
 // Резюме под вакансию (08 TP-3b, 19, ADR 0015): одно резюме на вакансию — на языке вакансии (RV-03),
@@ -201,8 +202,8 @@ const SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['title', 'company', 'domain', 'dates', 'bullets'],
-        properties: { title: { type: 'string' }, company: { type: 'string' }, domain: { type: 'string' }, dates: { type: 'string' }, bullets: { type: 'array', items: { type: 'string' } } },
+        required: ['title', 'company', 'domain', 'bullets'],
+        properties: { title: { type: 'string' }, company: { type: 'string' }, domain: { type: 'string' }, bullets: { type: 'array', items: { type: 'string' } } },
       },
     },
     skills: {
@@ -218,7 +219,7 @@ const SCHEMA = {
 };
 
 const instructions = (summaryMax: number, skillGroups: string[]) => `Ты собираешь резюме соискателя под вакансию по правилам документа 19. Резюме собирается, а не пишется: названия должностей, пункты опыта и навыки ты выбираешь и упорядочиваешь из данных соискателя; новый текст пишешь только в сводке (summary).
-- Места работы — все разделы «## Компания · роль · период» из <stories>, в том же порядке; company — компания из заголовка; dates — период из заголовка на языке резюме («October 2025 — Present» / «октябрь 2025 — по настоящее время»).
+- Места работы — все разделы «## Компания · роль · период» из <stories>, в том же порядке; company — компания из заголовка. Даты мест ставит приложение — в ответе их нет.
 - title — название позиции из вакансии без грейда и домена вакансии, если на этом месте соискатель выполнял эту функцию (строка «Для резюме — функции»); иначе ближайшее из его функций там. Названия из «не ставится» не ставь; грейд — только из строки «грейд», «—» — без грейда.
 - domain — из строки «домен (EN / RU)» места, на языке резюме.
 - bullets — пункты из поля «Пункты резюме» историй этого места: текст после «EN:» или «RU:» на языке резюме, дословно, без номера. Пункт с «Только с: N» бери только вместе с пунктом N той же истории. Сверху — закрывающие главные требования вакансии; пункты одной истории — в порядке номеров; число у места — по релевантности вакансии, 2–5; у каждого места — хотя бы один. Пункты разных мест не смешивай.
@@ -276,7 +277,7 @@ export async function buildResume(
     if (result.kind !== 'ok') return fail(db, vacancyId, lang, result);
     const read = readStructured(result.stdout);
     if (read.kind !== 'ok') return fail(db, vacancyId, lang, read);
-    const raw = read.output as Omit<ResumeDoc, 'languages' | 'education'>;
+    const raw = read.output as Omit<ResumeDoc, 'languages' | 'education' | 'places'> & { places: ChosenPlace[] };
     const out = raw?.summary?.trim() && Array.isArray(raw.places) ? applyBank(raw, parseBank(getStoriesDoc(db)), lang) : null;
     if (!out?.places.length) return fail(db, vacancyId, lang, { kind: 'error', message: 'пустой ответ сборки резюме' });
     saveDraft(db, vacancyId, lang, withFixed(out, lang, settings));
@@ -300,7 +301,7 @@ export function bankPreview(db: Db): { doc: ResumeDoc; header: ResumeHeader | nu
     title: p.official ?? '',
     company: p.company,
     domain: p.domain?.[lang] ?? '',
-    dates: p.period,
+    dates: placeDates(p, lang),
     bullets: p.bullets.slice(0, 4).map((b) => b[lang] || b.en || b.ru).filter(Boolean),
   }));
   const have = listProximityMap(db).filter((e) => e.level === 'have');

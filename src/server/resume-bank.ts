@@ -1,3 +1,4 @@
+import { RESUME_LABEL } from '../shared/resume.ts';
 import type { ResumeDoc, ResumeLang, ResumePlace } from '../shared/resume.ts';
 
 export interface BankBullet {
@@ -31,6 +32,7 @@ export const MAX_BULLET_CHARS = 440;
 
 const OFFICIAL_LINE = /^- \*\*Для резюме — официально:\*\*\s*(.*?)\s*·\s*\*\*грейд:\*\*\s*(.*?)\s*·\s*\*\*домен \(EN \/ RU\):\*\*\s*(.*)$/m;
 const FUNCTIONS_LINE = /^- \*\*Для резюме — функции:\*\*\s*(.*?)\s*·\s*\*\*не ставится:\*\*\s*(.*)$/m;
+const PERIOD_LINE = /^- \*\*Для резюме — период:\*\*\s*(.*?)\s*$/m;
 const BULLETS_HEAD = '- **Пункты резюме:**';
 
 export function parseBullets(block: string): BulletInput[] {
@@ -92,7 +94,7 @@ export function parseBank(doc: string): BankPlace[] {
     const head = heading.split(' · ').map((x) => x.trim());
     places.push({
       company: head[0],
-      period: head.at(-1) ?? '',
+      period: PERIOD_LINE.exec(parts[0])?.[1] ?? (head.length > 1 ? (head.at(-1) ?? '') : ''),
       official: official?.[1] || null,
       grade: !official || official[2].startsWith('—') ? null : official[2],
       domain: domainEn && domainRu ? { en: domainEn, ru: domainRu } : null,
@@ -104,23 +106,55 @@ export function parseBank(doc: string): BankPlace[] {
   return places;
 }
 
-const MONTHS = ['январ', 'феврал', 'март', 'апрел', 'ма', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр'];
+const MONTHS: Record<ResumeLang, string[]> = {
+  en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+  ru: ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'],
+};
+/** Первые три буквы месяца; «мая» и «мае» — тоже май. */
+const MONTH_START = [/^(jan|янв)/, /^(feb|фев)/, /^(mar|мар)/, /^(apr|апр)/, /^(may|ма[йяе])/, /^(jun|июн)/, /^(jul|июл)/, /^(aug|авг)/, /^(sep|сен)/, /^(oct|окт)/, /^(nov|ноя)/, /^(dec|дек)/];
 
-function monthIndex(text: string, now: Date): number | null {
-  if (/сейчас|настоящ/i.test(text)) return now.getFullYear() * 12 + now.getMonth();
-  const m = /([а-яё]+)\s+(\d{4})/i.exec(text);
-  if (!m) return null;
-  const word = m[1].toLowerCase();
-  // «ма» — май и мая; «март» проверяется раньше.
-  const month = MONTHS.findIndex((root) => (root === 'ма' ? /^ма[йя]$/.test(word) : word.startsWith(root)));
-  return month < 0 ? null : Number(m[2]) * 12 + month;
+type Point = 'now' | { year: number; month: number | null };
+
+function readPoint(text: string): Point | null {
+  if (/сейчас|настоящ|н\. ?в\.|present|current|\bnow\b/i.test(text)) return 'now';
+  const year = Number(/(?<!\d)(?:19|20)\d{2}(?!\d)/.exec(text)?.[0]);
+  if (!year) return null;
+  const digits = Number(/(?<!\d)(\d{1,2})[./]\d{4}/.exec(text)?.[1]);
+  if (digits) return digits <= 12 ? { year, month: digits - 1 } : null;
+  const words: string[] = text.toLowerCase().match(/\p{L}{3,}/gu) ?? [];
+  const month = MONTH_START.findIndex((start) => words.some((word) => start.test(word)));
+  return { year, month: month < 0 ? null : month };
+}
+
+interface Period {
+  from: Point;
+  to: Point;
+}
+
+/** «март 2024 — сейчас», «2018-2019», «03.2018 — 11.2019», «2024». Не читается — null: даты никто не сочиняет (19 RS-09). */
+export function readPeriod(text: string): Period | null {
+  const points = text.split(/\s*[—–]\s*|\s+-\s+|(?<=\d{4})-(?=\d)/).map(readPoint);
+  const [from, to = from] = points;
+  return from && to && from !== 'now' && points.length <= 2 ? { from, to } : null;
+}
+
+function datesIn({ from, to }: Period, lang: ResumeLang): string {
+  const say = (point: Point) => (point === 'now' ? RESUME_LABEL[lang].present : point.month === null ? String(point.year) : `${MONTHS[lang][point.month]} ${point.year}`);
+  return say(from) === say(to) ? say(from) : `${say(from)} — ${say(to)}`;
+}
+
+export function placeDates(place: Pick<BankPlace, 'period'>, lang: ResumeLang): string {
+  const period = readPeriod(place.period);
+  return period ? datesIn(period, lang) : '';
 }
 
 export function monthsOf(period: string, now = new Date()): number | null {
-  const [from, to] = period.split(/\s+[—–-]\s+/);
-  const a = from ? monthIndex(from, now) : null;
-  const b = to ? monthIndex(to, now) : null;
-  return a === null || b === null || b < a ? null : b - a;
+  const read = readPeriod(period);
+  if (!read) return null;
+  const index = (point: Point) => (point === 'now' ? now.getFullYear() * 12 + now.getMonth() : point.month === null ? null : point.year * 12 + point.month);
+  const from = index(read.from);
+  const to = index(read.to);
+  return from === null || to === null || to < from ? null : to - from;
 }
 
 const plural = (n: number, one: string, few: string, many: string) =>
@@ -142,6 +176,8 @@ export function experienceBlock(bank: BankPlace[], now = new Date()): string {
 export function bankMissing(bank: BankPlace[]): string[] {
   if (!bank.length) return ['места работы в списке историй'];
   const out: string[] = [];
+  const undated = bank.filter((p) => !readPeriod(p.period)).map((p) => p.company);
+  if (undated.length) out.push(`период работы: ${undated.join(', ')}`);
   const undescribed = bank.filter((p) => !p.official || !p.domain || !p.functions || !p.banned).map((p) => p.company);
   if (undescribed.length) out.push(`описание места работы для резюме: ${undescribed.join(', ')}`);
   const empty = bank.filter((p) => !p.bullets.length).map((p) => p.company);
@@ -149,12 +185,15 @@ export function bankMissing(bank: BankPlace[]): string[] {
   return out;
 }
 
-export function renderPlaceLines(p: Pick<BankPlace, 'official' | 'grade' | 'domain' | 'functions' | 'banned'>): string[] {
+export function renderPlaceLines(p: Pick<BankPlace, 'official' | 'grade' | 'domain' | 'functions' | 'banned'>, period: string | null): string[] {
   return [
+    ...(period ? [`- **Для резюме — период:** ${period}`] : []),
     `- **Для резюме — официально:** ${p.official} · **грейд:** ${p.grade ?? '—'} · **домен (EN / RU):** ${p.domain?.en} / ${p.domain?.ru}`,
     `- **Для резюме — функции:** ${p.functions} · **не ставится:** ${p.banned}`,
   ];
 }
+
+const isPlaceLine = (line: string) => [PERIOD_LINE, OFFICIAL_LINE, FUNCTIONS_LINE].some((kind) => kind.test(line));
 
 function placeHeading(doc: string, company: string): RegExpExecArray | null {
   const wanted = company.trim().toLowerCase();
@@ -169,7 +208,7 @@ export function placeLines(doc: string, company: string): string[] | null {
   if (!head) return null;
   const from = head.index + head[0].length;
   const intro = doc.slice(from).split(/^(### |## |---)/m)[0];
-  return intro.split('\n').filter((l) => OFFICIAL_LINE.test(l) || FUNCTIONS_LINE.test(l));
+  return intro.split('\n').filter(isPlaceLine);
 }
 
 export function replacePlaceLines(doc: string, company: string, lines: string[]): string {
@@ -181,7 +220,7 @@ export function replacePlaceLines(doc: string, company: string, lines: string[])
   const intro = tail
     .slice(0, introEnd)
     .split('\n')
-    .filter((l) => !OFFICIAL_LINE.test(l) && !FUNCTIONS_LINE.test(l))
+    .filter((l) => !isPlaceLine(l))
     .join('\n')
     .replace(/^\n+/, '');
   const block = lines.length ? `\n\n${lines.join('\n')}\n\n` : '\n\n';
@@ -226,18 +265,21 @@ function placeBullets(chosen: string[], place: BankPlace, lang: ResumeLang): str
   return ordered.map((b) => b[lang]);
 }
 
+/** Место работы, каким его выбрала модель. Дат здесь нет: их ставит приложение (19 RS-09). */
+export type ChosenPlace = Omit<ResumePlace, 'dates'>;
+
 /**
  * RS-01: в резюме — только банк. Места — из банка и в его порядке; домен — из описания места (RS-10);
  * название вне границ — официальное (RS-08, RS-09); требование, закрытое убранным пунктом, — «Нет пункта под».
  */
-export function applyBank<T extends Pick<ResumeDoc, 'places' | 'coverage'>>(doc: T, bank: BankPlace[], lang: ResumeLang): T {
+export function applyBank<T extends Pick<ResumeDoc, 'coverage'> & { places: ChosenPlace[] }>(doc: T, bank: BankPlace[], lang: ResumeLang): Omit<T, 'places'> & Pick<ResumeDoc, 'places'> {
   const places: ResumePlace[] = [];
   for (const place of bank) {
     const out = doc.places.find((p) => p.company.trim().toLowerCase() === place.company.toLowerCase());
     if (!out) continue;
     places.push({
-      ...out,
       company: place.company,
+      dates: placeDates(place, lang),
       title: place.official && !titleAllowed(out.title, place) ? place.official : out.title,
       domain: place.domain?.[lang] ?? out.domain,
       bullets: placeBullets(out.bullets, place, lang),

@@ -6,7 +6,7 @@ import * as repo from './repo.ts';
 import { HEADER_FIELDS } from '../shared/resume.ts';
 import type { ResumeHeader, ResumeLang } from '../shared/resume.ts';
 import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
-import { MAX_RESUME_CHARS, extractResume, findContacts, resumeLang, stripContacts } from './resume-file.ts';
+import { MAX_RESUME_CHARS, extractResume, findContacts, resumeLang, withoutContacts } from './resume-file.ts';
 import type { PdfLine, ResumeKind } from './resume-file.ts';
 import { ActionError } from './applications.ts';
 
@@ -110,7 +110,7 @@ export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: Resu
   const empty = Object.fromEntries(HEADER_FIELDS.map((k) => [k, ''])) as unknown as ResumeHeader;
   const current = settings.resumeHeaders?.[lang] ?? empty;
   const filled = Object.fromEntries(Object.entries(clean).filter(([, v]) => v)) as Partial<ResumeHeader>;
-  const text = stripContacts(upload.text, [clean, { ...contacts }, upload.found]);
+  const { text } = withoutContacts(upload.text, [clean, contacts, upload.found, settings.resumeHeaders.en, settings.resumeHeaders.ru]);
   writeFileSync(upload.path, upload.bytes);
   const contactsManual = (Object.keys(clean) as (keyof ResumeContacts)[]).filter((k) => clean[k] && !same(clean[k], k === 'linkedin' ? shortLink(upload.found[k]) : upload.found[k]));
   repo.updateSettings(db, {
@@ -120,5 +120,5 @@ export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: Resu
     contactsManual,
   });
   upload.confirmed = clean;
-  return { upload, message: `Моё резюме — файл «${upload.fileName}», контакты убраны приложением:\n\n${text}`, text };
+  return { upload, message: `Моё резюме из файла, контакты убраны приложением:\n\n${text}`, text };
 }

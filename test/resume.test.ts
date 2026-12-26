@@ -252,6 +252,56 @@ test('08 RV-13: письмо берёт истории резюме первым
   assert.deepEqual(resume.storiesOfResume(db, id), ['PR-02', 'PR-01'], 'в порядке резюме; правленный вручную пункт истории не даёт');
 });
 
+test('19 RS-09: даты мест — из периода в историях, на языке резюме, что бы ни ответила модель', async () => {
+  for (const [lang, dates] of [['en', 'March 2024 — Present'], ['ru', 'март 2024 — по настоящее время']] as const) {
+    const { db, id } = setup();
+    repo.updateSettings(db, { resumeHeaders: fixed.resumeHeaders });
+    let asked = '';
+    const built = await resume.buildResume(
+      {
+        db, sandboxDir: mkdtempSync(join(tmpdir(), 'jf-res-')),
+        run: async (options) => {
+          asked = `${options.systemPrompt}\n${JSON.stringify(options.schema)}`;
+          return { kind: 'ok', stdout: JSON.stringify({ structured_output: { ...body('s'), places: [{ ...body('s').places[0], dates: 'January 2010 — Present' }] } }) };
+        },
+      },
+      id,
+      { lang },
+    );
+    assert.equal(built.kind, 'ok');
+    assert.equal(resume.getView(db, id).draft?.doc.places[0].dates, dates);
+    assert.doesNotMatch(asked, /"dates"/, 'дат в ответе модели не просим');
+  }
+});
+
+test('19 RS-09: период читается, как бы его ни записали; не читается — резюме не собирается', () => {
+  const withPeriod = (period: string) => parseBank(BANK.replace('март 2024 — сейчас', period))[0];
+  const datesOf = (period: string, lang: 'en' | 'ru') => applyBank({ places: body('s').places, coverage: [] }, [withPeriod(period)], lang).places[0].dates;
+  const cases: [string, string, string][] = [
+    ['октябрь 2025 — по настоящее время', 'October 2025 — Present', 'октябрь 2025 — по настоящее время'],
+    ['сентябрь 2023 – июнь 2025', 'September 2023 — June 2025', 'сентябрь 2023 — июнь 2025'],
+    ['May 2020 - Mar 2021', 'May 2020 — March 2021', 'май 2020 — март 2021'],
+    ['с мая 2020 — сейчас', 'May 2020 — Present', 'май 2020 — по настоящее время'],
+    ['2018 — 2019', '2018 — 2019', '2018 — 2019'],
+    ['2018-2019', '2018 — 2019', '2018 — 2019'],
+    ['2024', '2024', '2024'],
+    ['03.2018 — 11.2019', 'March 2018 — November 2019', 'март 2018 — ноябрь 2019'],
+  ];
+  for (const [period, en, ru] of cases) {
+    assert.deepEqual([datesOf(period, 'en'), datesOf(period, 'ru')], [en, ru], period);
+  }
+
+  const { db, id } = setup();
+  repo.updateSettings(db, { resumeHeaders: fixed.resumeHeaders });
+  for (const heading of ['## Lumen Pay', '## Lumen Pay · Business Analyst', '## Lumen Pay · Business Analyst · когда-то']) {
+    setStoriesDoc(db, BANK.replace(/^## Lumen Pay.*$/m, heading));
+    assert.deepEqual(resume.getView(db, id).missing, ['период работы: Lumen Pay'], `${heading} — раньше даты сочиняла модель`);
+  }
+  setStoriesDoc(db, BANK.replace(/^## Lumen Pay.*$/m, '## Lumen Pay\n\n- **Для резюме — период:** март 2024 — сейчас'));
+  assert.deepEqual(resume.getView(db, id).missing, []);
+  assert.equal(resume.bankPreview(db).doc.places[0].dates, 'March 2024 — Present', 'образец в настройках — теми же датами');
+});
+
 test('19 RS-06: стаж по местам считает приложение — целые годы с «+», вверх не округляется', () => {
   const now = new Date(2026, 10, 10);
   assert.equal(monthsOf('сентябрь 2023 — июнь 2025', now), 21);

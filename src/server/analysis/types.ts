@@ -14,6 +14,13 @@ export interface AnalysisVersions {
   mapHash: string;
 }
 
+export interface CallError {
+  kind: 'error';
+  message: string;
+  /** Лимит не потрачен: до модели не дошло. Нет пометки — считается потраченным (LM-04). */
+  unspent?: boolean;
+}
+
 export type AnalysisOutcome =
   | {
       kind: 'ok';
@@ -26,7 +33,7 @@ export type AnalysisOutcome =
       versions?: AnalysisVersions;
     }
   | { kind: 'limit'; resetAt: Date | null; message: string }
-  | { kind: 'error'; message: string };
+  | CallError;
 
 export interface Analyzer {
   name: string;

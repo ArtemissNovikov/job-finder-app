@@ -26,13 +26,43 @@ const SCRIPTS: [string, RegExp][] = [
   ['zh', /[一-鿿]/],
 ];
 
-const CYR_MARKERS: [string, RegExp][] = [
-  ['uk', /[іїєґ]/],
-  ['kk', /[әғқңөұүһ]/],
-  ['sr', /[ђјљњћџ]/],
-  ['be', /ў/],
+/** `own` — буквы только этого языка, `all` — все, которых нет в русском. «і» общая: по ней одной казахский выглядел украинским. */
+const CYRILLIC = [
+  { code: 'kk', own: /[әғқңөұүһ]/, all: /[іәғқңөұүһ]/, russian: /[ъё]/ },
+  { code: 'be', own: /ў/, all: /[іў]/, russian: /[ъщи]/ },
+  { code: 'sr', own: /[ђјљњћџ]/, all: /[ђјљњћџ]/, russian: /[ыэъёйщ]/ },
+  { code: 'uk', own: /[іїєґ]/, all: /[іїєґ]/, russian: /[ыэъё]/ },
 ];
-const RU_MARKER = /[ыэъё]/;
+/** В этих языках своя буква есть в каждом третьем-четвёртом слове: столько слов подряд без неё — русская строка. */
+const LONG_LINE = 8;
+const isCyrillic = (word: string) => /[а-яёіїєґәғқңөұүһђјљњћџў]/.test(word);
+
+/**
+ * Слова на кириллице по языкам. Весь текст одному языку не засчитывается: у вакансии бывает дубль или приписка
+ * на другом. Язык строки — по её буквам, строка без признаков идёт к языку, которого в тексте больше.
+ */
+function cyrillicWords(text: string): { code: string; count: number; sample: string }[] {
+  const lines = text.split(/\n+|(?<=[.!?;:])\s+/).map((line) => (line.match(WORD) ?? []).filter(isCyrillic));
+  const all = lines.flat();
+  if (!all.length) return [];
+  const foreign = CYRILLIC.find(({ own }) => all.filter((word) => own.test(word)).length >= 3);
+  if (!foreign) return [{ code: 'ru', count: all.length, sample: all[0] }];
+  const theirs: string[] = [];
+  const russian: string[] = [];
+  const unclear: string[] = [];
+  for (const words of lines) {
+    const a = words.filter((word) => foreign.all.test(word)).length;
+    const b = words.filter((word) => foreign.russian.test(word)).length;
+    if (a > b) theirs.push(...words);
+    else if (b > a || (a === 0 && words.length >= LONG_LINE)) russian.push(...words);
+    else unclear.push(...words);
+  }
+  (theirs.length >= russian.length ? theirs : russian).push(...unclear);
+  return [
+    { code: foreign.code, count: theirs.length, sample: theirs.find((word) => foreign.all.test(word)) ?? '' },
+    { code: 'ru', count: russian.length, sample: russian[0] ?? '' },
+  ].filter(({ count }) => count);
+}
 
 export interface DetectedLanguage {
   code: string;
@@ -51,25 +81,13 @@ export function detectLanguage(text: string): DetectedLanguage | null {
     samples[code] ??= word;
   };
 
-  let cyr = 0;
-  const cyrMarks: Record<string, number> = {};
-  let ruMarks = 0;
   for (const w of words) {
     const script = SCRIPTS.find(([, re]) => re.test(w));
     if (script) {
       add(script[0], 1, w);
       continue;
     }
-    if (/[а-яёіїєґәғқңөұүһђјљњћџў]/.test(w)) {
-      cyr++;
-      const marker = CYR_MARKERS.find(([, re]) => re.test(w));
-      if (marker) {
-        cyrMarks[marker[0]] = (cyrMarks[marker[0]] ?? 0) + 1;
-        samples[marker[0]] ??= w;
-      }
-      if (RU_MARKER.test(w)) ruMarks++;
-      continue;
-    }
+    if (isCyrillic(w)) continue;
     // Латиница: служебные слова ~ треть прозы, поэтому вес 3; польские и прочие буквы с диакритикой — признак языка.
     for (const [code, set] of Object.entries(LATIN_SETS)) if (set.has(w)) add(code, 3, w);
     if (/[ąęłńśźż]/.test(w)) add('pl', 3, w);
@@ -78,12 +96,7 @@ export function detectLanguage(text: string): DetectedLanguage | null {
     if (/[ğış]/.test(w)) add('tr', 3, w);
   }
 
-  if (cyr) {
-    const [code, marks] = Object.entries(cyrMarks).sort((a, b) => b[1] - a[1])[0] ?? ['ru', 0];
-    const lang = marks >= 3 && marks > ruMarks ? code : 'ru';
-    scores[lang] = (scores[lang] ?? 0) + cyr;
-    samples[lang] ??= words.find((w) => /[а-я]/.test(w)) ?? '';
-  }
+  for (const { code, count, sample } of cyrillicWords(text.toLowerCase())) add(code, count, sample);
 
   const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
   if (!ranked.length) return null;

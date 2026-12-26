@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { cleanSystemPrompts, quoteInVacancy, readStructured, runClaude } from '../src/server/analysis/claude.ts';
+import { cleanEnv, cleanSystemPrompts, quoteInVacancy, readStructured, runClaude } from '../src/server/analysis/claude.ts';
 import { createPrefilter } from '../src/server/analysis/prefilter.ts';
 import { DEFAULT_SETTINGS } from '../src/shared/types.ts';
 
@@ -100,6 +100,29 @@ test('07: ключи API не доходят до процесса Claude — и
       else process.env[key] = previous[i];
     });
   }
+});
+
+test('07: до Claude доходят только переменные из списка — новая попадает туда осознанно, вместе с этим тестом', () => {
+  const everything: NodeJS.ProcessEnv = new Proxy({}, { get: () => 'значение' });
+  assert.deepEqual(Object.keys(cleanEnv(everything)).sort(), [
+    'APPDATA', 'CLAUDE_CONFIG_DIR', 'COMSPEC', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'LOCALAPPDATA', 'LOGNAME', 'PATH', 'PATHEXT',
+    'ProgramData', 'ProgramFiles', 'SHELL', 'SystemDrive', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'USER', 'USERNAME', 'USERPROFILE', 'WINDIR', 'XDG_CONFIG_HOME',
+    '__CF_USER_TEXT_ENCODING',
+  ]);
+});
+
+test('LM-04: ошибка, на которую лимит не потрачен, отличима от ошибки модели', () => {
+  const zero = { usage: { input_tokens: 0, output_tokens: 0 }, total_cost_usd: 0 };
+  const read = (payload: object) => readStructured(JSON.stringify(payload));
+  assert.deepEqual(read({ is_error: true, result: 'Please run /login', ...zero }), { kind: 'error', message: 'Please run /login', unspent: true });
+  assert.deepEqual(read({ is_error: true, result: 'overloaded', usage: { input_tokens: 900, output_tokens: 3 }, total_cost_usd: 0.01 }), { kind: 'error', message: 'overloaded' });
+  assert.deepEqual(read({ is_error: true, result: 'без расхода в ответе' }), { kind: 'error', message: 'без расхода в ответе' }, 'расход неизвестен — считается');
+});
+
+test('LM-04: Claude не установлен — лимит не потрачен', async () => {
+  const sandboxDir = mkdtempSync(join(tmpdir(), 'jf-none-'));
+  const run = await runClaude({ command: join(sandboxDir, 'нет-такой-программы'), sandboxDir, timeoutMs: 20_000, systemPrompt: 'инструкция', schema: {}, settings: { claudeModel: 'haiku', claudeEffort: 'low' }, prompt: 'вакансия' });
+  assert.equal(run.kind === 'error' && run.unspent, true);
 });
 
 test('06 PF-03: дешёвый отсев без дословной цитаты из вакансии не отсеивает', async () => {

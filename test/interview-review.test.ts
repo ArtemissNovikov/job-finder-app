@@ -92,6 +92,42 @@ test('транскрипт: реплики «[время] Имя: текст», 
   assert.throws(() => parseTranscript('Коротко.'), TranscriptError);
 });
 
+test('NFR-36: имя говорящего с одной репликой в запрос к модели не попадает', () => {
+  const me = 'Alex Demin';
+  const guest = (line: string, said = 'Добрый день, я подключилась на минуту.') => `${line} ${said}`;
+  const plain = DIALOG.map(([who, said]) => `${who}: ${said}`).join('\n');
+  const vtt = (extra: string) => `WEBVTT\n\n${[...DIALOG.map(([who, said]) => `<v ${who}>${said}</v>`), extra].map((cue, i) => `00:0${i}:00.000 --> 00:0${i}:30.000\n${cue}`).join('\n\n')}`;
+  const json = (timed: boolean) =>
+    JSON.stringify({ sentences: [...DIALOG, ['Ольга Седова', 'Добрый день, я подключилась на минуту.']].map(([who, said], i) => ({ speaker_name: who, text: said, ...(timed ? { start_time: i * 30 } : {}) })) });
+  for (const [format, file] of [
+    ['время в скобках', `${text()}\n${guest('[06:10] Ольга Седова:')}`],
+    ['без времени', `${plain}\n${guest('Ольга Седова:')}`],
+    ['имя в одно слово', `${plain}\n${guest('Ольга:')}`],
+    ['.vtt с меткой', vtt('<v Ольга Седова>Добрый день, я подключилась на минуту.</v>')],
+    ['.vtt без метки', vtt('Ольга Седова: Добрый день, я подключилась на минуту.')],
+    ['.json', json(true)],
+    ['.json без времени', json(false)],
+  ]) {
+    const { turns } = parseTranscript(file);
+    const sent = review.renderTurns(turns, me);
+    assert.doesNotMatch(sent, /Ольга|Седова|Мария|Demin/, format);
+    assert.match(sent, /Собеседник 2: Добрый день, я подключилась/, `${format}: чужие слова не приписаны соискателю`);
+  }
+});
+
+test('IR-05: «Важно: …» в речи — не говорящий, реплика не рвётся', () => {
+  const plain = DIALOG.map(([who, said]) => `${who}: ${said}`).join('\n');
+  for (const [what, file] of [
+    ['слово из речи', `${plain}\nВажно: оклад до вычета налогов.`],
+    ['у настоящих говорящих есть время', `${text()}\nBackend: оклад до вычета налогов.`],
+  ]) {
+    const { turns, speakers } = parseTranscript(file);
+    assert.equal(turns.length, 6, what);
+    assert.match(turns.at(-1)?.text ?? '', /готов обсуждать\. (Важно|Backend): оклад/, what);
+    assert.equal(speakers.length, 2, what);
+  }
+});
+
 test('«кто вы» — по имени из шапки резюме; дата — из имени файла (IR-03, IR-04)', () => {
   assert.equal(guessMe(['Мария Соколова', 'Alex Demin'], ['Alex Demin']), 'Alex Demin');
   assert.equal(guessMe(['Speaker 1', 'Speaker 2'], ['Alex Demin']), null);

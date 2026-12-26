@@ -24,6 +24,8 @@ export class Worker {
   private db: Db;
   private options: WorkerOptions;
   private running = 0;
+  /** Взяты в работу, но до анализа ещё не дошли: место в потолке за ними уже занято. */
+  private reserved = new Set<number>();
   private cacheWarmUntil = 0;
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
@@ -57,7 +59,9 @@ export class Worker {
 
   resume(): void {
     const state = repo.getWorkerState(this.db);
-    repo.setWorkerState(this.db, { ...state, pause: null, waitingForCheck: false });
+    // «Продолжить» при потолке — согласие ещё на столько же (LM-04).
+    const window = state.pause?.reason === 'cap' ? { windowStart: null, windowCount: 0 } : {};
+    repo.setWorkerState(this.db, { ...state, ...window, pause: null, waitingForCheck: false });
     this.wake();
   }
 
@@ -100,8 +104,9 @@ export class Worker {
     }
 
     let free = Math.max(1, settings.concurrency) - this.running;
-    if (settings.perWindowCap !== null) free = Math.min(free, settings.perWindowCap - state.windowCount - this.running);
+    if (settings.perWindowCap !== null) free = Math.min(free, settings.perWindowCap - state.windowCount - this.reserved.size);
     if (settings.perWindowCap !== null && state.windowCount >= settings.perWindowCap) {
+      if (this.running) return;
       const resetAt = state.windowStart ? new Date(Date.parse(state.windowStart) + WINDOW_MS).toISOString() : null;
       repo.setWorkerState(this.db, { ...state, pause: { reason: 'cap', resetAt } });
       log('info', `воркер: потолок ${settings.perWindowCap} за окно, пауза до ${resetAt}`);
@@ -114,12 +119,26 @@ export class Worker {
 
     for (const job of repo.claimJobs(this.db, free)) {
       this.running++;
+      this.reserved.add(job.id);
       this.process(job, settings).finally(() => {
         this.running--;
+        this.reserved.delete(job.id);
         this.cacheWarmUntil = Date.now() + CACHE_WARM_MS;
         this.wake();
       });
     }
+  }
+
+  /** Обращение к модели считается при отправке: упавший и закрытый посреди анализ лимит уже потратил (LM-04). */
+  private countCall(jobId: number): void {
+    this.reserved.delete(jobId);
+    const state = repo.getWorkerState(this.db);
+    repo.setWorkerState(this.db, { ...state, windowStart: state.windowStart ?? new Date().toISOString(), windowCount: state.windowCount + 1 });
+  }
+
+  private uncountCall(): void {
+    const state = repo.getWorkerState(this.db);
+    repo.setWorkerState(this.db, { ...state, windowCount: Math.max(0, state.windowCount - 1) });
   }
 
   private async process(job: repo.Job, settings: Settings): Promise<void> {
@@ -148,7 +167,9 @@ export class Worker {
         return;
       } else {
         // 06 GR-01: роль и грейд анализ оценивает у вакансий всех источников — пометки источника нет.
+        this.countCall(job.id);
         outcome = await analyzer.analyze(input, settings);
+        if (outcome.kind === 'limit' || (outcome.kind === 'error' && outcome.unspent)) this.uncountCall();
       }
     } catch (error) {
       outcome = { kind: 'error' as const, message: error instanceof Error ? error.message : String(error) };
@@ -165,12 +186,6 @@ export class Worker {
         // Полный ответ агента — рядом с разбором (ADR 0004): для разбора несогласий и будущего поиска копий (П-7).
         details: outcome.details === undefined ? undefined : { ...outcome.details, raw: outcome.raw },
         versions: outcome.versions,
-      });
-      const state = repo.getWorkerState(this.db);
-      repo.setWorkerState(this.db, {
-        ...state,
-        windowStart: state.windowStart ?? new Date(started).toISOString(),
-        windowCount: state.windowCount + 1,
       });
       return;
     }
