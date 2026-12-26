@@ -1,7 +1,5 @@
 import type { ResumeDoc, ResumeHeader } from './resume.ts';
 
-// Образец оформления (08 ON-08, 19 RS-19): вымышленный соискатель — как в демо-профиле макета. Реальных людей и компаний здесь нет.
-
 export const SAMPLE_HEADER: ResumeHeader = {
   name: 'Alex Demin',
   city: 'Yerevan, Armenia',

@@ -51,7 +51,6 @@ async function request<T>(method: string, path: string, body?: unknown, okStatus
   return (await response.json()) as T;
 }
 
-/** Приложение записывает только то, что человек видел: вместе с номером уходит текст предложения. */
 const shown = (agreed: AgentProposal[]) => agreed.map(({ id, detail }) => ({ id, detail }));
 
 export const api = {
@@ -94,8 +93,8 @@ export const api = {
   usage: () => request<UsageSummary[]>('GET', '/api/usage'),
   people: (id: number) => request<CompanyPeople | null>('GET', `/api/vacancies/${id}/people`),
   searchPeople: (id: number) => request<CompanyPeople & { dropped: number }>('POST', `/api/vacancies/${id}/people/search`),
-  // Агент настройки (ADR 0012): `null` — чат настроек. 429 (лимит) — тоже разговор: в нём строка со временем сброса.
   conversation: (vacancyId: number | null) => request<Conversation>('GET', `/api/agent/${vacancyId ?? 'settings'}`),
+  // 429 — тоже разговор: в нём время сброса лимита.
   say: (vacancyId: number | null, text: string) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}`, { text }, [429]),
   sayYes: (vacancyId: number | null, agreed: AgentProposal[]) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}/confirm`, { proposals: shown(agreed) }),
   resumePreview: () => request<{ doc: ResumeDoc; header: ResumeHeader | null; lang: 'en' | 'ru'; style: ResumeStyle }>('GET', '/api/resume-preview'),

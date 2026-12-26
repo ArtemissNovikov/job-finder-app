@@ -60,7 +60,6 @@ export interface AppDeps {
   onShutdown: () => void;
 }
 
-// Тело, адрес и строка запроса — неизвестного вида: каждое поле читается проверкой.
 const bodyOf = (request: { body: unknown }) => record(request.body);
 const queryOf = (request: { query: unknown }) => record(request.query);
 const param = (request: { params: unknown }, name = 'id') => text(record(request.params)[name]);
@@ -104,7 +103,6 @@ function stepOf(request: { body: unknown }): OnbStep {
 
 const LOCAL_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
-/** Заголовок Host — этот компьютер (порт любой: в тестах и у сервера разработки интерфейса он свой). */
 export function isLocalHost(host: string | undefined): boolean {
   if (!host) return false;
   try {
@@ -131,19 +129,15 @@ export function buildApp(deps: AppDeps) {
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof applications.ActionError) return reply.code(400).send({ error: error.message });
     const message = error instanceof Error ? error.message : String(error);
-    // Отказы самого Fastify (тело больше предела, не тот тип, кривой JSON) — ошибка запроса, а не сбой сервера.
     const status = record(error).statusCode;
     if (typeof status === 'number' && status >= 400 && status < 500) {
       log('warn', `API: отказ ${status} ${request.method} ${request.url}`, message);
       return reply.code(status).send({ error: status === 413 ? 'файл или текст слишком большой' : message });
     }
-    // Адрес запроса — в журнал: по одному стеку Fastify не видно, что именно упало.
     log('error', `API: сбой ${request.method} ${request.url}`, error);
     return reply.code(500).send({ error: message });
   });
 
-  // NFR-02: только запросы к своему адресу и со своих страниц. Слушать 127.0.0.1 мало: любой сайт в браузере может
-  // послать сюда POST (CSRF), а через DNS rebinding — и читать ответы под своим именем хоста.
   app.addHook('onRequest', async (request, reply) => {
     const { host, origin } = request.headers;
     if (isLocalHost(host) && (origin === undefined || isLocalOrigin(origin))) return;
@@ -153,7 +147,6 @@ export function buildApp(deps: AppDeps) {
 
   app.get('/api/health', async () => ({ ok: true, app: 'job-finder' }));
 
-  // 22, раздел 5: пока настройка не пройдена, открыт только экран настройки — остальное приложение недоступно.
   const SETUP_OPEN = ['/api/health', '/api/state', '/api/onboarding', '/api/resume-upload', '/api/stt', '/api/sources', '/api/shutdown'];
   app.addHook('preHandler', async (request, reply) => {
     const path = request.url.split('?')[0];
@@ -245,7 +238,6 @@ export function buildApp(deps: AppDeps) {
     if (state === 'collecting' || state === 'login_window') return reply.code(409).send({ error: 'LinkedIn занят — дождитесь конца' });
     linkedin
       .openLoginWindow(() => {
-        // 25 UC-14: пока идёт настройка, после входа агент предлагает фильтры — обычный сбор не запускается.
         if (!setup.passed(db)) return setup.sourceConnected(setupDeps, 'linkedin');
         if (!startCheck([linkedin])) log('info', 'LinkedIn: проверка уже идёт — сбор LinkedIn в следующую');
       })
@@ -300,7 +292,6 @@ export function buildApp(deps: AppDeps) {
     const body = bodyOf(request);
     const format = oneOf(MESSAGE_FORMATS, body.format);
     if (!format) throw new applications.ActionError('неизвестный формат сообщения');
-    // Свой максимум — только у поля на сайте; у остальных форматов лимит из настроек (16), чужое число его не перекрывает.
     const maxChars = format === 'site' ? integer(body.maxChars) : null;
     const outcome = await track(
       db,
@@ -395,8 +386,6 @@ export function buildApp(deps: AppDeps) {
     return { ok: true };
   });
 
-  // --- Поиск контактов для отклика (TP-3a, CR-08…CR-12, ADR 0011): только по кнопке (NFR-32) ---
-
   app.get('/api/vacancies/:id/people', async (request) => {
     const card = applications.getCard(db, id(request));
     return getCompanyPeople(db, contactCompany(card));
@@ -438,7 +427,6 @@ export function buildApp(deps: AppDeps) {
   });
 
   app.get('/api/profile/map', async (): Promise<ProximityEntry[]> => listProximityMap(db));
-  // Список историй для просмотра (08 UI-04); правки — только через агента.
   app.get('/api/profile/stories', async (): Promise<StoriesView> => getStoriesView(db));
 
   const agentDeps: agent.AgentDeps = {
@@ -465,7 +453,6 @@ export function buildApp(deps: AppDeps) {
   const view = (): OnboardingView => setup.viewOf(setupDeps);
 
   app.get('/api/onboarding', async () => {
-    // Открыли экран — агент шага начинает разговор сам, если ещё не начинал (25 FL-02); сбой прошлого обращения не повторяется.
     if (!setup.passed(db) && !filterCheck.state().running) setup.kick(setupDeps, repo.getSettings(db).onboarding.openStep);
     return view();
   });
@@ -606,17 +593,15 @@ export function buildApp(deps: AppDeps) {
   app.get('/api/vacancies/:id/reviews', async (request) => review.briefsOf(db, id(request)));
   app.get('/api/interviews/:id/review', async (request) => review.view(db, id(request)));
 
-  // Предел тела — с запасом к 3 МБ файла: в JSON кавычки и переводы строк занимают по два байта.
+  // Файл — до 3 МБ, но в JSON кавычки и переводы строк занимают по два байта.
   app.post('/api/interviews/:id/transcript', { bodyLimit: 8 * 1024 * 1024 }, async (request) => {
     const body = bodyOf(request);
     if (typeof body.text !== 'string') throw new applications.ActionError('нет текста транскрипта');
-    // Тот же транскрипт загружен ещё раз — разбор уже есть, Claude не зовём.
     if (review.upload(db, id(request), text(body.fileName), body.text).state !== 'ready') startReview(id(request));
     return review.brief(db, id(request));
   });
 
   app.post('/api/interviews/:id/review/me', async (request) => {
-    // Вернули прежнего говорящего — прежний разбор снова годен, Claude не зовём.
     if (review.setMe(db, id(request), text(bodyOf(request).speaker)).state !== 'ready') startReview(id(request));
     return review.brief(db, id(request));
   });
@@ -627,7 +612,6 @@ export function buildApp(deps: AppDeps) {
     return review.brief(db, id(request));
   });
 
-  // Прошедшее интервью под транскрипт (IR-03): единственная запись интервью мимо агента.
   app.post('/api/vacancies/:id/interviews/past', async (request) => {
     const body = bodyOf(request);
     const stage = oneOf(INTERVIEW_STAGES, body.stage);
@@ -653,8 +637,6 @@ export function buildApp(deps: AppDeps) {
     worker.wake();
     return { queued: queued.length };
   });
-
-  // --- Распознавание речи (ADR 0012, NFR-33): WAV 16 кГц моно, до 5 минут; аудио не хранится ---
 
   app.addContentTypeParser('audio/wav', { parseAs: 'buffer', bodyLimit: 20 * 1024 * 1024 }, (_request, body, done) => done(null, body));
 
@@ -682,7 +664,6 @@ export function buildApp(deps: AppDeps) {
     return sources.map((s) => ({ id: s.id, name: s.name, enabled: enabled.includes(s.id) }));
   });
 
-  // Ключ hirify принимает только этот локальный сервер и сразу шифрует (secrets.ts); обратно не отдаётся.
   app.put('/api/sources/hirify/key', async (request, reply) => {
     const key = text(bodyOf(request).key).trim();
     if (!key) return reply.code(400).send({ error: 'пустой ключ' });
@@ -728,7 +709,6 @@ export function buildApp(deps: AppDeps) {
     return status;
   });
 
-  // Фильтры источников в работающем приложении (05 DS-09): включить, выключить, убрать. Добавить и изменить — через агента.
   app.put('/api/filters/:id', async (request, reply) => {
     const { enabled } = bodyOf(request);
     if (typeof enabled !== 'boolean') return reply.code(400).send({ error: 'enabled: true | false' });

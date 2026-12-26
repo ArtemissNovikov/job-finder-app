@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Db } from '../src/server/db.ts';
 import { Worker } from '../src/server/worker.ts';
 import type { AgentApplied } from '../src/shared/types.ts';
@@ -21,4 +24,30 @@ export function editIdOf(applied: AgentApplied): number {
 export function byText(a: readonly unknown[], b: readonly unknown[]): number {
   const [left, right] = [a.join(), b.join()];
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/** Подставной Claude: складывает всё, что ему передали, в файл. */
+export async function heard(use: (sandboxDir: string) => Promise<unknown>): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), 'jf-heard-'));
+  const sandboxDir = join(dir, 'claude-sandbox');
+  mkdirSync(sandboxDir);
+  const log = join(dir, 'heard.txt');
+  const fake = join(dir, 'fake.mjs');
+  writeFileSync(
+    fake,
+    `import { readFileSync, writeFileSync } from 'node:fs';
+     const system = readFileSync(process.argv[process.argv.indexOf('--system-prompt-file') + 1], 'utf8');
+     let prompt = '';
+     process.stdin.on('data', (chunk) => (prompt += chunk));
+     process.stdin.on('end', () => { writeFileSync(${JSON.stringify(log)}, system + prompt); process.stdout.write('{"is_error":true,"result":"хватит"}'); });`,
+  );
+  const previous = process.env.JOBFINDER_CLAUDE;
+  process.env.JOBFINDER_CLAUDE = fake;
+  try {
+    await use(sandboxDir);
+  } finally {
+    if (previous === undefined) delete process.env.JOBFINDER_CLAUDE;
+    else process.env.JOBFINDER_CLAUDE = previous;
+  }
+  return readFileSync(log, 'utf8');
 }

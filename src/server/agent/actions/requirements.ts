@@ -19,7 +19,6 @@ export const requirementsSet = defineAction({
   },
   describe: (_ctx, items) => `Частые требования · ${items.length}: ${items.join('; ')}`,
   apply({ db }, items) {
-    // 25, раздел 3.3: список составляется один раз — дальше номера и счёт «отмечено N из M» не меняются.
     const { onboarding } = repo.getSettings(db);
     if (onboarding.requirements.length) throw new ActionFailure('список частых требований уже составлен — отмечай его пункты (requirements_mark)');
     repo.updateSettings(db, { onboarding: { ...onboarding, requirements: items.map((text, i) => ({ n: i + 1, text, mark: null })) } });

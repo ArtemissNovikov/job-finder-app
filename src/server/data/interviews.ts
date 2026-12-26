@@ -87,7 +87,6 @@ export function markInterviewInCalendar(db: Db, id: number, inCalendar: boolean)
   run(db, 'UPDATE interviews SET in_calendar = ?, updated_at = ? WHERE id = ?', inCalendar ? 1 : 0, now(), id);
 }
 
-/** Транскрипт и разбор уходят каскадом. */
 export function deleteInterview(db: Db, id: number): void {
   run(db, 'DELETE FROM interviews WHERE id = ?', id);
 }

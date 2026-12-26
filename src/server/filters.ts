@@ -14,7 +14,6 @@ export function connectedSources(db: Db): Record<FilterSource, boolean> {
   return { linkedin: repo.getSettings(db).linkedinLoggedIn, hirify: hasSecret(db, HIRIFY_SECRET) };
 }
 
-/** Записать фильтры, сведя их со списками стран: отметка у разошедшегося снимается один раз (FL-05). */
 export function saveFilters(db: Db, filters: Filter[]): { filters: Filter[]; unapproved: Filter[] } {
   const synced = syncCountryFlags(filters, repo.getSettings(db).conditions);
   repo.updateSettings(db, { filters: synced.filters });
@@ -74,10 +73,6 @@ const findRole = (role: Role, name: unknown): RoleRow | null => {
   return role.roles.find((r) => r.id.toLowerCase() === text || r.name.toLowerCase() === text) ?? role.roles.find((r) => r.aliases.some((a) => a.toLowerCase() === text)) ?? null;
 };
 
-/**
- * Разобрать правку фильтров, ничего не меняя: что создать, изменить, удалить и что пропустить — с причиной (25 UC-14 AF-5,
- * AF-6, EF-2). Новый фильтр до конца настройки выключен и не отмечен; в работающем приложении — сразу включён.
- */
 export function planFilters(settings: Settings, inputs: FilterInput[], working: boolean): FilterOp[] {
   const ops: FilterOp[] = [];
   let filters = settings.filters;
@@ -102,7 +97,6 @@ export function planFilters(settings: Settings, inputs: FilterInput[], working: 
       ops.push({ kind: 'skip', note: 'у фильтра нет слов поиска' });
       continue;
     }
-    // 05 DS-09: фильтр относится к одной или нескольким ролям таблицы; все названные должны в ней быть.
     let roleIds = existing?.roleIds ?? [];
     const named = input.roles !== undefined ? (Array.isArray(input.roles) ? input.roles : [input.roles]) : input.role !== undefined ? [input.role] : null;
     if (named || !existing) {
@@ -129,7 +123,6 @@ export function planFilters(settings: Settings, inputs: FilterInput[], working: 
       ops.push({ kind: 'skip', note: `«${keywords}»: у поиска hirify нет условий (criteria)` });
       continue;
     }
-    // 05 DS-09: уровень — только у LinkedIn и только у роли, которой подходит грейд этого уровня.
     const level = source !== 'linkedin' ? null : input.level !== undefined ? parseLevel(input.level) : (existing?.level ?? null);
     if (level === undefined) {
       ops.push({ kind: 'skip', note: `«${keywords}»: не знаю уровня «${String(input.level)}» — level: "entry" или пусто` });
@@ -155,7 +148,6 @@ export function planFilters(settings: Settings, inputs: FilterInput[], working: 
         ops.push({ kind: 'skip', note: `«${keywords}»: в фильтре ничего не меняется` });
         continue;
       }
-      // Изменённый фильтр — та же строка, снова «не проверен» (UC-18); только отнесли к роли — состояние прежнее.
       const after: Filter = sameSearch ? { ...existing, roleIds } : { ...existing, ...draft, ...setup, approved: false, reset: null, countryFlagged: false };
       ops.push({ kind: 'change', before: existing, after });
       filters = filters.map((f) => (f.id === existing.id ? after : f));
@@ -181,10 +173,6 @@ export function describeOps(role: Role, ops: FilterOp[]): string[] {
 
 const hirifyMessage = (error: unknown) => (error instanceof HirifyError ? `${error.message} (${error.code})` : error instanceof Error ? error.message : String(error));
 
-/**
- * Правка поисков аккаунта hirify — до записи в базу. Поиск не создался — строки нет (ER-HIR-05); не изменился — фильтр
- * прежний (ER-HIR-06); не удалился — строка остаётся (ER-HIR-07). `done` — что можно записать (`saveOps`).
- */
 export async function sendOps(db: Db, ops: FilterOp[], hirifyKey: () => Promise<string | null>): Promise<{ done: FilterOp[]; failed: string[] }> {
   const settings = repo.getSettings(db);
   const done: FilterOp[] = [];
@@ -216,7 +204,6 @@ export async function sendOps(db: Db, ops: FilterOp[], hirifyKey: () => Promise<
   return { done, failed };
 }
 
-/** Пока шёл запрос к hirify, фильтры могли поменять щелчком: правка ложится на то, что в базе сейчас. */
 export function saveOps(db: Db, ops: FilterOp[]): { before: Filter[]; after: Filter[] } {
   const before = repo.getSettings(db).filters;
   let filters = before;
@@ -232,15 +219,10 @@ const withFreeId = (filter: Filter, taken: Filter[]): Filter => (taken.some((f) 
 
 type Undone = { before: Filter[]; after: Filter[] };
 
-/**
- * Фильтры без одной правки: `before` — что она застала, `after` — что оставила. Созданное ею уходит, удалённое
- * возвращается, у изменённого возвращаются её поля — кроме тех, что с тех пор поменяли щелчком.
- */
 export function withoutEdit(filters: Filter[], { before, after }: Undone): Filter[] {
   const kept = filters.flatMap((f): Filter[] => {
     const was = before.find((b) => b.id === f.id);
     const left = after.find((a) => a.id === f.id);
-    // Номер удалённого фильтра мог достаться фильтру другого источника: эта правка — не о нём.
     if (!left || left.source !== f.source) return [f];
     if (!was) return sameFilter(f, left) ? [] : [f];
     const back = withOwnFields(f, was, left);
@@ -256,7 +238,6 @@ function withOwnFields<F extends Filter>(now: F, was: F, left: F): F {
   return back;
 }
 
-/** Фильтры после возврата прежней роли: нетронутый с тех пор — как был до правки, остальные — по обычной правке роли (FL-05). */
 export function withoutRoleEdit(filters: Filter[], edit: Undone, roles: { now: Role; back: Role }, hasNumbers: (id: string) => boolean): Filter[] {
   return filters.flatMap((f) => {
     const was = edit.before.find((b) => b.id === f.id);
@@ -266,7 +247,6 @@ export function withoutRoleEdit(filters: Filter[], edit: Undone, roles: { now: R
   });
 }
 
-/** Вернуть поиски аккаунта hirify к тому, что останется после отмены; чужие поиски не трогаются. */
 export async function returnFeeds(db: Db, edit: Undone, hirifyKey: () => Promise<string | null>): Promise<void> {
   const current = repo.getSettings(db).filters;
   const target = withoutEdit(current, edit);
@@ -284,7 +264,6 @@ export async function returnFeeds(db: Db, edit: Undone, hirifyKey: () => Promise
   }
 }
 
-/** Удалить фильтр щелчком (UC-17 AF-2): у фильтра hirify сначала удаляется поиск в hirify — не удалился, строка остаётся. */
 export async function deleteFilter(db: Db, id: string, hirifyKey: () => Promise<string | null>): Promise<Filter> {
   const filter = repo.getSettings(db).filters.find((f) => f.id === id);
   if (!filter) throw new Error('такого фильтра нет');

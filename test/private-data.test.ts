@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -13,6 +13,7 @@ import { upsertMapEntry } from '../src/server/profile.ts';
 import * as repo from '../src/server/repo.ts';
 import * as resumeUpload from '../src/server/resume-upload.ts';
 import type { ResumeHeader } from '../src/shared/resume.ts';
+import { heard } from './support.ts';
 
 const EN: ResumeHeader = {
   name: 'Alex Demin', city: 'Yerevan', email: 'alex.demo@example.com', phone: '+374 55 000 000', linkedin: 'linkedin.com/in/demo-alex',
@@ -28,32 +29,6 @@ const CONTACTS = [/alex demin/i, /алекс демин/i, /@example/i, /374/, /
 
 const rules = join(import.meta.dirname, '..', 'rules');
 const action = (op: string, type: string, params: unknown) => ({ op, type, proposal: null, summary: type, params_json: JSON.stringify(params) });
-
-/** Подставной Claude: складывает всё, что ему передали, в файл. */
-async function heard(use: (sandboxDir: string) => Promise<unknown>): Promise<string> {
-  const dir = mkdtempSync(join(tmpdir(), 'jf-heard-'));
-  const sandboxDir = join(dir, 'claude-sandbox');
-  mkdirSync(sandboxDir);
-  const log = join(dir, 'heard.txt');
-  const fake = join(dir, 'fake.mjs');
-  writeFileSync(
-    fake,
-    `import { readFileSync, writeFileSync } from 'node:fs';
-     const system = readFileSync(process.argv[process.argv.indexOf('--system-prompt-file') + 1], 'utf8');
-     let prompt = '';
-     process.stdin.on('data', (chunk) => (prompt += chunk));
-     process.stdin.on('end', () => { writeFileSync(${JSON.stringify(log)}, system + prompt); process.stdout.write('{"is_error":true,"result":"хватит"}'); });`,
-  );
-  const previous = process.env.JOBFINDER_CLAUDE;
-  process.env.JOBFINDER_CLAUDE = fake;
-  try {
-    await use(sandboxDir);
-  } finally {
-    if (previous === undefined) delete process.env.JOBFINDER_CLAUDE;
-    else process.env.JOBFINDER_CLAUDE = previous;
-  }
-  return readFileSync(log, 'utf8');
-}
 
 function profile(replies: unknown[] = []) {
   const db = openDb(':memory:');

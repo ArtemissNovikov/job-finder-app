@@ -22,10 +22,8 @@ export function statusHistory(db: Db, vacancyId: number): StoredEvent[] {
   return readAll(all(db, `${SELECT} ORDER BY id`, vacancyId), toEvent);
 }
 
-/** Соискатель ставит любой статус, кроме «новая»; приложение само после отклика — только «Игнор» (08 ST-01). */
 export type StatusMove = { note: string | null; at: string } & ({ actor: 'user'; status: Exclude<VacancyStatus, 'new'> } | { actor: 'system'; status: 'ignored' });
 
-/** Статус и событие истории меняются только вместе (08 ST-02). Возвращает номер события. */
 export function moveStatus(db: Db, vacancyId: number, move: StatusMove): number {
   return transaction(db, () => {
     const owner = move.actor === 'user' ? ", status_owner = 'user'" : '';
@@ -34,7 +32,6 @@ export function moveStatus(db: Db, vacancyId: number, move: StatusMove): number 
   });
 }
 
-/** Запись в истории без смены статуса: «написали», «добавили контакт». */
 export function noteEvent(db: Db, vacancyId: number, status: VacancyStatus, note: string, at: string): number {
   return addEvent(db, vacancyId, { status, actor: 'user', note, at });
 }
@@ -47,7 +44,6 @@ export function removeEvent(db: Db, vacancyId: number, eventId: number): void {
   run(db, 'DELETE FROM status_events WHERE id = ? AND vacancy_id = ?', eventId, vacancyId);
 }
 
-/** Убрать последнее событие и вернуть статус, который был до него. */
 export function returnStatus(db: Db, vacancyId: number, eventId: number, before: { status: VacancyStatus; owner: 'system' | 'user' }): void {
   transaction(db, () => {
     removeEvent(db, vacancyId, eventId);
@@ -55,7 +51,6 @@ export function returnStatus(db: Db, vacancyId: number, eventId: number, before:
   });
 }
 
-/** Последнее событие статуса; `at` — на этот момент. */
 export function lastStatusEvent(db: Db, vacancyId: number, at?: string): number | null {
   const row =
     at === undefined
@@ -64,7 +59,6 @@ export function lastStatusEvent(db: Db, vacancyId: number, at?: string): number 
   return row ? numberOrNull(row, 'id') : null;
 }
 
-/** Событие с такой пометкой, после которого статус уже не менялся. */
 export function standingEvent(db: Db, vacancyId: number, status: VacancyStatus, notePrefix: string): number | null {
   const row = one(
     db,
@@ -77,13 +71,8 @@ export function standingEvent(db: Db, vacancyId: number, status: VacancyStatus, 
   return row ? numberOrNull(row, 'id') : null;
 }
 
-/** Статусы, которые система пересчитывает сама (08 ST-01), — пока их владелец система. */
 const SYSTEM_STATUSES: VacancyStatus[] = ['new', 'to_decide', 'rejected'];
 
-/**
- * Итог разбора. Статус меняется, только если он системный (08 ST-01): решение соискателя разбор не трогает.
- * Неудачный разбор прежний вердикт не стирает, а ставит пометку ошибки.
- */
 export function setAnalysisResult(db: Db, vacancyId: number, status: VacancyStatus, fields: { verdict: Verdict | null; analysisError: string | null }): void {
   const at = now();
   const { changes } = run(

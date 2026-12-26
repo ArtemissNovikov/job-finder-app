@@ -4,7 +4,6 @@ import type { ResumeStyle } from './resume-style.ts';
 export type ResumeLang = 'en' | 'ru';
 export const RESUME_LANGS: ResumeLang[] = ['en', 'ru'];
 
-/** Шапка резюме (19 RS-05): только в базе, в модель не передаётся (NFR-35). */
 export interface ResumeHeader {
   name: string;
   city: string;
@@ -13,7 +12,6 @@ export interface ResumeHeader {
   linkedin: string;
   telegram: string;
   availability: string;
-  /** Строки «Языки» и «Образование» (19 RS-14, RS-15): постоянные, модель их не пишет. Образование может быть пустым. */
   languages: string;
   education: string;
 }
@@ -38,7 +36,6 @@ export interface ResumeDoc {
   coverage: { requirement: string; covered: string | null }[];
 }
 
-/** Место работы, каким его выбрала модель. Дат здесь нет: их ставит приложение (19 RS-09). */
 export type ChosenPlace = Omit<ResumePlace, 'dates'>;
 
 function readChosenPlace(value: unknown): ChosenPlace | null {
@@ -68,7 +65,6 @@ function readCoverage(value: unknown): ResumeDoc['coverage'][number] | null {
 
 export type ResumeChoice = Pick<ResumeDoc, 'summary' | 'skills' | 'coverage'> & { places: ChosenPlace[] };
 
-/** Ответ модели на сборку, поля — в его порядке: даты, языки и образование ставит приложение. Не того вида — null. */
 export function readResumeChoice(value: unknown): ResumeChoice | null {
   const answer = record(value);
   const places = listOf(answer.places, readChosenPlace);
@@ -78,7 +74,6 @@ export function readResumeChoice(value: unknown): ResumeChoice | null {
   return { ...answer, summary: answer.summary, places, skills, coverage };
 }
 
-/** Содержимое резюме из базы, запроса или страницы; не того вида — null. Строк «Языки» и «Образование» нет у собранных до 2026-11-18. */
 export function readResumeDoc(value: unknown): ResumeDoc | null {
   const { summary, places: rawPlaces, skills: rawSkills, languages = '', education = '', coverage: rawCoverage } = record(value);
   const places = listOf(rawPlaces, readPlace);
@@ -88,7 +83,6 @@ export function readResumeDoc(value: unknown): ResumeDoc | null {
   return { summary, places, skills, languages, education, coverage };
 }
 
-/** 19 RS-06: сводка не длиннее 350 символов и без штампов — проверка без модели, только предупреждение. */
 export const SUMMARY_MAX_CHARS = 350;
 const CLICHES = [
   'results-driven', 'passionate', 'detail-oriented', 'team player', 'self-starter', 'go-getter', 'proven track record', 'hard-working',
@@ -113,7 +107,6 @@ export function summaryWarnings(summary: string, max = SUMMARY_MAX_CHARS): strin
 
 export type ResumeStatus = 'not_applicable' | 'missing' | 'none' | 'building' | 'ready' | 'error';
 
-/** Состояние блока «Резюме» (08 TP-3b, «Состояния блока»): одно резюме на вакансию, на языке вакансии (RV-03). */
 export interface ResumeView {
   lang: ResumeLang;
   style: ResumeStyle;
@@ -137,10 +130,7 @@ export const RESUME_LABEL = {
   ru: { summary: 'О себе', experience: 'Опыт работы', skills: 'Навыки', languages: 'Языки', education: 'Образование', present: 'по настоящее время' },
 } as const;
 
-/**
- * RV-05: убрать один наименее релевантный пункт — последний у места с наибольшим числом пунктов (при равенстве — у более
- * раннего места); у каждого места остаётся хотя бы один. Модель ставит пункты места по релевантности, поэтому последний — слабейший.
- */
+// Модель ставит пункты места по релевантности: последний — самый слабый.
 export function trimOne(doc: ResumeDoc): ResumeDoc | null {
   let target = -1;
   doc.places.forEach((p, i) => {
@@ -156,5 +146,4 @@ export function trimOne(doc: ResumeDoc): ResumeDoc | null {
   };
 }
 
-/** Правило сообщений может быть длиннее правила резюме: в нём бывает готовая формулировка (16 MS-01). */
 export const MESSAGE_RULE_MAX = 600;

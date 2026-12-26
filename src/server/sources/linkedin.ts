@@ -11,8 +11,7 @@ import { log } from '../log.ts';
 import { hintsFromHeader, jobUrl, levelKept, parseAgo, readCardsInPage, readJobInPage, scrollListInPage, searchUrl } from './linkedin-page.ts';
 import type { JobCard } from './linkedin-page.ts';
 
-// Источник LinkedIn Jobs (ADR 0014): код сам открывает сохранённые поиски и страницы новых вакансий в браузере
-// под сессией тестового аккаунта соискателя. Вход и проверки — только руками соискателя в окне; защиту не обходим.
+// Вход и проверки LinkedIn проходит только человек: защиту не обходим.
 
 export const PROFILE_DIR = configPaths().linkedinProfileDir;
 const MAX_PAGES = 4;
@@ -20,7 +19,7 @@ const DAY_MS = 86_400_000;
 
 const pause = (min: number, max: number) => new Promise((r) => setTimeout(r, min + Math.random() * (max - min)));
 
-/** Любой шаг на странице — не дольше limit: у page.evaluate нет тайм-аута (07: прогон висел 2,5 часа). */
+// У page.evaluate нет тайм-аута: прогон однажды висел 2,5 часа.
 function step<T>(what: string, promise: Promise<T>, limit = 60_000): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   return Promise.race([
@@ -73,7 +72,6 @@ export function createLinkedinSource(db: Db): LinkedinSource {
     const cards: JobCard[] = [];
     for (let p = 0; p < MAX_PAGES; p++) {
       await open(page, searchUrl(search, tpr, p * 25));
-      // 05 DS-09: LinkedIn убрал уровень из адреса — фильтр молча стал общим; коды уровней могли смениться.
       if (p === 0 && !levelKept(page.url(), search.level)) log('warn', `LinkedIn: уровень фильтра «${search.label}» не принят — поиск идёт без уровня`, page.url());
       const byId = new Map<string, JobCard>();
       for (let i = 0; i < 6; i++) {
@@ -126,9 +124,6 @@ export function createLinkedinSource(db: Db): LinkedinSource {
           }
         }
 
-        // 06 раздел 1, ADR 0014 (пересмотр 2026-11-29): между двумя проходами — отбор по названию дешёвой моделью.
-        // Страницы выдачи уже прочитаны; на время вызова браузер просто ждёт. Отсеянные сборщик помечает виденными
-        // и кладёт в список «по названию»; отбор не прошёл — исключение, страницы вакансий не открываются (TR-07).
         const cards = [...fresh.values()];
         const kept = new Set(
           (await context.screenTitles(cards.map((c) => ({ externalId: c.id, title: c.title, company: c.company, url: jobUrl(c.id) })), settings.linkedinMaxReads)).map(
@@ -141,8 +136,6 @@ export function createLinkedinSource(db: Db): LinkedinSource {
           .map((c) => ({ id: c.externalId, title: c.title, company: c.company, location: null, posted: null }));
         const toOpen: JobCard[] = [...restored, ...cards.filter((c) => kept.has(c.id))];
 
-        // DS-08: не больше N страниц вакансий за проверку; остальные взятые — в следующую (не помечаются виденными,
-        // решение по ним сохранено — в модель повторно не идут, TR-08).
         const limited = toOpen.slice(0, settings.linkedinMaxReads);
         for (const card of limited) {
           try {
@@ -179,7 +172,6 @@ export function createLinkedinSource(db: Db): LinkedinSource {
           needsLogin = true;
           updateSettings(db, { linkedinLoggedIn: false });
           log('info', 'LinkedIn: нужен вход — сбор ждёт соискателя');
-          // Собранное до остановки сохраняется; ничего не собрано — это шаг соискателя, а не ошибка.
           return publications;
         }
         throw error;
@@ -209,7 +201,6 @@ export function createLinkedinSource(db: Db): LinkedinSource {
             const unique = [...new Map(cards.map((c) => [c.id, c])).values()];
             emit(f.id, { cards: unique.map((c) => ({ externalId: c.id, title: c.title, company: c.company, url: jobUrl(c.id) })), truncated: cards.length >= MAX_PAGES * 20 });
           } catch (error) {
-            // ER-LI-06: LinkedIn просит войти или не отдаёт выдачу — проверка его фильтров останавливается, новых обращений нет.
             if (error instanceof NeedsLogin) throw error;
             throw new Error(`LinkedIn не отдал выдачу: ${error instanceof Error ? error.message : String(error)}. Проверку фильтров LinkedIn стоит повторить позже`);
           }

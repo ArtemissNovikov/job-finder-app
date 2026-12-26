@@ -1,5 +1,3 @@
-// Подставной `claude -p` для макета (13): сервер запускает его вместо CLI, если задана JOBFINDER_CLAUDE.
-// Отвечает по схеме вызова; разбор вакансий — заранее заданный в prototype/data.ts, остальное — правдоподобная заглушка.
 import { readFileSync } from 'node:fs';
 import { ALL_DEMO, demoResume } from './data.ts';
 import { parseBank } from '../src/server/resume-bank.ts';
@@ -15,7 +13,6 @@ process.stdin.setEncoding('utf8');
 for await (const chunk of process.stdin) prompt += chunk;
 
 const title = /Название: (.+)/.exec(prompt)?.[1]?.trim() ?? 'вакансия';
-// Строка таблицы ролей, которую подставной агент предлагает по резюме (06 GR-02): ячейки — словами.
 const DEMO_ROLE_ROW = {
   name: 'Бизнес- и системный аналитик',
   aliases: ['fullstack-аналитик', 'it-аналитик'],
@@ -25,11 +22,8 @@ let output: unknown;
 let delay = 300;
 
 if (has('requirements') && has('map_proposals')) {
-  // Анализ (ADR 0004): номер записи карты — по слову из демо-данных в тексте карты в промпте.
-  // Вердикта в ответе нет — приложение считает его по оценкам требований (06 MR-01).
   const demo = ALL_DEMO.find((d) => d.title === title);
   if (demo?.followUp?.do === 'error') {
-    // Ошибка анализа (S-10): после трёх попыток вакансия во «Входящих» без вердикта.
     process.stdout.write(JSON.stringify({ is_error: true, result: 'демо: ошибка анализа' }));
     process.exit(0);
   }
@@ -55,7 +49,6 @@ if (has('requirements') && has('map_proposals')) {
     map_proposals: [],
   };
 } else if (has('items')) {
-  // Отбор по названию (06 раздел 1): подставная модель решает по словам названия — чужая профессия или грейд из таблицы демо-роли.
   const lines = (/<cards>\n([\s\S]*?)\n<\/cards>/.exec(prompt)?.[1] ?? '').split('\n');
   output = {
     items: lines.map((line) => {
@@ -73,13 +66,11 @@ if (has('requirements') && has('map_proposals')) {
     }),
   };
 } else if (has('stop') && has('factor')) {
-  // Предварительный отсев (06 раздел 9).
   const quote = /Fluent English and Serbian[^\n]*/.exec(prompt)?.[0] ?? null;
   output = quote
     ? { stop: true, factor: 'language', quote, reason: 'Обязателен сербский язык.' }
     : { stop: false, factor: null, quote: null, reason: 'Явных отказов по условию нет.' };
 } else if (has('style') && has('notes')) {
-  // Оформление резюме по картинке (08 ON-08): демо — «современное» оформление с синими заголовками.
   delay = 1500;
   output = {
     style: { font: 'calibri', fontSize: 12, lineHeight: 1.35, nameSize: 30, margin: 48, nameColor: '#1f4e79', accentColor: '#1f4e79', textColor: '#222222', align: 'left', headingCase: 'upper', headingRule: 'line', datesPosition: 'right', skillsLayout: 'inline', layout: 'experience-first' },
@@ -94,7 +85,6 @@ if (has('requirements') && has('map_proposals')) {
     text: `Здравствуйте! Увидел вакансию «${title}». Шесть лет в системном и бизнес-анализе: интеграции, REST API, BPMN. Буду рад обсудить. (демо-текст макета)`,
   };
 } else if (has('actions') && /агент первичной настройки/.test(args.includes('--system-prompt-file') ? readFileSync(args[args.indexOf('--system-prompt-file') + 1], 'utf8') : '')) {
-  // Агент шага первичной настройки (22, разделы 4–5; 25): макет ведёт по шагу — ответы одни и те же для любого резюме.
   delay = 900;
   const system = readFileSync(args[args.indexOf('--system-prompt-file') + 1], 'utf8');
   const step = /сейчас шаг «([^»]+)»/.exec(system)?.[1] ?? '';
@@ -179,7 +169,6 @@ if (has('requirements') && has('map_proposals')) {
       };
     }
   } else {
-    // «Источники»: фильтры строит приложение из роли, грейдов и стран — на сайте источника человек ничего не настраивает.
     const connected = /LinkedIn: вход выполнен/.test(system);
     const filters = readable(JSON.parse(/<filters>\n(\[[\s\S]*?\])\n<\/filters>/.exec(system)?.[1] ?? '[]'), (row) =>
       isRecord(row) ? { id: text(row.id), title: text(row.title), state: text(row.state), numbers: isRecord(row.numbers) ? { found: Number(row.numbers.found), kept: Number(row.numbers.kept) } : null } : null,
@@ -213,7 +202,6 @@ if (has('requirements') && has('map_proposals')) {
     }
   }
 } else if (has('actions')) {
-  // Агент (ADR 0012): интервью (08 TP-5b) и несогласие — по последней реплике соискателя.
   delay = 1200;
   const system = args.includes('--system-prompt-file') ? readFileSync(args[args.indexOf('--system-prompt-file') + 1], 'utf8') : '';
   const lines = prompt.split(/\r?\n/);
@@ -226,19 +214,16 @@ if (has('requirements') && has('map_proposals')) {
   const resumeRules = strings(JSON.parse(/<resume_rules>\s*(\[[\s\S]*?\])\s*<\/resume_rules>/.exec(system)?.[1] ?? '[]'));
   const propose = (type: string, summary: string, params: unknown) => ({ op: 'propose', type, proposal: null, summary, params_json: JSON.stringify(params) });
   if (/оформлени|как в (моём|моем) резюме|классическ|компакт|шрифт|заголовк/.test(said)) {
-    // 19 RS-19: оформление — предложением; параметры — из описания резюме соискателя или «Классическое».
     const design = record(JSON.parse(/<resume_design>\s*(\{[\s\S]*?\})\s*<\/resume_design>/.exec(system)?.[1] ?? '{}'));
     const own = /как в (моём|моем) резюме|моё|мое|как у меня/.test(said) && isRecord(design.style);
     const params = own ? design.style : /классическ/.test(said) ? { preset: 'classic' } : /компакт/.test(said) ? { preset: 'compact' } : /шрифт/.test(said) ? { fontSize: 13.5 } : { accentColor: '#1f4e79' };
     output = { reply: own ? 'Предлагаю собирать резюме в оформлении вашего файла — проверьте.' : 'Предлагаю так — проверьте.', actions: [propose('resume_style_set', 'Оформление', params)] };
   } else if (/^правил[оа] резюме[:\s]/.test(said.trim())) {
-    // 19 RS-18: правило резюме — предложение, применяется после «Да».
     const rule = (replicas.at(-1) ?? '').replace(/^правил[оа] резюме[:\s]*/i, '').trim().replace(/[.!]$/, '');
     output = rule
       ? { reply: `Записываю в правила резюме: «${rule}» — проверьте.`, actions: [{ op: 'propose', type: 'resume_rules_set', proposal: null, summary: 'Правила резюме', params_json: JSON.stringify({ rules: [...resumeRules, rule] }) }] }
       : { reply: 'Какое правило добавить? Например: «в навыках сначала инструменты из вакансии».', actions: [] };
   } else if (inVacancy && /резюме|подними|опусти|убери пункт|название\s*[—-]|на русском|на английском/.test(said)) {
-    // 08 RV-09: «Агент» — диспетчер, сборщик резюме — инструмент (resume_build, ADR 0012).
     const lang = /на русском/.test(said) ? 'ru' : /на английском/.test(said) ? 'en' : null;
     const wish = (replicas.at(-1) ?? '').replace(/^поправить резюме:\s*/i, '').trim();
     output = {
@@ -246,11 +231,9 @@ if (has('requirements') && has('map_proposals')) {
       actions: [{ op: 'do', type: 'resume_build', proposal: null, summary: 'Резюме', params_json: JSON.stringify({ wish, lang }) }],
     };
   } else if (country && /не подходит/.test(said)) {
-    // Две правки сразу: «Да» у каждой и «Да, всё» (ADR 0012, «„Да“ — без модели»).
     const what = /([^;.,]+) не подходит/.exec(said)?.[1]?.trim() ?? 'это';
     output = { reply: 'Две правки — проверьте каждую.', actions: [propose('conditions_set', 'Условия', { anyFormat: { add: [country] } }), propose('role_set', 'Роль', { memoRules: [...memoRules, `${what} — не подходит`] })] };
   } else if (country && /удал[её]нно|формат|не работа|стран/.test(said)) {
-    // 06 CN-02: правка «Моих условий» — предложение, применяется после «Да».
     const remove = /убер|удали|исключ|не работа/.test(said);
     const list = /удал[её]нно/.test(said) ? 'remoteOnly' : 'anyFormat';
     const params = remove ? { anyFormat: { remove: [country] }, remoteOnly: { remove: [country] } } : { [list]: { add: [country] } };
@@ -267,7 +250,6 @@ if (has('requirements') && has('map_proposals')) {
     };
   } else if (/интервью|interview|собес|техничк|скрининг/.test(talk)) {
     const minutes = /(\d+)\s*(мин|minutes|min)/.exec(talk)?.[1] ?? (/полчаса|30/.test(talk) ? '30' : /час|hour/.test(talk) ? '60' : null);
-    // Отклик: текущая вакансия или по компании из <applications>.
     const current = /<vacancy id="(\d+)">/.exec(prompt)?.[1];
     const apps = [...system.matchAll(/- vacancy_id (\d+): ([^—\r\n]+) —/g)].map((m) => ({ id: m[1], company: m[2].trim() }));
     const found = current ?? apps.find((a) => talk.includes(a.company.toLowerCase().split(' ')[0]))?.id;
@@ -301,15 +283,12 @@ if (has('requirements') && has('map_proposals')) {
       }
     : { reply: 'Какой вердикт правильный — «Подходит», «Подходит с оговорками» или «Не подходит»? И коротко почему.', actions: [] });
 } else if (has('places') && has('coverage')) {
-  // Резюме под вакансию (08 RV-04): демо-сборка; «название — …» в пожелании агента меняет название.
   delay = 3000;
   const lang = /Язык резюме: русский/.test(prompt) ? 'ru' : 'en';
   const wished = /название\s*[—-]\s*([^\r\n,«»"]+)/i.exec(/<wish>([\s\S]*?)<\/wish>/.exec(prompt)?.[1] ?? '')?.[1]?.trim();
-  // Пункты — из банка в системном промпте сборщика (<stories>), как у настоящей модели.
   const system = readFileSync(args[args.indexOf('--system-prompt-file') + 1], 'utf8');
   output = demoResume(wished ?? title, lang, parseBank(/<stories>\n([\s\S]*?)\n<\/stories>/.exec(system)?.[1] ?? ''));
 } else if (has('questions') && has('summary')) {
-  // Разбор интервью по транскрипту (08 TP-5c): вопросы — из самого транскрипта; с пометкой — «идёт» почти до таймаута.
   const transcript = /<transcript>\n([\s\S]*?)\n<\/transcript>/.exec(prompt)?.[1] ?? '';
   const system = readFileSync(args[args.indexOf('--system-prompt-file') + 1], 'utf8');
   delay = transcript.includes(SLOW_MARK) ? 580_000 : 4000;

@@ -11,14 +11,12 @@ export interface Parsed {
 
 interface Raw {
   speaker: string | null;
-  /** Говорящего назвал сам файл: меткой, полем или временем у имени, а не просто «Слово: …». */
   marked: boolean;
   t: number | null;
   text: string;
 }
 
 export const MAX_CHARS = 600_000;
-/** Предел размера самого файла, знаков: интерфейс не берёт файлы больше 3 МБ. */
 export const MAX_FILE_CHARS = 3_000_000;
 const MIN_CHARS = 300;
 const TIME = String.raw`(\d{1,2}:\d{2}(?::\d{2})?)(?:[.,]\d{1,3})?`;
@@ -150,7 +148,7 @@ function fromLines(text: string): Raw[] {
   return out;
 }
 
-/** «Важно: …» — слово из речи. Чего здесь нет, считается именем: лишний говорящий лучше имени, ушедшего модели (NFR-36). */
+// Чего здесь нет, считается именем: лишний говорящий лучше имени, ушедшего модели.
 const SPEECH = /^(?:note|important|question|answer|example|summary|p\.? ?s\.?|важно|вопрос|ответ|пример|например|кстати|примечание|внимание|итог|итого|плюс|минус|цель|задача|результат|проблема|решение|первое|второе|третье|во-первых|во-вторых|в-третьих)$/iu;
 const isSpeech = (label: string) => /^\p{Ll}/u.test(label) || SPEECH.test(label);
 
@@ -170,7 +168,6 @@ function foldStray(turns: Raw[]): Raw[] {
   return out;
 }
 
-/** Сплошной текст одним куском — режем по предложениям, чтобы разбор мог сослаться на место. */
 function chunk(text: string, size = 500): string[] {
   const sentences = text.match(/[^.!?…]+[.!?…]+["»)]?\s*|[^.!?…]+$/g) ?? [text];
   const out: string[] = [];
@@ -193,7 +190,6 @@ export function parseTranscript(input: string): Parsed {
     throw new TranscriptError('файл не текстовый: нужен .txt, .vtt, .srt или .json — docx и pdf сохраните как текст');
   }
   if (!text.trim()) throw new TranscriptError('файл пустой');
-  // Сам файл может быть больше разговора: в .json и .vtt у каждой фразы — служебные поля. Длина разговора проверяется ниже.
   if (text.length > MAX_FILE_CHARS) throw new TranscriptError('файл слишком большой для транскрипта — больше 3 миллионов знаков');
 
   const first = text.trimStart()[0];
@@ -206,7 +202,6 @@ export function parseTranscript(input: string): Parsed {
 
   let merged: Omit<Raw, 'marked'>[] = [];
   if (diarized) {
-    // Подряд идущие куски одного говорящего — одна реплика (субтитры режут речь по строкам).
     let speaker: string | null = null;
     for (const r of raw) {
       speaker = r.speaker ?? speaker;

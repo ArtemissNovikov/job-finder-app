@@ -4,10 +4,6 @@ import { api } from './api.ts';
 import { sourceLabel } from './common.tsx';
 import type { ToastData } from './common.tsx';
 
-/**
- * 08 UX-25, 06 TR-09: карточки, отсеянные по названию до чтения текста, — свёрнутый список под группами «Отсеянных».
- * Это не вакансии: текста и вердикта у них нет; список — контроль отбора, в непросмотренные он не входит.
- */
 export function TitleDropped({ version, onToast, onAgent }: { version: string; onToast: (toast: ToastData) => void; onAgent: (text: string) => void }) {
   const [rows, setRows] = useState<TitleDroppedRow[] | null>(null);
   const [suggest, setSuggest] = useState<TitleDroppedRow | null>(null);
@@ -20,7 +16,6 @@ export function TitleDropped({ version, onToast, onAgent }: { version: string; o
     await api.restoreTitleDropped(row.sourceId, row.externalId);
     await load();
     onToast({ text: `Будет прочитана при следующей проверке: ${row.title}` });
-    // Отсеяна как чужая профессия, а соискатель её вернул — возможно, это ещё одно название его роли (06 RL-02).
     setSuggest(row.decision === 'drop_role' ? row : null);
   };
   return (

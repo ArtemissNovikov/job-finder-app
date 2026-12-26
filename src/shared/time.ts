@@ -1,13 +1,9 @@
-// Время интервью (08 IV-03): хранится как момент времени (UTC), показывается в поясе соискателя и в поясе HR.
-// Пояса — имена IANA (Europe/Belgrade): летнее время считает Intl, а не агент.
-
 export interface ZonedParts {
   year: number;
   month: number;
   day: number;
   hour: number;
   minute: number;
-  /** 0 — воскресенье, 1 — понедельник … 6 — суббота. */
   weekday: number;
 }
 
@@ -48,7 +44,7 @@ export function zonedParts(date: Date, tz: string): ZonedParts {
 export function zonedToUtc(year: number, month: number, day: number, hour: number, minute: number, tz: string): Date {
   const wall = Date.UTC(year, month - 1, day, hour, minute);
   let guess = wall;
-  // Две итерации хватает и для перехода на летнее время.
+  // Двух поправок хватает и на переход на летнее время.
   for (let i = 0; i < 3; i++) {
     const p = zonedParts(new Date(guess), tz);
     const seen = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
@@ -85,7 +81,6 @@ export function dayMonthRu(date: Date, tz: string): string {
   return `${p.day} ${MONTH_RU[p.month - 1]}`;
 }
 
-/** «2026-11-12» — дата момента в поясе `tz`, а не в UTC: около полуночи они расходятся на день. */
 export function isoDate(date: Date, tz: string): string {
   const p = zonedParts(date, tz);
   return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;

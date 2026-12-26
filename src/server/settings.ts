@@ -25,7 +25,6 @@ export function sanitizeSettings(body: Partial<Settings>): Partial<Settings> {
   if (Number.isInteger(body.hirifyMaxReads) && Number(body.hirifyMaxReads) >= 1 && Number(body.hirifyMaxReads) <= 1000) {
     patch.hirifyMaxReads = body.hirifyMaxReads;
   }
-  // Фильтры источников здесь не меняются: только своими действиями и агентом (05 DS-09).
   if (Number.isInteger(body.linkedinMaxReads) && Number(body.linkedinMaxReads) >= 1 && Number(body.linkedinMaxReads) <= 200) {
     patch.linkedinMaxReads = body.linkedinMaxReads;
   }
@@ -54,13 +53,11 @@ export function sanitizeSettings(body: Partial<Settings>): Partial<Settings> {
   if (body.resumeDir === null || (typeof body.resumeDir === 'string' && /^([a-zA-Z]:[\\/]|\\\\|\/)/.test(body.resumeDir.trim()))) {
     patch.resumeDir = body.resumeDir === null ? null : body.resumeDir.trim();
   }
-  // Шапка резюме (19 RS-05) — форма «Настройки → Профиль»; только строки, по языкам.
   if (body.resumeHeaders && typeof body.resumeHeaders === 'object') {
     patch.resumeHeaders = { en: readHeader(body.resumeHeaders.en), ru: readHeader(body.resumeHeaders.ru) };
   }
   if (Number.isInteger(body.resumeSummaryMaxChars) && Number(body.resumeSummaryMaxChars) >= 150 && Number(body.resumeSummaryMaxChars) <= 1000) {
     patch.resumeSummaryMaxChars = body.resumeSummaryMaxChars;
   }
-  // «Мои условия» и правила резюме здесь не меняются: только агент с подтверждением (06 CN-02, 19 RS-18).
   return patch;
 }

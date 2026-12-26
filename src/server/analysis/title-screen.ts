@@ -4,15 +4,10 @@ import { withRole } from '../../shared/role.ts';
 import type { Settings } from '../../shared/types.ts';
 import { readStructured, runClaude } from './claude.ts';
 
-// Отбор по названию дешёвой моделью (06 раздел 1, TR-03…TR-11): до чтения полного текста модель одним вызовом решает
-// по названиям новых карточек источника — берём, не моя роль, не мой грейд. Экономия, а не отдельное правило: работает
-// по той же таблице ролей и грейдов, что и анализ, и отсекает только явное.
-// Инструкция — блок «Отбор по названию» файла правил (TR-11): правка действует со следующего вызова.
-
 export const TITLE_DECISIONS = ['keep', 'drop_role', 'drop_grade'] as const;
 export type TitleDecision = (typeof TITLE_DECISIONS)[number];
 
-/** Не больше стольких названий в одном вызове (TR-04): проба на 100–120 названиях ошибок от размера не показала. */
+// Проба на 100–120 названиях: ошибок от размера пачки нет.
 export const TITLE_BATCH = 100;
 
 export const TITLE_SCHEMA = {
@@ -49,7 +44,6 @@ export type TitleScreenOutcome =
   | { kind: 'error'; message: string };
 
 export interface TitleScreen {
-  /** Решение по каждому названию, в том же порядке. Названий — не больше TITLE_BATCH. */
   screen(titles: string[], settings: Settings): Promise<TitleScreenOutcome>;
 }
 
@@ -58,7 +52,6 @@ export function extractTitlePrompt(rules: string): string | null {
   return match ? match[1].trim() : null;
 }
 
-/** Ответ модели — в решения по порядку карточек. Нет решения по карточке или оно не из списка — «берём» (TR-06). */
 export function readTitleVerdicts(output: unknown, count: number): TitleVerdict[] | null {
   const { items } = record(output);
   if (!Array.isArray(items)) return null;
@@ -86,7 +79,6 @@ export function createTitleScreen(options: { sandboxDir: string; rulesPath: stri
       }
       const instruction = extractTitlePrompt(rules);
       if (!instruction) return { kind: 'error', message: 'в rules/vacancy.md не найдена инструкция отбора по названию (06 TR-11)' };
-      // Модели уходят только названия — без компании, места и данных соискателя, кроме таблицы ролей (TR-04).
       const prompt = `<cards>\n${titles.map((title, i) => `${i + 1}. ${title.replace(/\s+/g, ' ').trim()}`).join('\n')}\n</cards>`;
       const run = await runClaude({
         command,

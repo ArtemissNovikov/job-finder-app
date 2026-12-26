@@ -1,6 +1,3 @@
-// Первичная настройка, этап 1 (22, разделы 3–5; 25): отдельный экран по шагам. Здесь — шаги, их состояние и правила
-// закрытия, общие для сервера и экрана. Дальний шаг, доступность и итог шага не хранятся — вычисляются (25, раздел 3.3).
-
 import type { Conversation, ProximityEntry } from './types.ts';
 import type { Filter, FilterSource } from './filters.ts';
 import type { Role } from './role.ts';
@@ -40,9 +37,7 @@ export const STEP_BUTTON: Record<OnbStep, string> = {
 export const hasAgent = (step: OnbStep): boolean => step !== 'resume';
 
 export interface StepState {
-  /** Соискатель закрыл шаг кнопкой; снимается приложением, когда обязательное для шага перестало выполняться. */
   closed: boolean;
-  /** Ранний шаг правили после того, как этот был закрыт: агент скажет о сверке, когда шаг откроют (25 FL-02). */
   stale: boolean;
   greeted: boolean;
 }
@@ -57,10 +52,8 @@ export type RequirementMark = (typeof REQUIREMENT_MARKS)[number];
 export const MARK_LABEL: Record<RequirementMark, string> = { did: 'делал', similar: 'похожее', didnt: 'не делал' };
 
 export interface Onboarding {
-  /** Соискатель нажал «Закончить настройку»; ставится один раз, не снимается (25 FL-07). */
   done: boolean;
   doneAt: string | null;
-  /** Шаг «Резюме» закрывался хотя бы раз: до этого ничего не сохраняется. */
   started: boolean;
   openStep: OnbStep;
   steps: Record<OnbStep, StepState>;
@@ -106,7 +99,6 @@ export function sanitizeOnboarding(raw: unknown): Onboarding {
   return next;
 }
 
-/** Настройка считается пройденной: нажата «Закончить настройку» или в базе уже есть вакансии — профиль настроен по-старому (25 FL-07). */
 export const setupPassed = (onboarding: Onboarding, hasVacancies: boolean): boolean => onboarding.done || hasVacancies;
 
 export function farStep(onboarding: Onboarding): OnbStep {
@@ -175,7 +167,6 @@ export function stepSummary(step: OnbStep, f: StepFacts): string {
   }
 }
 
-/** Приветствие на пустом шаге «Резюме» — пишет приложение, модель не вызывается (25 UC-01). */
 export const WELCOME =
   'Приложение ищет вакансии, оценивает их по вашему опыту и готовит отклики. Настройка — шесть шагов: резюме, роль, опыт (два шага), условия, источники. Начните с резюме: текст из файла достаёт само приложение, контакты модели не уходят.';
 
@@ -198,10 +189,6 @@ export interface ResumeUploadBrief {
   chars: number;
   pages: number | null;
   warning: string | null;
-  /**
-   * Замена резюме (25 UC-06): контакты, которые соискатель раньше вписал руками, — они остаются в поле, а найденное
-   * в новом файле показывается рядом. Первая загрузка — пусто.
-   */
   manual: Partial<ResumeContacts>;
 }
 
@@ -212,7 +199,6 @@ export interface FilterNumbers {
   notGrade: number;
 }
 
-/** Действующее резюме (25, раздел 3.3): что за файл загружен. Сам файл — в папке профиля, текст без контактов — profileText. */
 export interface ResumeFileInfo {
   fileName: string;
   lang: 'en' | 'ru';
@@ -237,7 +223,6 @@ export interface OnboardingView {
   openStep: OnbStep;
   far: OnbStep;
   steps: { id: OnbStep; title: string; closed: boolean; available: boolean; summary: string; canClose: boolean; blocker: string | null }[];
-  /** Разговор открытого шага; у шага «Резюме» — null. */
   conversation: Conversation | null;
   thinking: boolean;
   agentFailed: boolean;
@@ -256,13 +241,8 @@ export interface OnboardingView {
 }
 
 export const MAP_SECTIONS = ['Общее', 'Навыки', 'Инструменты', 'Домены'];
-/** Раздел карты для записей из отмеченных частых требований — на шаге «что делали» их нет. */
 export const REQUIREMENTS_SECTION = 'Частые требования';
 
-/**
- * Записи шага «Опыт: что делали» — уровень «есть», по разделам, со сквозной нумерацией (25 UC-09). Один порядок для экрана
- * и для агента: «седьмое убери» значит одно и то же.
- */
 export function haveList(entries: ProximityEntry[]): { n: number; section: string; entry: ProximityEntry }[] {
   const own = entries.filter((e) => e.level === 'have' && e.section !== REQUIREMENTS_SECTION);
   const order = (e: ProximityEntry) => {

@@ -1,6 +1,5 @@
 import { record, records, strings, text } from './read.ts';
 
-/** Колонки грейда (06 GR-02). Слова вакансии с колонками соотносит модель — списка слов грейда в коде нет. */
 export const GRADES = ['intern', 'junior', 'middle', 'senior', 'lead'] as const;
 export type Grade = (typeof GRADES)[number];
 
@@ -18,7 +17,6 @@ export interface GradeCell {
 }
 
 export interface RoleRow {
-  /** Постоянный номер роли: не меняется при правке названия — по нему к роли привязаны фильтры (25, раздел 3.3). */
   id: string;
   name: string;
   aliases: string[];
@@ -35,7 +33,6 @@ export interface Role {
   skillGroups: string[];
 }
 
-/** У нового профиля роль пустая: её задаёт соискатель через агента (RL-02). */
 export const DEFAULT_ROLE: Role = {
   name: '',
   roles: [],
@@ -50,7 +47,6 @@ export const ROLE_FIELDS = ['name', 'roles', 'foreignProfessions', 'memoRules', 
 
 const LISTS = ['foreignProfessions', 'memoRules', 'hiringManagerQueries', 'skillGroups'] as const;
 const TEXTS = ['name', 'hiringManagers'] as const;
-/** Названия профессий — без учёта регистра: хранятся строчными. */
 const LOWER: readonly string[] = ['foreignProfessions'];
 
 const strList = (v: unknown): string[] | null =>
@@ -68,7 +64,6 @@ function gradeCell(v: unknown): GradeCell {
   return { fits: fits !== false, condition: text(condition).trim() };
 }
 
-/** Таблица из правки: строки без названия отбрасываются; одна и та же роль дважды — остаётся последняя. */
 function roleRows(v: unknown): RoleRow[] | null {
   if (!Array.isArray(v)) return null;
   const rows = new Map<string, RoleRow>();
@@ -86,10 +81,6 @@ function roleRows(v: unknown): RoleRow[] | null {
   return [...rows.values()];
 }
 
-/**
- * Постоянные номера ролей. Строка с номером, который есть в прежней таблице, сохраняет его — так роль переименовывают;
- * без номера — получает номер прежней роли с тем же названием; новая роль — новый номер.
- */
 export function withRoleIds(rows: RoleRow[], current: RoleRow[]): RoleRow[] {
   const known = new Set(current.map((r) => r.id).filter(Boolean));
   const byName = new Map(current.map((r) => [r.name.trim().toLowerCase(), r.id]));
@@ -107,7 +98,6 @@ export function withRoleIds(rows: RoleRow[], current: RoleRow[]): RoleRow[] {
   });
 }
 
-/** Проверка правки роли — общая для агента и загрузки из файла; неверные поля отбрасываются. */
 export function sanitizeRole(body: unknown): Partial<Role> {
   const b = record(body);
   const patch: Partial<Role> = {};

@@ -167,7 +167,6 @@ function readField<K extends keyof ResumeStyle>(style: Partial<Pick<ResumeStyle,
   if (read !== null) style[key] = read;
 }
 
-/** Только годные поля оформления: неверные значения отбрасываются, числа — в допустимых пределах. */
 export function readStyle(value: unknown): Partial<ResumeStyle> {
   const fields = record(value);
   const style: Partial<ResumeStyle> = {};
@@ -195,10 +194,6 @@ export function styleValue(style: ResumeStyle, key: keyof ResumeStyle): string {
   return VALUE_LABEL[key]?.[v] ?? String(v);
 }
 
-/**
- * Правка оформления (агент, resume_style_set): `preset` — сначала весь вариант, затем остальные поля поверх.
- * null — менять нечего.
- */
 export function nextStyle(current: ResumeStyle, params: Record<string, unknown>): ResumeStyle | null {
   const fields = readStyle(params);
   if (!Object.keys(fields).length) return null;

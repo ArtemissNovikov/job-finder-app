@@ -37,20 +37,14 @@ export const LANGUAGE_PREP: Record<string, string> = {
 };
 
 export interface Conditions extends CountryLists {
-  /** Языки, которыми соискатель владеет (MR-12, MR-13) — коды из LANGUAGE_LABEL. Заданы — проверка языка вакансии включена. */
   languages: string[];
 }
 
-/**
- * У нового профиля условия пустые: их задаёт соискатель через агента (CN-02). Языков нет — нет и проверки языка вакансии.
- * Оба списка стран пусты — подходит только удалёнка без привязки к стране (LR-03).
- */
 export const DEFAULT_CONDITIONS: Conditions = { ...EMPTY_LISTS, languages: [] };
 
 const strList = (v: unknown): string[] | null =>
   Array.isArray(v) && v.every((x) => typeof x === 'string') ? [...new Set(v.map((x) => x.trim()).filter(Boolean))] : null;
 
-/** Языки из правки: только известные коды; иначе — null, правка языков не принимается. */
 export function sanitizeLanguages(v: unknown): string[] | null {
   const langs = strList(v)?.map((l) => l.toLowerCase());
   return langs && langs.length && langs.every((l) => l in LANGUAGE_LABEL) ? langs : null;
@@ -74,19 +68,16 @@ export function conditionValue(c: Conditions, key: ConditionKey): string {
   return describeList(c, key);
 }
 
-// Метки текстов для модели (06 CN-03): блок условий — в памятке и отсеве, значения — в самом блоке.
 export const CONDITIONS_MARK = '{{условия}}';
 export const ANY_FORMAT_MARK = '{{страны любой формат}}';
 export const REMOTE_ONLY_MARK = '{{страны удалённо}}';
 export const LANGUAGES_MARK = '{{языки}}';
 
-/** Блок условий — текст между метками файла правил: один для памятки анализа и инструкции отсева (06 CN-03). */
 export function extractConditionsBlock(rules: string): string | null {
   const match = rules.match(/<!-- начало условий -->\s*([\s\S]*?)\s*<!-- конец условий -->/);
   return match ? match[1].trim() : null;
 }
 
-/** Блок условий со значениями соискателя. Модели уходят только страны — регионы нужны для показа (22). Список пуст — «нет». */
 export function renderConditions(c: Conditions, block: string): string {
   const langs = c.languages.map((l) => LANGUAGE_LABEL[l] ?? l).join(' и ');
   const names = (codes: string[]) => (codes.length ? codes.map(countryName).join(', ') : 'нет');

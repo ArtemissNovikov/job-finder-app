@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compare, count, parseCounts, parseReport, raised, tightened, withoutReason } from '../scripts/lint.ts';
+import { commentLines } from '../scripts/comment-rule.ts';
+import { compare, count, grown, parseCounts, parseReport, raised, tightened, withoutReason } from '../scripts/lint.ts';
 
 const problem = (rule: string, file: string) => ({ rule, file, line: 1, message: '' });
 
@@ -17,6 +18,12 @@ test('линтер: baseline нельзя поднять правкой файл
   assert.deepEqual(raised({ as: { 'a.ts': 1 } }, tightened({}, { as: { 'a.ts': 1 } })), ['as: было 0, стало 1'], 'дошедшее до нуля остаётся под запретом');
 });
 
+test('линтер: lint:update закрепляет перенос и замену, но не рост и не новое правило', () => {
+  assert.deepEqual(grown({ comment: { 'b.ts': 2 } }, { comment: { 'a.ts': 2 } }), []);
+  assert.deepEqual(grown({ comment: { 'a.ts': 2, 'b.ts': 1 } }, { comment: { 'a.ts': 2 } }), ['comment: было 2, стало 3']);
+  assert.deepEqual(grown({ fresh: { 'a.ts': 1 } }, { comment: {} }), ['fresh: было 0, стало 1']);
+});
+
 test('линтер: отключить правило можно только с причиной', () => {
   const off = ['oxlint', 'disable-next-line'].join('-');
   const ignore = ['@ts', 'ignore'].join('-');
@@ -29,4 +36,13 @@ test('линтер: отчёт без файлов — ошибка, а не «�
   assert.throws(() => parseReport('{"diagnostics":[],"number_of_files":0}'), /ни одного файла/);
   assert.throws(() => parseReport('{"ok":true}'), /незнакомый формат/);
   assert.throws(() => parseCounts('{"as":{"a.ts":"1"}}'), /положительные числа/);
+});
+
+test('линтер: комментарий считается построчно, служебные директивы и типы в .mjs — нет', () => {
+  const comment = (value: string, line = 1, type = 'Line') => ({ type, value, loc: { start: { line } } });
+  assert.deepEqual(commentLines([comment(' почему', 3), comment('*\n * первое\n * второе\n ', 7, 'Block')], 'a.ts'), [3, 7, 8, 9, 10]);
+  const off = ['oxlint', 'disable-next-line'].join('-');
+  assert.deepEqual(commentLines([comment(` ${off} no-console -- журнал запуска`), comment('/ <reference types="vite/client" />'), comment('!/usr/bin/env node', 1, 'Shebang')], 'a.ts'), []);
+  const types = comment('* @type {string}', 1, 'Block');
+  assert.deepEqual([commentLines([types], 'a.mjs'), commentLines([types], 'a.ts')], [[], [1]]);
 });

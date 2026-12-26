@@ -9,7 +9,6 @@ import type { Row } from './sql.ts';
 export interface ResumeVersion {
   id: number;
   lang: ResumeLang;
-  /** Не читается — `null`: версия остаётся в истории, но показать её нечем. */
   doc: ResumeDoc | null;
   edited: boolean;
   current: boolean;
@@ -17,7 +16,6 @@ export interface ResumeVersion {
   createdAt: string;
 }
 
-/** Порядок полей — как в базе: от него зависит вид JSON в ответе API. */
 function storedDoc(row: Row): ResumeDoc | null {
   const stored = record(json(row, 'doc_json'));
   const doc = readResumeDoc(stored);
@@ -36,7 +34,6 @@ const toVersion = (row: Row): ResumeVersion => ({
   createdAt: text(row, 'created_at'),
 });
 
-/** Версии резюме вакансии — старая первой. */
 export function resumeVersions(db: Db, vacancyId: number): ResumeVersion[] {
   const rows = all(db, "SELECT id, lang, doc_json, edited, current, data_hash, created_at FROM resumes WHERE vacancy_id = ? AND kind = 'version' ORDER BY id", vacancyId);
   return readAll(rows, toVersion);
@@ -59,7 +56,6 @@ export function deleteResumeError(db: Db, vacancyId: number): void {
   run(db, "DELETE FROM resumes WHERE vacancy_id = ? AND kind = 'error'", vacancyId);
 }
 
-/** Новая версия сразу становится текущей. */
 export function addResumeVersion(db: Db, vacancyId: number, version: { lang: ResumeLang; doc: ResumeDoc; edited: boolean; dataHash: string }): void {
   const at = now();
   transaction(db, () => {

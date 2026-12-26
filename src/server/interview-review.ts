@@ -16,7 +16,6 @@ import { guessMe, parseTranscript, TranscriptError } from './transcript.ts';
 
 const running = new Set<number>();
 
-/** Разбор относится к этим репликам и этому «кто вы»: сменилось — он устарел (IR-11). */
 function hashOf(row: StoredReview): string {
   return hashText(`${row.turnsText}|${row.me ?? ''}`);
 }
@@ -78,10 +77,6 @@ export function view(db: Db, interviewId: number): ReviewView {
   };
 }
 
-/**
- * Загрузка транскрипта (IR-02): заменяет прежний. Нечитаемый файл прежний транскрипт не трогает — причина уходит ошибкой;
- * транскрипта ещё не было — строка «файл не разобран» с причиной.
- */
 export function upload(db: Db, interviewId: number, fileName: string, text: string): ReviewBrief {
   const interview = getInterview(db, interviewId);
   if (Date.parse(interview.startsAt) > Date.now()) throw new ActionError('интервью ещё не прошло — транскрипт загружается после него');
@@ -154,7 +149,7 @@ const SCHEMA = {
     learned: NOTE,
     next_steps: NOTE,
     proposals: NOTE,
-    // Итог — последним: модель пишет его, когда вопросы уже разобраны.
+    // Последним: модель пишет итог, когда вопросы уже разобраны.
     summary: { type: 'string' },
   },
 };
@@ -187,7 +182,6 @@ function requirementsOf(vacancyId: number, db: Db): string {
     .join('\n');
 }
 
-/** Подписи реплик для модели: имён нет (IR-05). */
 function labels(turns: Turn[], me: string | null): Map<string, string> {
   const out = new Map<string, string>();
   let other = 0;
@@ -203,7 +197,6 @@ export function renderTurns(turns: Turn[], me: string | null): string {
   return turns.map((t) => `[${t.n}] ${t.speaker ? `${label.get(t.speaker)}: ` : ''}${t.text}`).join('\n');
 }
 
-/** Ответ модели → разбор: номера реплик проверяются, ссылки мимо отбрасываются (IR-07). */
 export function normalize(raw: unknown, turns: Turn[]): ReviewAnalysis | null {
   if (!read.isRecord(raw) || typeof raw.summary !== 'string' || !Array.isArray(raw.questions)) return null;
   const text = (v: unknown) => read.text(v).trim();

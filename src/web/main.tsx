@@ -5,7 +5,6 @@ import { PrintResume } from './Resume.tsx';
 import './styles.css';
 import { applyTheme, savedTheme } from './common.tsx';
 
-// Тема (08 UI-03): тёмная по умолчанию, выбор — в браузере, до первой отрисовки.
 applyTheme(savedTheme());
 
 const params = new URLSearchParams(location.search);

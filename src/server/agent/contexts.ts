@@ -28,7 +28,7 @@ export async function hirifyContext(deps: AgentDeps, wantGuide: boolean): Promis
     await syncHirify(deps.db, key);
     let guide: string | null = null;
     if (wantGuide) {
-      // Справочник фильтров большой (~60 тыс. символов) — только когда разговор про поиски; кеш на сутки.
+      // Справочник — около 60 тыс. символов: нужен только разговору про поиски.
       const file = join(deps.dataDir, 'hirify-filter-guide.txt');
       if (guideCache && Date.now() - guideCache.at < 86_400_000) guide = guideCache.text;
       else if (existsSync(file) && Date.now() - statSync(file).mtimeMs < 86_400_000) guide = readFileSync(file, 'utf8');
@@ -79,7 +79,6 @@ export function filterPlacesContext(): string {
   ].join('\n');
 }
 
-/** Регионы и сколько стран в каждом — с правками состава у этого соискателя. */
 export const regionsContext = ({ regionEdits }: Conditions): string =>
   REGIONS.map((r) => `${r.name} (${r.names.join(', ')}) — стран: ${regionCountries(r.key, regionEdits).length}`).join('\n');
 
@@ -95,7 +94,6 @@ export function vacancyContext(db: Db, vacancyId: number): string {
     .map((r) => {
       const a = r.assessment ? ASSESSMENT_LABEL[r.assessment] : r.level;
       const map = r.mapEntry ? `карта: ${r.mapEntry}` : 'оценено агентом';
-      // 06 MR-14: отказ по условию без цитаты из текста на вердикт не повлиял — агент должен это знать.
       const uncounted = r.uncounted ? ', без цитаты в тексте — не засчитано' : '';
       return `- [${a}, ${r.mandatory === false ? 'желательно' : 'обязательно'}${uncounted}] «${r.quote}» — ${r.rationale ?? r.requirement} (${map})`;
     })

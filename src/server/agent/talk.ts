@@ -29,7 +29,6 @@ export async function sendMessage(deps: AgentDeps, vacancyId: number | null, tex
   if (agreed.length) return { kind: 'ok', conversation: await confirmProposals(deps, vacancyId, agreed, { said: text.trim() }) };
   repo.addMessage(db, convId, 'user', text.trim());
 
-  // Анализ на паузе по лимиту подписки — чат тоже не отвечает (ADR 0012).
   const pause = repo.getWorkerState(db).pause;
   if (pause?.reason === 'limit' && (!pause.resetAt || Date.parse(pause.resetAt) > Date.now())) {
     const when = pause.resetAt ? `сбросится в ${resetTime(new Date(pause.resetAt))}` : 'время сброса неизвестно';
@@ -72,7 +71,6 @@ export async function sendMessage(deps: AgentDeps, vacancyId: number | null, tex
     vacancyId !== null ? `<resume>\n${resume.describeForAgent(db, vacancyId)}\n</resume>` : '',
     vacancyId !== null && reviews ? `<interview_reviews>\n${reviews}\n</interview_reviews>` : '',
     `<now>${nowContext(settings.timeZone)}</now>`,
-    // Окно истории: общий разговор живёт долго — агенту уходят последние N сообщений (ADR 0012, дополнение 2026-11-18).
     `<conversation>\n${renderConversation(history.slice(-settings.agentHistoryLimit))}\n</conversation>`,
     'Ответь на последнюю реплику соискателя.',
   ].join('\n\n');

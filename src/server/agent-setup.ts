@@ -16,11 +16,6 @@ import { MARK_LABEL, STEP_BUTTON, STEP_TITLE, haveList } from '../shared/setup.t
 import type { OnbStep } from '../shared/setup.ts';
 import type { AgentActionType, Settings } from '../shared/types.ts';
 
-// Агент шага первичной настройки (22, разделы 4–5; 25 FL-02, UC-07…UC-18). У каждого шага — свой разговор, своя
-// инструкция и свои действия; агент получает объект шага в текущем виде и события — что соискатель сделал щелчком.
-// Тот же вызов модели и то же применение действий, что у «Агента» (ADR 0012); отличие одно: на шаге настройки действие
-// по словам соискателя применяется сразу — объект шага у него перед глазами, — а по своей инициативе агент только предлагает.
-
 export type TurnReason = 'reply' | 'confirmed' | 'open' | 'stale' | 'checked' | 'connected';
 
 type AgentStep = Exclude<OnbStep, 'resume'>;
@@ -33,7 +28,6 @@ const ALLOWED: Record<AgentStep, AgentActionType[]> = {
   sources: ['filters_set', 'filter_approve', 'role_set'],
 };
 
-/** Что агент делает сам, без реплики соискателя: только черновики, которые шаг показывает списком. */
 const SELF: Partial<Record<AgentStep, AgentActionType[]>> = { did: ['map_fill'], didnt: ['requirements_set'] };
 
 const COMMON = (step: AgentStep) => `Ты — агент первичной настройки приложения Job Finder: оно ищет вакансии для соискателя и оценивает их по его опыту. Настройка идёт по шагам; сейчас шаг «${STEP_TITLE[step]}», говори только о нём. Объект шага соискатель видит на экране над разговором — не пересказывай его целиком, говори, что изменилось и что нужно от него.
@@ -137,10 +131,6 @@ export function addUserMessage(db: Db, step: OnbStep, text: string): void {
   repo.addMessage(db, repo.openConversation(db, null, repo.stepScope(step)), 'user', text);
 }
 
-/**
- * Одно обращение к агенту шага. Не удалось — в ленте строка приложения, объект шага не меняется, обращение можно
- * повторить с той же причиной. Возвращает, удалось ли.
- */
 export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReason, after: () => void = () => undefined): Promise<boolean> {
   if (step === 'resume' || thinking.has(step)) return false;
   const { db } = deps;

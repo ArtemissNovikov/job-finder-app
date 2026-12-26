@@ -35,7 +35,6 @@ export function deleteContactAt(db: Db, vacancyId: number, at: string): void {
   run(db, 'DELETE FROM contacts WHERE id = (SELECT MAX(id) FROM contacts WHERE vacancy_id = ? AND created_at = ?)', vacancyId, at);
 }
 
-/** Другие вакансии с тем же контактом; `normalized` — как при записи. */
 export function vacanciesWithContact(db: Db, vacancyId: number, normalized: string): { title: string; company: string | null }[] {
   const rows = all(
     db,
@@ -59,7 +58,6 @@ export function messagesOf(db: Db, vacancyId: number): ApplicationMessage[] {
   }));
 }
 
-/** Без `stories` и `gaps` — ручная правка: прежние сохраняются. */
 export function saveMessage(
   db: Db,
   vacancyId: number,

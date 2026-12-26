@@ -115,10 +115,6 @@ export function VacancyList({ list, version, sources, selectedId, narrow, onOpen
 
 const BY_CONDITION = 'По условию';
 
-/**
- * 08 BR-06: группы — по виду причины отказа, а не по вердикту: «по условию» (страна, язык, грейд, особое правило),
- * «по опыту» (далеко от опыта, другая профессия), «отсеяно вами» (несогласие). Отказы обоих видов — «по условию».
- */
 function rejectedGroups(rows: VacancyRow[]): [string, VacancyRow[]][] {
   const byUser = rows.filter((r) => r.statusOwner === 'user');
   const bySystem = rows.filter((r) => r.statusOwner !== 'user');

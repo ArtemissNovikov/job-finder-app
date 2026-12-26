@@ -26,7 +26,6 @@ export function listBackups(backupDir: string): BackupCopy[] {
     .sort((a, b) => b.at.getTime() - a.at.getTime());
 }
 
-/** Раскрытая копия — один проверенный файл: записи из её -wal уже внутри. */
 function check(path: string): void {
   let db: OpenDb | undefined;
   try {
@@ -66,7 +65,6 @@ function freeAsideName(backupDir: string): string {
   }
 }
 
-/** NFR-37: прежняя база вместе с -wal отложена в backups, а не удалена. */
 export function restoreBackup(dbPath: string, backupDir: string, name: string): void {
   const copy = join(backupDir, name);
   const staged = `${dbPath}.restoring`;

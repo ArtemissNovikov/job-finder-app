@@ -26,21 +26,17 @@ const SCRIPTS: [string, RegExp][] = [
   ['zh', /[一-鿿]/],
 ];
 
-/** `own` — буквы только этого языка, `all` — все, которых нет в русском. «і» общая: по ней одной казахский выглядел украинским. */
+// «і» есть в нескольких языках: по ней одной казахский выглядел украинским.
 const CYRILLIC = [
   { code: 'kk', own: /[әғқңөұүһ]/, all: /[іәғқңөұүһ]/, russian: /[ъё]/ },
   { code: 'be', own: /ў/, all: /[іў]/, russian: /[ъщи]/ },
   { code: 'sr', own: /[ђјљњћџ]/, all: /[ђјљњћџ]/, russian: /[ыэъёйщ]/ },
   { code: 'uk', own: /[іїєґ]/, all: /[іїєґ]/, russian: /[ыэъё]/ },
 ];
-/** В этих языках своя буква есть в каждом третьем-четвёртом слове: столько слов подряд без неё — русская строка. */
+// Своя буква есть в каждом третьем-четвёртом слове: столько слов подряд без неё — русская строка.
 const LONG_LINE = 8;
 const isCyrillic = (word: string) => /[а-яёіїєґәғқңөұүһђјљњћџў]/.test(word);
 
-/**
- * Слова на кириллице по языкам. Весь текст одному языку не засчитывается: у вакансии бывает дубль или приписка
- * на другом. Язык строки — по её буквам, строка без признаков идёт к языку, которого в тексте больше.
- */
 function cyrillicWords(text: string): { code: string; count: number; sample: string }[] {
   const lines = text.split(/\n+|(?<=[.!?;:])\s+/).map((line) => (line.match(WORD) ?? []).filter(isCyrillic));
   const all = lines.flat();
@@ -88,7 +84,7 @@ export function detectLanguage(text: string): DetectedLanguage | null {
       continue;
     }
     if (isCyrillic(w)) continue;
-    // Латиница: служебные слова ~ треть прозы, поэтому вес 3; польские и прочие буквы с диакритикой — признак языка.
+    // Служебные слова — около трети прозы, поэтому вес 3.
     for (const [code, set] of Object.entries(LATIN_SETS)) if (set.has(w)) add(code, 3, w);
     if (/[ąęłńśźż]/.test(w)) add('pl', 3, w);
     if (/[äöüß]/.test(w)) add('de', 2, w);
@@ -114,7 +110,6 @@ export function languageStop(text: string, languages: string[]): { code: string;
   if (!found || languages.includes(found.code)) return null;
   const own = Math.max(0, ...languages.map((l) => found.scores[l] ?? 0));
   if (own >= found.scores[found.code] * OWN_SHARE) return null;
-  // Цитата — фрагмент текста вокруг слова-признака, дословно (MR-08).
   const at = Math.max(0, text.toLowerCase().indexOf(found.sample));
   const start = Math.max(0, text.lastIndexOf(' ', Math.max(0, at - 20)) + 1);
   const quote = text.slice(start, start + 60).replace(/\s+\S*$/, '').trim() || text.slice(0, 60).trim();

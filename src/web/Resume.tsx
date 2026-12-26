@@ -11,13 +11,9 @@ import { MOD } from './common.tsx';
 
 declare global {
   interface Window {
-    /** Итог подгонки печатной страницы: его забирает сервер при вёрстке PDF. */
     __resumeDoc?: ResumeDoc | null;
   }
 }
-
-// Резюме под вакансию (08 TP-3b, 19, ADR 0015): документ в две страницы — тот же, что уйдёт в PDF;
-// блок «Резюме» в шаге отклика и в «Ваш отклик» со всеми состояниями; форма «Шапка резюме».
 
 function Editable(props: { value: string; editable: boolean; onChange: (v: string) => void; className?: string; tag?: 'span' | 'div' | 'li' }) {
   const Tag = props.tag ?? 'span';
@@ -59,7 +55,6 @@ export function ResumeDocument(props: {
   const onOverflow = props.onOverflow;
   const contacts = header ? [header.city, header.email, header.phone, header.linkedin, header.telegram && `Telegram: ${header.telegram}`, header.availability].filter(Boolean) : [];
 
-  // Блоки листа по порядку (ADR 0015, дополнение 2026-11-18): заголовок раздела — вместе со следующим блоком, место работы — целиком.
   const blocks = (live: boolean): { key: string; node: ReactNode }[] => {
     const ed = live && editable;
     const list: { key: string; node: ReactNode }[] = [
@@ -145,7 +140,6 @@ export function ResumeDocument(props: {
 
   useLayoutEffect(() => {
     if (flow && measure.current && page1.current) {
-      // Высота блоков — на невидимом листе без ограничения высоты; переносим целыми блоками.
       const pad = getComputedStyle(page1.current);
       const room = page1.current.clientHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom);
       const top = parseFloat(getComputedStyle(measure.current).paddingTop);
@@ -159,7 +153,6 @@ export function ResumeDocument(props: {
       }
       if (next !== split) return setSplit(next);
     }
-    // Помещается ли (RS-03, RS-04): содержимое страницы против её высоты — та же проверка, что сделает вёрстка (ADR 0015).
     const over = (el: HTMLDivElement | null) => !!el && el.scrollHeight > el.clientHeight + 1;
     const first = over(page1.current);
     const second = over(page2.current);
@@ -255,7 +248,7 @@ function ResumeInfo({ doc, summaryMax, onChat }: { doc: ResumeDoc; summaryMax: n
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
-/** Ctrl+Z / Ctrl+Y (и Ctrl+Shift+Z) — по физической клавише: работает и в русской раскладке; в полях ввода — их собственная отмена. */
+// По физической клавише: работает и в русской раскладке.
 function historyKey(e: KeyboardEvent): -1 | 1 | null {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
   const { target } = e;
@@ -327,7 +320,6 @@ function ResumeEditor(props: {
   }, [cancel, stepTo]);
   return createPortal(
     <div className="resume-dialog" role="dialog" aria-label="Правка резюме">
-      {/* Щелчок мимо страниц — по просвету вокруг резюме — закрывает окно без правок (решение соискателя 2026-11-09). */}
       <div
         className="resume-dialog-pages"
         onClick={(e) => {
@@ -355,11 +347,6 @@ function ResumeEditor(props: {
   );
 }
 
-/**
- * Блок «Резюме» (08 TP-3b, «Состояния блока»): одно резюме на вакансию, на языке вакансии (RV-03).
- * В шаге отклика собирается само по «Откликаться» (RV-02). Пересобрать по-другому — только «Агенту» (RV-09).
- * Правка — в окне поверх приложения (RV-08); в карточке — читаемое превью и колонка справа (RV-07).
- */
 export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onChat: (prefill: string) => void; onChanged?: () => void; onSummary?: (text: string) => void }) {
   const { card, onSummary } = props;
   const id = card.row.id;
@@ -436,8 +423,7 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
     return () => window.removeEventListener('keydown', onKey);
   }, [canStep, step]);
 
-  // Сборка идёт на сервере — и после ухода из карточки, и по просьбе «Агенту»: пока «собирается» — опрос;
-  // без сборки — редкий опрос, чтобы пересборка из чата появилась сама.
+  // Опрос и без сборки: пересборка из чата появится сама.
   useEffect(() => {
     if (busy || editing) return;
     const refresh = () =>
@@ -574,10 +560,6 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
   );
 }
 
-/**
- * Печатная страница резюме (ADR 0015): её открывает Chrome без окна — для подгонки под страницу и для PDF.
- * Шаблон тот же, что превью в карточке, поэтому PDF совпадает с тем, что видит соискатель.
- */
 export function PrintResume({ vacancyId, fit }: { vacancyId: number; fit: boolean }) {
   const [view, setView] = useState<ResumeView | null>(null);
   const [doc, setDoc] = useState<ResumeDoc | null>(null);
@@ -609,7 +591,6 @@ export function PrintResume({ vacancyId, fit }: { vacancyId: number; fit: boolea
     if (!doc || done.current) return;
     void document.fonts.ready.then(() => {
       if (done.current) return;
-      // Подгонка (RV-05): в раскладке «опыт на первой странице» — пока не поместится первая, «сплошным потоком» — вторая (19 RS-19).
       if (fit && (view?.style.layout === 'flow' ? pages.current.second : pages.current.first)) {
         const trimmed = trimOne(doc);
         if (trimmed) return setDoc(trimmed);

@@ -55,7 +55,6 @@ export const filterApprove = defineAction({
   },
   describe: (_ctx, { role, named, approved }) => `Фильтры · ${approved ? 'подходят' : 'снять отметку'}: ${named.map((f) => filterTitle(role, f)).join('; ')}`,
   apply({ db, filterNumbers, onFilters }, { filters: before, named, approved }) {
-    // 25 UC-17: отметить можно проверенный фильтр — у которого есть числа; снять отметку — любой.
     const can = (f: Filter) => !approved || f.approved || (filterNumbers?.(f.id) != null && !f.reset);
     const after = before.map((f) => (named.includes(f) && can(f) ? { ...f, approved } : f));
     if (JSON.stringify(before) === JSON.stringify(after)) throw new ActionFailure(named.every(can) ? 'отметки уже такие' : 'эти фильтры ещё не проверены — сначала «Проверить фильтры»');

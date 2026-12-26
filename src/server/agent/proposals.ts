@@ -115,13 +115,11 @@ function affectedBy(db: Db, subjects: string[]): number[] {
     .map((v) => v.id);
 }
 
-/** Текущая вакансия перепроверяется, только если она «К решению» или «Отсеяна». */
 function recheckable(db: Db, vacancyId: number): boolean {
   const v = repo.vacancyHead(db, vacancyId);
   return !!v && RECHECK_STATUSES.includes(v.status);
 }
 
-/** Согласие словами — то же, что кнопка под последним ответом: предложений в нём нет — «да» отвечает на что-то другое. */
 export function agreedTo(db: Db, convId: number, text: string): AgentProposal[] {
   if (!isYes(text)) return [];
   const history = repo.storedMessages(db, convId);
@@ -132,7 +130,6 @@ export function agreedTo(db: Db, convId: number, text: string): AgentProposal[] 
 
 const confirming = new Set<number>();
 
-/** «Да» на показанные предложения: записывает приложение, модель не вызывается (ADR 0012, «„Да“ — без модели»). */
 export async function confirmProposals(deps: AgentDeps, vacancyId: number | null, shown: Shown[], { scope = null, said }: { scope?: string | null; said?: string } = {}): Promise<Conversation> {
   const { db } = deps;
   const convId = repo.findConversation(db, vacancyId, scope);

@@ -28,7 +28,6 @@ function readPlace(lines: string[]): Record<Field | 'period', string> {
   };
 }
 
-/** Описание места работы (19 RS-08, RS-10): поля, которых нет в правке, сохраняются. */
 function placeInput(doc: string, params: Params): PlaceLines & { doc: string; before: string[] } {
   const company = str(params.company);
   const before = company ? placeLines(doc, company) : null;

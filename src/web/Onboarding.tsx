@@ -12,10 +12,6 @@ import type { FilterRow, OnboardingView, ResumeContacts, ResumeUploadBrief } fro
 import type { AgentProposal, ChatMessage } from '../shared/types.ts';
 import { ProposalList, awaitingOf } from './Proposals.tsx';
 
-// Экран первичной настройки (22, раздел 5; 25 UC-01…UC-19): слева — шаги, справа — объект шага и разговор только этого
-// шага. Простое — щелчком, без агента; каждое такое действие попадает в разговор шага серой строкой. Пока настройка
-// не пройдена, остальное приложение недоступно.
-
 const CONTACT_FIELDS: { key: keyof ResumeContacts; label: string }[] = [
   { key: 'name', label: 'Имя' },
   { key: 'email', label: 'Почта' },
@@ -24,7 +20,6 @@ const CONTACT_FIELDS: { key: keyof ResumeContacts; label: string }[] = [
   { key: 'telegram', label: 'Telegram' },
 ];
 
-/** Действие отвечает новым видом экрана или коротким подтверждением — тогда экран перечитывается. */
 type Act = (action: () => Promise<OnboardingView | { started: boolean } | void>) => Promise<boolean>;
 
 export function Onboarding({ onDone }: { onDone: () => void }) {
@@ -174,7 +169,6 @@ function ResumeStep({ view, busy, act, setError }: { view: OnboardingView; busy:
   const input = useRef<HTMLInputElement | null>(null);
   const pending = useRef<string | null>(null);
 
-  // 25 UC-06 AF-1: ушёл с шага, не нажав кнопку, — новый файл забывается, действует прежнее резюме.
   useEffect(
     () => () => {
       if (pending.current) api.onbDropUpload(pending.current).catch(() => undefined);
@@ -191,10 +185,8 @@ function ResumeStep({ view, busy, act, setError }: { view: OnboardingView; busy:
       if (pending.current) api.onbDropUpload(pending.current).catch(() => undefined);
       pending.current = brief.id;
       setUpload(brief);
-      // Вписанное руками остаётся в поле; найденное в новом файле показывается рядом (25 UC-06).
       setContacts({ ...brief.found, ...brief.manual });
     } catch (e) {
-      // 25 ER-RES-03, ER-RES-04: файл не принят — шаг остаётся как был.
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setReading(false);
@@ -629,7 +621,6 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
     const clean = input.trim();
     if (!clean || busy || view.thinking) return;
     setInput('');
-    // 25 ER-MOD-01: реплика не теряется — при сбое она возвращается в поле.
     const ok = await act(() => api.onbSay(step, clean));
     if (!ok) setInput(clean);
   };

@@ -37,5 +37,4 @@ export function linkedinGeoId(place: GeoPlace): string | null {
   return (place.kind === 'country' ? COUNTRY_GEO[place.code] : REGION_GEO[place.key]) ?? null;
 }
 
-/** Регионы, по которым LinkedIn умеет искать одним фильтром, — агент предлагает их вместо фильтра на каждую страну (25 FL-08). */
 export const LINKEDIN_REGIONS = Object.keys(REGION_GEO);

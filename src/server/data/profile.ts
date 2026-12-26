@@ -26,7 +26,7 @@ export type MapEntryInput = Omit<ProximityEntry, 'id' | 'updatedAt'>;
 
 const SOURCES: ProximityEntry['source'][] = ['seeker', 'agent'];
 
-/** `updated_at` рядом с `updatedAt` — часть ответа API и записей журнала правок. */
+// updated_at повторяет updatedAt: под этим именем его отдают API и записи журнала.
 const toMapEntry = (row: Row) => ({
   id: number(row, 'id'),
   subject: text(row, 'subject'),
@@ -44,7 +44,7 @@ export function proximityMap(db: Db): ProximityEntry[] {
   return readAll(all(db, 'SELECT id, subject, kind, level, evidence, aliases, source, section, updated_at FROM proximity_map ORDER BY id'), toMapEntry);
 }
 
-/** Названия всех записей, и тех, что `proximityMap` не прочитал: название в карте одно, и запись должна находиться для правки. */
+// Вместе с записями, которых proximityMap не прочитал: название в карте одно, правка должна их находить.
 export function mapSubjects(db: Db): { id: number; subject: string }[] {
   return all(db, 'SELECT id, subject FROM proximity_map ORDER BY id').map((row) => ({ id: number(row, 'id'), subject: text(row, 'subject') }));
 }
@@ -52,7 +52,6 @@ export function mapSubjects(db: Db): { id: number; subject: string }[] {
 const INSERT_ENTRY = 'INSERT INTO proximity_map (subject, kind, level, evidence, aliases, source, section, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)';
 const entryValues = (e: MapEntryInput, at: string) => [e.subject, e.kind, e.level, e.evidence, e.aliases, e.source, e.section, at];
 
-/** Прежние записи соискателя заменяются целиком; запись агента с тем же названием обновляется, её синонимы остаются. */
 export function replaceSeekerMap(db: Db, entries: MapEntryInput[]): void {
   const at = now();
   transaction(db, () => {

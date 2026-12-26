@@ -24,7 +24,6 @@ function fieldChange(key: keyof Role, was: Role, will: Role): string[] {
   return before === after ? [] : [`${ROLE_LABEL[key]}: ${before} → ${after}`];
 }
 
-/** До 2026-12-03 в журнале лежала сама роль, без фильтров. */
 function stored(value: unknown): RoleAndFilters {
   const v = record(value);
   return { role: repo.readRole('role' in v ? v.role : v), filters: sanitizeFilters(v.filters) };
@@ -44,7 +43,6 @@ export const roleSet = defineAction<{ next: Role; parts: string[] }, { before: R
   describe: (_ctx, { parts }) => `Роль · ${parts.join(' · ')}`,
   apply({ db, filterNumbers, onRole, wake }, { next }) {
     const before = repo.getSettings(db);
-    // 25 FL-05: правка роли или грейда сбрасывает фильтры этой роли; чужие профессии фильтры не задевают.
     const { filters, reset } = resetByRoleChange(before.filters, before.role, next, (id) => filterNumbers?.(id) != null);
     repo.updateSettings(db, { role: next, filters });
     return {

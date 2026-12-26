@@ -1,13 +1,8 @@
 import { inflateRawSync } from 'node:zlib';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
 import type { TextContent } from 'pdfjs-dist/types/src/display/api.d.ts';
 import type { ResumeLang } from '../shared/resume.ts';
 import type { ResumeContacts } from '../shared/setup.ts';
 import type { Settings } from '../shared/types.ts';
-
-// Резюме файлом при первичной настройке (08 ON-04, NFR-35): текст достаёт приложение, без модели; контакты находит
-// регулярными выражениями, человек их проверяет, подтверждённое вырезается из текста до отправки агенту.
 
 export type ResumeKind = 'pdf' | 'docx' | 'text';
 
@@ -65,7 +60,6 @@ export interface PdfPart {
   str: string;
 }
 
-/** Куски текста страницы по строкам: ключ — высота строки, соседние высоты — одна строка. */
 export function pdfRows({ items }: TextContent): Map<number, PdfPart[]> {
   const rows = new Map<number, PdfPart[]>();
   for (const item of items) {
@@ -80,9 +74,7 @@ export function pdfRows({ items }: TextContent): Map<number, PdfPart[]> {
 
 async function pdfText(bytes: Uint8Array): Promise<ExtractedResume> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  // Стандартные шрифты PDF — из пакета: без них pdf.js предупреждает в журнале; текст достаётся и так.
-  const fonts = join(dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json')), 'standard_fonts').split('\\').join('/') + '/';
-  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), standardFontDataUrl: fonts, verbosity: 0 });
+  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), verbosity: 0 });
   const doc = await task.promise;
   const pages: string[] = [];
   const lines: PdfLine[] = [];
@@ -115,7 +107,7 @@ async function pdfText(bytes: Uint8Array): Promise<ExtractedResume> {
   return { kind: 'pdf', text: pages.join('\n\n'), pages: pages.length, lines };
 }
 
-/** DOCX — zip-архив; текст — в word/document.xml. Разбор архива свой: зависимость ради одного файла не нужна. */
+// Свой разбор zip: зависимость ради одного файла не нужна.
 export function docxText(bytes: Uint8Array): string {
   const xml = zipEntry(Buffer.from(bytes), 'word/document.xml');
   if (!xml) throw new Error('в файле нет текста документа Word — сохраните резюме как PDF или DOCX');
@@ -170,7 +162,6 @@ function zipEntry(zip: Buffer, name: string): Buffer | null {
 
 const SECTION_WORDS = /^(resume|cv|curriculum vitae|summary|profile|experience|резюме|о себе|опыт работы|контакты)$/i;
 
-/** «01.2019 - 03.2021», «2019-01 - 2021-03», «1 500 000 000»: период работы или круглое число. */
 const NOT_PHONE = /^(?:(?:0?[1-9]|1[0-2])[./-])?(?:19|20)\d{2}(?:[./-](?:0?[1-9]|1[0-2]))?\s*[–-]|^\d{1,3}(?: \d{3})* 000 000$/;
 
 export function findContacts(text: string): FoundContacts {
@@ -185,7 +176,6 @@ export function findContacts(text: string): FoundContacts {
   for (const m of text.matchAll(/\+?\d[\d\s().\-–]{7,}\d/g)) {
     if (NOT_PHONE.test(m[0].trim())) continue;
     const digits = m[0].replace(/\D/g, '');
-    // Годы работы («2019 — 2023») — не телефон: у телефона 9–15 цифр и не только годы.
     if (digits.length >= 9 && digits.length <= 15 && !/^(19|20)\d{2}\s*[–-]\s*(19|20)\d{2}$/.test(m[0].trim())) {
       phone = m[0].trim();
       break;
@@ -224,11 +214,6 @@ const bare = (value: string, host: RegExp) =>
   value.trim().replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(host, '').replace(/^@/, '').replace(/[/?#].*$/, '');
 const alone = (nick: string) => new RegExp(`(?<![\\w@./-])${esc(nick)}(?![\\w-])`, 'gi');
 
-/**
- * Как контакт может быть записан в тексте (25 FL-06): по сути, а не по написанию. Telegram и LinkedIn — по нику, без «@»,
- * «t.me/» и «linkedin.com/in/»; телефон — по цифрам, без пробелов, скобок и дефисов; почта и имя — без учёта регистра.
- * Длинные написания — первыми: адрес вырезается целиком, а не только ник из него.
- */
 export function contactPatterns(contacts: Partial<FoundContacts>): RegExp[] {
   const out: RegExp[] = [];
   const email = contacts.email?.trim() ?? '';
@@ -252,10 +237,6 @@ export function contactPatterns(contacts: Partial<FoundContacts>): RegExp[] {
   return out;
 }
 
-/**
- * Текст без контактов: каждый контакт вырезается во всех написаниях (25 FL-06); строки, где остались только подписи
- * и разделители, убираются. Наборов несколько — подтверждённые соискателем и найденные в файле: вырезаются все.
- */
 export function stripContacts(text: string, sets: Partial<FoundContacts>[]): string {
   let out = text;
   for (const pattern of sets.flatMap(contactPatterns)) out = out.replace(pattern, '');
@@ -269,7 +250,6 @@ export function stripContacts(text: string, sets: Partial<FoundContacts>[]): str
 
 const stripped: unique symbol = Symbol('stripped');
 
-/** Текст резюме без контактов — только такой уходит модели (NFR-35). Создаётся только здесь: символ наружу не отдаётся. */
 export interface ContactFree {
   readonly [stripped]: true;
   readonly text: string;
@@ -277,7 +257,6 @@ export interface ContactFree {
 
 const MAX_CONTACTS = 20;
 
-/** Вырезает известные контакты и всё, что похоже на почту, телефон, LinkedIn или Telegram. */
 export function withoutContacts(text: string, known: (Partial<FoundContacts> | null)[]): ContactFree {
   let out = stripContacts(text, known.filter((set) => set !== null));
   for (let i = 0; i < MAX_CONTACTS; i++) {
@@ -290,7 +269,6 @@ export function withoutContacts(text: string, known: (Partial<FoundContacts> | n
 
 export function resumeForModel({ profileText, resumeHeaders, resumeFile }: Pick<Settings, 'profileText' | 'resumeHeaders' | 'resumeFile'>, fallback: () => string = () => ''): ContactFree {
   const text = profileText.trim() || fallback();
-  // Загруженное файлом человек уже проверил: первая строка с большой буквы там — должность, а не имя.
   const name = resumeFile ? '' : findContacts(text).name;
   return withoutContacts(text, [resumeHeaders.en, resumeHeaders.ru, { name }]);
 }

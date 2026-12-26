@@ -53,6 +53,8 @@ export function tightened(now: Counts, baseline: Counts): Counts {
   return Object.fromEntries(rules.map((rule) => [rule, Object.fromEntries(Object.entries(now[rule] ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)))]));
 }
 
+export const grown = (now: Counts, baseline: Counts): string[] => raised(now, { ...tightened({}, now), ...baseline });
+
 export function withoutReason(file: string, text: string): Problem[] {
   return text.split('\n').flatMap((content, i) => {
     const found = DIRECTIVE.exec(content);
@@ -111,8 +113,9 @@ function main(args: string[]): number {
   if (!existsSync(path) && !update) throw new Error(`Нет ${BASELINE}`);
   const baseline = existsSync(path) ? parseCounts(readFileSync(path, 'utf8')) : now;
   const { worse, better } = compare(now, baseline);
+  const more = grown(now, baseline);
 
-  if (worse.length) {
+  if (update ? more.length : worse.length) {
     console.error('Новые нарушения:');
     for (const key of worse) {
       const [rule, file] = key.split('\t');
@@ -120,6 +123,7 @@ function main(args: string[]): number {
       console.error(`\n${file} — ${rule}: было ${baseline[rule]?.[file] ?? 0}, стало ${here.length}`);
       for (const p of here) console.error(`  ${p.file}:${p.line} ${p.message}`);
     }
+    if (!more.length) console.error('\nВсего нарушений не больше прежнего. Если это перенос или замена, закрепите: npm run lint:update');
     return 1;
   }
   if (update) {

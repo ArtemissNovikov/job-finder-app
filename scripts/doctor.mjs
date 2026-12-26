@@ -1,6 +1,4 @@
-// Проверка установки (README, «Установка»; 11 NFR-26; 20 — срез 6): что нужно приложению на этом компьютере и чего не хватает.
-// Запуск: npm run doctor. Ничего не создаёт и не меняет; почту и организацию входа Claude не печатает.
-// Файл — .mjs, а не .ts: он должен запуститься и на старом Node, чтобы сказать, что Node старый.
+// .mjs, а не .ts: должен запуститься и на старом Node, чтобы сказать, что он старый.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,30 +34,24 @@ const readObject = (json) => {
   }
 };
 
-// 0. Windows: приложение работает только на Windows (20, 2b).
 if (process.platform === 'darwin') {
-  // Проверялось на Apple Silicon; Intel работает, но голос там медленный.
   report(process.arch === 'arm64' ? 'ok' : 'warn', 'Система', process.arch === 'arm64' ? 'macOS, Apple Silicon' : 'macOS на Intel — приложение работает, но проверялось на Apple Silicon; голос будет медленным', null);
 } else if (process.platform !== 'win32') {
   report('fail', 'Система', `${process.platform} — приложение работает на Windows 10 и 11 и на macOS`, 'Поставить его на этот компьютер нельзя.');
 }
 
-// 1. Node: сервер — TypeScript без сборки, нужен Node 24 (ADR 0010).
 const nodeMajor = Number(process.versions.node.split('.')[0]);
 const nodeOk = nodeMajor >= 24;
 report(nodeOk ? 'ok' : 'fail', 'Node.js', process.versions.node, nodeOk ? null : process.platform === 'darwin' ? 'brew install node@24 или установщик с nodejs.org; затем новое окно терминала.' : 'Установите Node.js 24 LTS с nodejs.org и откройте новое окно терминала.');
 
-// 1a. Git — для обновлений (git pull); приложению самому не нужен.
 const gitVersion = run('git', ['--version']);
 report(gitVersion.error ? 'warn' : 'ok', 'Git', gitVersion.error ? 'нет — обновления через git pull не получить' : gitVersion.stdout.replace(/^git version\s*/, ''), gitVersion.error ? 'winget install Git.Git или установщик с git-scm.com' : null);
 
-// 2. Зависимости.
 const deps = ['fastify', 'react', 'vite', '@playwright/test'].filter((name) => !existsSync(join(ROOT, 'node_modules', name, 'package.json')));
 report(deps.length ? 'fail' : 'ok', 'Зависимости', deps.length ? `не установлены: ${deps.join(', ')}` : 'установлены', deps.length ? 'В папке приложения: npm install' : null);
 
 const canImport = nodeOk && !deps.length;
 
-// 3. Claude Code — с тем же окружением, что у приложения: ключи API ему не передаются (07).
 let env = process.env;
 if (canImport) env = (await import('../src/server/analysis/claude.ts')).cleanEnv();
 const version = run('claude', ['--version'], env);
@@ -80,7 +72,6 @@ if (version.error) {
   report('ok', 'Claude Code', version.stdout.split('\n')[0]);
 }
 
-// 4. Вход в Claude — подпиской (Pro или Max): анализ идёт из лимита подписки, а не с оплаты по API.
 if (claudeFound) {
   const status = run('claude', ['auth', 'status'], env);
   const auth = readObject(status.stdout);
@@ -95,11 +86,9 @@ for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) {
 
 if (canImport) {
   const { firefox, chromium } = await import('@playwright/test');
-  // 5. Браузер для LinkedIn (ADR 0014): Firefox Playwright.
   const ff = existsSync(firefox.executablePath());
   report(ff ? 'ok' : 'warn', 'Браузер для LinkedIn', ff ? 'Firefox Playwright установлен' : 'нет Firefox Playwright — LinkedIn не соберётся', ff ? null : 'В папке приложения: npx playwright install firefox');
 
-  // 6. PDF резюме (ADR 0015): установленный Google Chrome, иначе Chromium Playwright.
   const local = process.env.LOCALAPPDATA ?? '';
   const chromePaths =
     process.platform === 'darwin'
@@ -114,7 +103,6 @@ if (canImport) {
     chrome || chromiumOk ? null : 'Установите Google Chrome или в папке приложения: npx playwright install chromium',
   );
 
-  // 6a. Отрисовка страницы PDF — для подбора оформления по файлу резюме (08 ON-08); ставится с npm install.
   let canvas = true;
   try {
     await import('@napi-rs/canvas');
@@ -123,7 +111,6 @@ if (canImport) {
   }
   report(canvas ? 'ok' : 'warn', 'Оформление по PDF резюме', canvas ? 'страница PDF рисуется' : 'нет @napi-rs/canvas — оформление по файлу резюме не предложится', canvas ? null : 'В папке приложения: npm install; не помогло — npm install @napi-rs/canvas');
 
-  // 7. Голос (ADR 0012) — необязательно.
   const { configPaths } = await import('../src/server/config.ts');
   const { sttMissing } = await import('../src/server/stt.ts');
   const config = configPaths();
@@ -131,7 +118,6 @@ if (canImport) {
   const modelName = config.whisperModel.split(/[\\/]/).pop();
   report(stt ? 'warn' : 'ok', 'Голосовой ввод (необязательно)', stt ?? `whisper.cpp, модель ${modelName}`, stt ? 'Без него агенту пишут текстом. Установка — README, «Голосовой ввод».' : null);
 
-  // 8. Приложение и порт.
   const url = `http://127.0.0.1:${config.port}/api/health`;
   try {
     /** @type {unknown} */
@@ -145,13 +131,11 @@ if (canImport) {
     else report('fail', 'Порт', `${config.port}: ответ не от Job Finder`, 'Закройте программу на этом порту или задайте другой порт переменной JOBFINDER_PORT.');
   }
 
-  // 9. Данные.
   report('ok', 'Папка данных', existsSync(config.dataDir) ? config.dataDir : `${config.dataDir} — появится при первом запуске`);
   const { databaseReport } = await import('../src/server/db-check.ts');
   results.push({ title: 'База', ...databaseReport() });
 }
 
-// 10. Ярлык (NFR-25).
 if (process.platform === 'win32') {
   const desktop = run('powershell', ['-NoProfile', '-Command', "[Environment]::GetFolderPath('Desktop')"]).stdout;
   const lnk = desktop ? join(desktop, 'Job Finder.lnk') : null;

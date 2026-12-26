@@ -320,7 +320,7 @@ test('NFR-06: зависшее задание после перезапуска 
   assert.deepEqual(repo.countJobs(db), { pending: 1, running: 0 });
 });
 
-test('claude: разбор ответа по контракту ADR 0004, проверка цитат и лимита', () => {
+test('ADR 0004, 06 MR-08: разбор ответа Claude, проверка цитат и лимита', () => {
   const input = { title: 'Аналитик', company: null, description: 'Kafka обязательна.  Удалённо.\nОпыт в страховании.' };
   const requirement = (quote: string, mandatory: boolean, assessment: string) => ({
     quote,
@@ -515,4 +515,24 @@ test('П-5: расход из ответа CLI; вызов без MCP-серве
 
 test('сообщение: глубина по бюджету символов (16)', () => {
   assert.deepEqual([300, 400, 401, 1000, 1200, 1500, null].map(depthFor), ['short', 'short', 'medium', 'medium', 'medium', 'long', 'long']);
+});
+
+test('07 П-5: первый разбор после перерыва идёт один — остальные берут общую часть промпта из кеша', async () => {
+  const db = queueOf(5, null);
+  repo.updateSettings(db, { concurrency: 4 });
+  const waiting: (() => void)[] = [];
+  const worker = makeWorker(db, { name: 'slow', analyze: () => new Promise((resolve) => waiting.push(() => resolve({ kind: 'ok', verdict: 'ok', reasons: [], model: null }))) });
+  const pass = async () => {
+    worker.step();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+  await pass();
+  await pass();
+  assert.equal(waiting.length, 1);
+  waiting.shift()?.();
+  await pass();
+  await pass();
+  assert.equal(waiting.length, 4);
+  for (const finish of waiting) finish();
+  await pass();
 });

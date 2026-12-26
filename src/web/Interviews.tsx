@@ -260,7 +260,6 @@ function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number
     setError(null);
     try {
       const { interviewId } = await api.addPastInterview(vacancyId, { stage, stageName: stage === 'other' ? stageName.trim() : null, date, time: time || null });
-      // Интервью уже записано: нечитаемый файл виден в его строке, другой сбой загрузки — сообщением под списком.
       const failed = await api.uploadTranscript(interviewId, source.fileName, source.text).then(
         () => null,
         (e) => (e instanceof Error ? e.message : String(e)),
@@ -338,7 +337,7 @@ export function CardInterviews({ card, settings, version, onChanged, onOpenRevie
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const vacancyId = card.row.id;
-  // Ответ по прежнему отклику мог прийти позже ответа по новому — его не берём.
+  // Ответ по прежнему отклику может прийти позже ответа по новому.
   const shown = useRef(vacancyId);
   shown.current = vacancyId;
   const load = () => api.reviews(vacancyId).then((list) => shown.current === vacancyId && setBriefs(list), () => undefined);
@@ -401,7 +400,7 @@ function jump(id: string): void {
   if (!el) return;
   el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   el.classList.remove('flash');
-  // Перезапуск анимации подсветки.
+  // Чтение размеров перезапускает анимацию.
   el.getBoundingClientRect();
   el.classList.add('flash');
 }
@@ -420,7 +419,7 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
   const [error, setError] = useState<string | null>(null);
   const [only, setOnly] = useState(false);
   const [opened, setOpened] = useState<Set<number>>(new Set());
-  // Ответ по прежнему интервью мог прийти позже ответа по новому — его не берём.
+  // Ответ по прежнему интервью может прийти позже ответа по новому.
   const shown = useRef(i.id);
   shown.current = i.id;
   const load = () =>

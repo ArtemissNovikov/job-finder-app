@@ -10,12 +10,6 @@ import type { Filter, FilterSource } from '../shared/filters.ts';
 import type { Role } from '../shared/role.ts';
 import type { FilterNumbers } from '../shared/setup.ts';
 
-// Проверка фильтров (22, шаг 6; 25 UC-16, FL-05, ER-CHK, ER-MOD-07, ER-MOD-08): что и сколько приходит по каждому фильтру.
-// Собираются карточки выдачи и отбираются по названию той же дешёвой моделью, что обычная проверка. Страницы вакансий
-// не открываются, анализ не запускается. В базу проверка ничего не пишет — ни вакансий, ни «виденных», ни решений отбора:
-// иначе карточки, отсеянные при ещё сырой таблице ролей, не вернулись бы после её правки. Всё живёт в памяти до закрытия
-// приложения или конца настройки.
-
 interface CheckCard {
   externalId: string;
   title: string;
@@ -23,7 +17,6 @@ interface CheckCard {
 }
 
 interface Result {
-  /** Фильтр в том виде, в каком он проверялся: изменился — результат отбрасывается. */
   version: string;
   cards: CheckCard[];
   truncated: boolean;
@@ -97,7 +90,6 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
   function pending(): Filter[] {
     sync();
     const connected = connectedSources(db);
-    // 25 UC-15 AF-1: фильтр, не отнесённый ни к одной роли, не проверяется — сначала его относят к роли или удаляют.
     return repo.getSettings(db).filters.filter((f) => !f.approved && !results.has(f.id) && f.roleIds.length > 0 && filterBlocked(f, connected) === null);
   }
 
@@ -108,7 +100,6 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
       errors.set(filter.id, reason);
       summary.failed.push({ filter, reason });
     };
-    // ER-CHK-01: источники проверяются независимо — сбой одного не мешает другому.
     await Promise.all(
       SOURCES.map(async (sourceId) => {
         const own = todo.filter((f) => f.source === sourceId);
@@ -119,7 +110,6 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
         try {
           await source.preview(own, (id, preview) => got.set(id, preview));
         } catch (error) {
-          // Источник остановился: фильтры, по которым выдача не собрана, остаются «не проверен».
           const reason = error instanceof Error ? error.message : String(error);
           log('warn', `проверка фильтров: ${sourceId} остановлен`, reason);
           for (const f of own) if (!got.has(f.id)) fail(f, reason);
@@ -132,7 +122,6 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
             continue;
           }
           try {
-            // ER-CHK-02: фильтр проверен, только когда выдача собрана целиком и отобрана по названию.
             const decisions = await screen(preview.cards.map((c) => c.title), role);
             results.set(f.id, { version: versionOf(f), truncated: preview.truncated, stale: false, cards: preview.cards.map((c, i) => ({ externalId: c.externalId, title: c.title, decision: decisions[i] })) });
             errors.delete(f.id);
@@ -179,7 +168,6 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
           return { checked: [], failed: todo.map((filter) => ({ filter, reason: error instanceof Error ? error.message : String(error) })) };
         })
         .then((summary) => {
-          // ER-CHK-04: запрет правок снимается, как только проверка закончилась — успешно или сбоем.
           running = false;
           checking = new Set();
           sync();

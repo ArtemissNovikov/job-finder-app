@@ -7,9 +7,6 @@ import { configPaths } from './src/server/config.ts';
 import { isAppRunning } from './src/server/health.ts';
 import { startErrorPage } from './src/server/start-error.ts';
 
-// Лаунчер для ярлыка (NFR-25, ADR 0010): если приложение уже запущено — просто открыть браузер,
-// иначе запустить сервер отдельным процессом без окна, дождаться готовности и открыть браузер.
-
 const port = Number(process.env.JOBFINDER_PORT ?? 47821);
 const url = `http://127.0.0.1:${port}`;
 
@@ -29,15 +26,14 @@ function showStartError(): void {
   openBrowser(pathToFileURL(page).href);
 }
 
-// macOS (20, срез 8): у программы, запущенной из Finder, PATH короткий — сервер не нашёл бы claude и whisper-cli.
+// У программы, запущенной из Finder, короткий PATH: сервер не нашёл бы claude и whisper-cli.
 if (process.platform !== 'win32') {
   const extra = [join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   process.env.PATH = [...extra, ...(process.env.PATH ?? '').split(':').filter((p) => p && !extra.includes(p))].join(':');
 }
 
 if (!(await isUp())) {
-  // Интерфейс собирается при каждом запуске сервера: сборка всегда той же версии, что и сервер.
-  // Макет и сквозные тесты собирают свой интерфейс в свои папки и рабочую сборку не трогают.
+  // Сборка при каждом запуске: интерфейс всегда той же версии, что сервер.
   process.chdir(import.meta.dirname);
   try {
     const { build } = await import('vite');

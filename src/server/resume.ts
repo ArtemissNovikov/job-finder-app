@@ -14,19 +14,12 @@ import { readStructured, runClaude } from './analysis/claude.ts';
 import { applyBank, bankMissing, experienceBlock, parseBank, placeDates } from './resume-bank.ts';
 import type { AnalysisOutcome } from './analysis/types.ts';
 
-// Резюме под вакансию (08 TP-3b, 19, ADR 0015): одно резюме на вакансию — на языке вакансии (RV-03),
-// история версий со стрелками назад и вперёд (RV-09); отправленные не ведутся (RV-11). Сборку запускают «Откликаться»,
-// «Собрать заново» и «Агент» (resume_build, ADR 0012). Модель выбирает и упорядочивает утверждённое и пишет
-// только сводку (19 RS-01), выбор проверяет приложение по банку пунктов (resume-bank.ts); шапка в модель не уходит (NFR-35).
-// Вёрстка, подгонка под страницу и PDF — resume-pdf.ts (ADR 0015).
-
 const building = new Set<number>();
 
 export function isBuilding(vacancyId: number): boolean {
   return building.has(vacancyId);
 }
 
-/** Постоянные строки образования и языков (19 RS-14, RS-15) — из шапки резюме в настройках, модель их не пишет. */
 export function withFixed(doc: Omit<ResumeDoc, 'languages' | 'education'>, lang: ResumeLang, settings: Pick<Settings, 'resumeHeaders'>): ResumeDoc {
   const header = settings.resumeHeaders?.[lang];
   return { ...doc, languages: header?.languages?.trim() ?? '', education: header?.education?.trim() ?? '' };
@@ -93,10 +86,6 @@ export function getView(db: Db, vacancyId: number): ResumeView {
   };
 }
 
-/**
- * Новая версия (RV-09): «будущие» версии после текущей удаляются, как в редакторе; новая становится текущей;
- * хранятся последние MAX_VERSIONS. Другой язык — прежнее резюме удаляется целиком (RV-03).
- */
 function addVersion(db: Db, vacancyId: number, lang: ResumeLang, doc: ResumeDoc, edited: boolean): void {
   const settings = repo.getSettings(db);
   transaction(db, () => {
@@ -113,19 +102,16 @@ export function saveDraft(db: Db, vacancyId: number, lang: ResumeLang, doc: Resu
   addVersion(db, vacancyId, lang, doc, false);
 }
 
-/** Сборка не удалась: версий нет — состояние «Ошибка»; версии есть — они остаются, ошибка уходит в ответ. */
 function saveError(db: Db, vacancyId: number, lang: ResumeLang, message: string): void {
   if (!repo.resumeVersions(db, vacancyId).length) repo.saveResumeError(db, vacancyId, lang, message);
 }
 
-/** RV-08: «Обновить PDF» в окне правки — ручная правка становится новой версией; меняет только это резюме, не банк пунктов. */
 export function editDraft(db: Db, vacancyId: number, doc: ResumeDoc): void {
   const current = repo.resumeVersions(db, vacancyId).find((v) => v.current);
   if (!current) throw new ActionError('резюме ещё нет');
   addVersion(db, vacancyId, current.lang, doc, true);
 }
 
-/** Подгонка под страницу (RV-05) меняет текущую версию на месте: это часть сборки, а не новая версия. */
 export function replaceCurrentDoc(db: Db, vacancyId: number, doc: ResumeDoc): void {
   repo.replaceCurrentResume(db, vacancyId, doc);
 }
@@ -146,7 +132,6 @@ export function storiesOfResume(db: Db, vacancyId: number): string[] {
   return [...new Set(codes.filter((c) => c !== undefined))];
 }
 
-/** Резюме для «Агента» (ADR 0012): без шапки — чтобы понять «убери пункт про чатбот» и сказать, что поменялось. */
 export function describeForAgent(db: Db, vacancyId: number): string {
   const view = getView(db, vacancyId);
   if (view.status === 'not_applicable') return 'Резюме для этой вакансии не собирается: вердикт «Не подходит».';
@@ -166,7 +151,6 @@ export function describeForAgent(db: Db, vacancyId: number): string {
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  // Сводка — последней: модель пишет её, когда названия и пункты уже выбраны (19 RS-06).
   required: ['places', 'skills', 'coverage', 'summary'],
   properties: {
     places: {

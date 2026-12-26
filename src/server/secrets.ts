@@ -3,11 +3,7 @@ import type { Db } from './db.ts';
 import { getSetting, setSetting } from './repo.ts';
 import { orNull } from '../shared/read.ts';
 
-// Секреты (ключ hirify) — только этому пользователю на этом компьютере (NFR-10, 14 «Секреты»):
-// - Windows: в базе, зашифрованные DPAPI под текущим пользователем. Открытый текст — PowerShell через stdin
-//   (в base64 — без проблем с кодировкой консоли), не через аргументы.
-// - macOS: в Связке ключей входа (20, срез 8), в базе — только отметка, что ключ есть. Запись — командой `security -i`
-//   со stdin: секрет не попадает в аргументы процесса, которые видны другим программам.
+// Секрет — через stdin: аргументы процесса видны другим программам.
 
 const PROTECT = `
 Add-Type -AssemblyName System.Security
@@ -41,7 +37,6 @@ function run(command: string, args: string[], input: string, label: string): Pro
 
 const powershell = (script: string, input: string) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], input, 'DPAPI');
 
-/** Команда записи для `security -i`: значение — base64, без кавычек и спецсимволов внутри. */
 export function keychainAddScript(name: string, value: string): string {
   if (!/^[\w.-]+$/.test(name)) throw new Error(`недопустимое имя секрета: ${name}`);
   return `add-generic-password -U -s "${KEYCHAIN_SERVICE}" -a "${name}" -w "${Buffer.from(value, 'utf8').toString('base64')}"\n`;
@@ -75,7 +70,6 @@ export async function saveSecret(db: Db, name: string, value: string): Promise<v
 
 export function deleteSecret(db: Db, name: string): void {
   if (process.platform === 'darwin' && storedSecret(db, name) === KEYCHAIN_MARK) {
-    // Запись в Связке ключей убирается в фоне; отметка в базе — сразу: ключа для приложения больше нет.
     run('security', ['delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', name], '', 'Связка ключей').catch(() => undefined);
   }
   setSetting(db, key(name), undefined);

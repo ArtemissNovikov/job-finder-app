@@ -6,15 +6,12 @@ import { pathToFileURL } from 'node:url';
 
 const sealed: unique symbol = Symbol('sealed');
 
-/** База у того, кто её открыл: запуск, миграции, восстановление, тесты. */
 export class OpenDb extends DatabaseSync {
   readonly [sealed] = 'Db';
 }
 
-/** База у остального кода: ни запроса, ни закрытия — только передать дальше, в `repo.ts`. */
 export type Db = Pick<OpenDb, typeof sealed>;
 
-/** Запросы пишутся только в `data/`: туда `raw` и отдаёт базу (ADR 0017). */
 export function raw(db: Db): OpenDb {
   if (!(db instanceof OpenDb)) throw new TypeError('это не база приложения');
   return db;
@@ -25,14 +22,12 @@ export const closeDb = (db: Db): void => raw(db).close();
 export type Row = Record<string, SQLOutputValue>;
 export type Param = SQLInputValue;
 
-/** Колонки, от которых зависит правило, и условие, при котором новое значение не годится. */
 type Rule = [columns: string, broken: string];
 
 const oneOf = (column: string, ...values: string[]): Rule => [column, `NEW.${column} NOT IN (${values.map((v) => `'${v}'`).join(', ')})`];
 const json = (column: string, kind: 'object' | 'array'): Rule => [column, `iif(json_valid(NEW.${column}), json_type(NEW.${column}) <> '${kind}', NEW.${column} IS NOT NULL)`];
 const anyJson = (column: string): Rule => [column, `NOT json_valid(NEW.${column})`];
 
-/** Правка проверяет только то, что меняет: старая строка, которая нарушает правило, остаётся рабочей. */
 function guard(table: string, ...rules: Rule[]): string {
   const checks = (condition: (rule: Rule) => string) =>
     rules.map((rule) => `    SELECT RAISE(ABORT, '${table}.${rule[0]}: такого значения база не принимает') WHERE ${condition(rule)};\n`).join('');
@@ -48,7 +43,6 @@ ${checks(([columns, broken]) => `CASE WHEN ${changed(columns)} THEN ${broken} EN
 const STATUSES_20 = ['new', 'to_decide', 'rejected', 'skipped', 'applied', 'ignored', 'reply', 'screen', 'tech', 'fit', 'offer', 'declined'];
 const VERDICTS_20 = ['ok', 'caveats', 'no'];
 
-/** Миграции применяются по порядку; уже выпущенные не правятся — только новые в конец. */
 export const MIGRATIONS: readonly string[] = [
   `
   CREATE TABLE vacancies (
@@ -331,7 +325,6 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX IF NOT EXISTS interviews_vacancy ON interviews(vacancy_id);
   CREATE INDEX IF NOT EXISTS interviews_start ON interviews(starts_at);
   `,
-  // 15 — резюме под вакансию (08 TP-3b, ADR 0015): история версий (каждая сборка и правка), одна текущая; ошибка сборки без версий.
   `
   CREATE TABLE IF NOT EXISTS resumes (
     id INTEGER PRIMARY KEY,
@@ -348,7 +341,6 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX IF NOT EXISTS resumes_vacancy ON resumes(vacancy_id, lang, kind);
   `,
-  // 16 — разбор интервью по транскрипту (08 TP-5c): своё название этапа «другое» (IV-02); транскрипт и разбор — по одному на интервью.
   `
   ALTER TABLE interviews ADD COLUMN stage_name TEXT;
   CREATE TABLE IF NOT EXISTS interview_reviews (
@@ -366,8 +358,6 @@ export const MIGRATIONS: readonly string[] = [
     updated_at TEXT NOT NULL
   );
   `,
-  // 17 — три вердикта вместо четырёх (06 раздел 2, 2026-11-25): мэтч → ok, слабый гэп → caveats, сильный гэп и стоп-фактор → no;
-  // уровни причин: stop и strong_gap → refusal, weak_gap → caveat; оценка stop → condition. Записи пишет JSON.stringify — без пробелов.
   `
   UPDATE vacancies SET verdict = CASE verdict WHEN 'match' THEN 'ok' WHEN 'weak_gap' THEN 'caveats' WHEN 'strong_gap' THEN 'no' WHEN 'stop' THEN 'no' ELSE verdict END
     WHERE verdict IS NOT NULL;
@@ -471,7 +461,7 @@ export function openDb(path: string): OpenDb {
   return db;
 }
 
-/** Не оставляет рядом файлов: `-wal` нет — базу никто не держит, и SQLite не нужно заводить его ради чтения. */
+// Нет -wal — базу никто не держит: immutable не даёт SQLite создать его ради чтения.
 export function openReadOnly(path: string): OpenDb {
   const url = pathToFileURL(path);
   if (!existsSync(`${path}-wal`)) url.searchParams.set('immutable', '1');
@@ -487,7 +477,6 @@ export class NewerDatabaseError extends Error {
   }
 }
 
-/** NFR-38: версия базы; база новее приложения — отказ. */
 export function knownVersion(db: OpenDb): number {
   const version = Number(db.prepare('PRAGMA user_version').get()?.user_version);
   if (version > MIGRATIONS.length) throw new NewerDatabaseError(version);
@@ -507,7 +496,6 @@ export function migrate(db: OpenDb, upTo = MIGRATIONS.length): number {
 
 type Sync<T> = T extends PromiseLike<unknown> ? never : T;
 
-/** Внутри другой транзакции — её часть: откатывается отдельно, а вместе с внешней — целиком. */
 export function transaction<T>(sealedDb: Db, fn: () => Sync<T>): Sync<T> {
   const db = raw(sealedDb);
   const nested = db.isTransaction;
@@ -525,7 +513,6 @@ export function transaction<T>(sealedDb: Db, fn: () => Sync<T>): Sync<T> {
 
 export const backupStamp = (at = new Date()): string => at.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 
-/** NFR-09: копия базы при запуске, до миграций; хранятся последние `keep` копий. */
 export async function backupOnStart(dbPath: string, backupDir: string, keep = 10): Promise<string | null> {
   if (!existsSync(dbPath)) return null;
   const target = join(backupDir, `jobfinder-${backupStamp()}.db`);

@@ -32,7 +32,6 @@ const WROTE = 'написали ';
 
 export interface Disagreed {
   disagreementId: number;
-  /** Событие переезда; вакансия осталась на месте — null. */
   statusEvent: number | null;
 }
 
@@ -50,7 +49,6 @@ export function disagree(db: Db, id: number, correct: Verdict, comment: string |
   });
 }
 
-/** Убрать событие истории. Последнее — вместе со статусом; после него статус уже меняли — он остаётся. */
 export function undoStatusEvent(db: Db, id: number, eventId: number): void {
   if (repo.lastStatusEvent(db, id) === eventId) undoLastStatus(db, id);
   else repo.removeEvent(db, id, eventId);
@@ -64,9 +62,7 @@ export function undoLastStatus(db: Db, id: number): void {
   const wasApplication = AFTER_APPLY_STATUSES.includes(previous.status);
   transaction(db, () => {
     repo.returnStatus(db, id, last.id, { status: previous.status, owner: previous.actor === 'user' || wasApplication ? 'user' : 'system' });
-    // Отмена несогласия убирает и его запись журнала (BR-09), иначе она испортит M-01, M-02.
     if (last.note?.startsWith(DISAGREED)) repo.deleteDisagreementAt(db, id, last.at);
-    // Отмена отклика убирает и то, что записал шаг «Я откликнулся» или ручной перевод в отклик: контакты, канал, время контакта.
     if (AFTER_APPLY_STATUSES.includes(last.status) && !wasApplication) {
       repo.deleteContactsSince(db, id, last.at);
       repo.setApplication(db, id, null, null);
@@ -77,7 +73,6 @@ export function undoLastStatus(db: Db, id: number): void {
   });
 }
 
-/** Время последнего «написали», а без них — самого отклика. */
 function lastContactAt(events: StatusEvent[]): string | null {
   return events.reduce<string | null>((at, e) => {
     if (!AFTER_APPLY_STATUSES.includes(e.status)) return null;
@@ -111,7 +106,6 @@ function insertContacts(db: Db, id: number, contacts: NewContact[], at: string):
   }
 }
 
-/** Канал отклика — по публикатору из анализа (D-10, 2026-11-03): соискатель его не выбирает; неизвестно — null. */
 export function channelOf(publisher: string | null | undefined): Channel | null {
   if (publisher === 'employer') return 'direct';
   if (publisher === 'agency') return 'agency';
@@ -126,7 +120,6 @@ export function apply(db: Db, id: number, contacts: NewContact[]): void {
   const v = vacancy(db, id);
   if (v.status !== 'to_decide' && v.status !== 'skipped') throw new ActionError('отклик возможен из «К решению» или «Пропущена»');
   transaction(db, () => {
-    // Время одно на всю операцию: контакты отклика и событие статуса должны совпасть, по нему их убирает отмена.
     const at = now();
     insertContacts(db, id, contacts, at);
     startApplication(db, id, at);
@@ -147,10 +140,6 @@ export function addContact(db: Db, id: number, contact: NewContact): void {
   });
 }
 
-/**
- * Ручная смена статуса (ST-03): любой этап, в том числе исправление ошибки. Из статуса до отклика сразу в «Отклик»
- * или дальше — как «Я откликнулся» без контактов: иначе нет времени контакта и не идёт таймер «Игнора».
- */
 export function setStatus(db: Db, id: number, status: VacancyStatus, note: string | null = null): number {
   const v = vacancy(db, id);
   if (status === 'new' || (!AFTER_APPLY_STATUSES.includes(status) && status !== 'skipped' && status !== 'to_decide')) {
@@ -163,7 +152,6 @@ export function setStatus(db: Db, id: number, status: VacancyStatus, note: strin
   });
 }
 
-/** «Отклик» → «Игнор» через 14 дней без ответа с последнего контакта — единственный системный переход после отклика (ST-01). */
 export function sweepIgnored(db: Db, at = new Date()): number {
   const ids = repo.silentApplications(db, new Date(at.getTime() - IGNORE_AFTER_DAYS * DAY_MS).toISOString());
   if (ids.length === 0) return 0;
@@ -181,7 +169,6 @@ export function applyWarnings(db: Db, id: number, contactValues: string[] = []):
     const tz = repo.getSettings(db).timeZone;
     for (const o of repo.otherApplications(db, id)) {
       if (normalizeCompany(o.company) !== key) continue;
-      // Дата — в поясе соискателя: время хранится в UTC, около полуночи день другой.
       const date = o.appliedAt ? ` от ${ddmm(new Date(o.appliedAt), tz)}` : '';
       warnings.push({ kind: 'company', text: `В ${o.company} уже есть ваш отклик${date}: «${o.title}».` });
     }
@@ -218,10 +205,6 @@ export function getCard(db: Db, id: number): VacancyCard {
   };
 }
 
-/**
- * Плашка «вердикт мог устареть» (ADR 0012): карта сейчас не та, по которой разобрана вакансия.
- * Только «К решению» и «Отсеянные» — вакансии в работе не перепроверяются.
- */
 function recheckState(db: Db, id: number, status: VacancyStatus): { mapChanged: boolean; rechecking: boolean } {
   const rechecking = repo.isQueued(db, id);
   if (rechecking || !RECHECK_STATUSES.includes(status)) return { mapChanged: false, rechecking };
@@ -229,7 +212,6 @@ function recheckState(db: Db, id: number, status: VacancyStatus): { mapChanged: 
   return { mapChanged: Boolean(analyzed) && analyzed !== mapHashOf(db), rechecking };
 }
 
-/** Перепроверка (ADR 0012): вакансия снова в очереди анализа; только «К решению» и «Отсеянные». */
 export function recheck(db: Db, ids: number[]): number[] {
   const at = now();
   return transaction(db, () => {

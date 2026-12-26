@@ -32,7 +32,6 @@ function toJob(row: Row): Job {
   };
 }
 
-/** Задание у вакансии одно: ждущее или идущее остаётся как есть, законченное начинается заново. */
 export function enqueue(db: Db, vacancyId: number, at: string): void {
   run(
     db,
@@ -81,7 +80,6 @@ export function countJobs(db: Db): { pending: number; running: number } {
   return { pending: count('pending'), running: count('running') };
 }
 
-/** Лимит: задание возвращается в очередь без траты попытки (LM-01). */
 export function releaseJob(db: Db, jobId: number): void {
   run(db, "UPDATE jobs SET state = 'pending', updated_at = ? WHERE id = ?", now(), jobId);
 }
@@ -127,7 +125,6 @@ export function saveAnalysis(
 
 export const MAX_ATTEMPTS = 3;
 
-/** S-10: повтор с задержкой; после 3 неудач — во «Входящие» без вердикта с пометкой «ошибка анализа». */
 export function failJob(db: Db, job: Job, error: string, retryDelayMs: number): 'retry' | 'failed' {
   return transaction(db, () => {
     const attempts = job.attempts + 1;

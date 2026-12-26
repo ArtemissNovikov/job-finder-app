@@ -3,7 +3,6 @@ import type { EditRow } from '../../shared/types.ts';
 import { all, json, now, number, numberOrNull, one, readAll, run, text, textOrNull } from './sql.ts';
 import type { Row } from './sql.ts';
 
-/** Запись журнала правок. `before` и `after` у каждого вида свои: их читает тот, кто правку отменяет. */
 export interface Edit {
   id: number;
   kind: string;
@@ -30,7 +29,6 @@ const toEdit = (row: Row): Edit => ({
   undone: row.undone_at !== null,
 });
 
-/** Звать в той же транзакции, что и саму правку. */
 export function saveEdit(db: Db, edit: NewEdit): number {
   return run(
     db,
@@ -50,12 +48,10 @@ export function findEdit(db: Db, id: number): Edit | null {
   return row ? toEdit(row) : null;
 }
 
-/** Правки новее этой, которые не отменены, — последняя первой. */
 export function laterEdits(db: Db, id: number): Edit[] {
   return readAll(all(db, `${SELECT} WHERE id > ? AND undone_at IS NULL ORDER BY id DESC`, id), toEdit);
 }
 
-/** Уже отменена — `false`. */
 export function markUndone(db: Db, id: number): boolean {
   return run(db, 'UPDATE edits SET undone_at = ? WHERE id = ? AND undone_at IS NULL', now(), id).changes > 0;
 }
@@ -64,7 +60,6 @@ export function undoneEdits(db: Db): Set<number> {
   return new Set(all(db, 'SELECT id FROM edits WHERE undone_at IS NOT NULL').map((row) => number(row, 'id')));
 }
 
-/** На том же событии статуса держится ещё одна правка, которую не отменили. */
 export function sharesStatusEvent(db: Db, edit: Edit, event: number): boolean {
   return (
     one(db, "SELECT 1 FROM edits WHERE id <> ? AND undone_at IS NULL AND vacancy_id = ? AND json_extract(before_json, '$.statusEvent') = ?", edit.id, edit.vacancyId, event) !==

@@ -113,6 +113,29 @@ test('ADR 0012, «Отмена»: отмена роли оставляет фи�
   ]);
 });
 
+test('ADR 0012, «Отмена»: старая запись журнала, где одна роль без фильтров, отменяется и фильтры не трогает', async () => {
+  const { db, edit, undo } = setup();
+  await edit('role_set', { roles: [cook] });
+  await edit('filters_set', { filters: [linkedin('Line cook', 'Сербия')] });
+  const before = repo.getSettings(db);
+  const recorded = await edit('role_set', { foreignProfessions: ['pastry chef'] });
+  db.prepare('UPDATE edits SET before_json = ?, after_json = ? WHERE id = ?').run(JSON.stringify(before.role), JSON.stringify(repo.getSettings(db).role), recorded);
+  await undo(recorded);
+  assert.deepEqual([repo.getSettings(db).role, repo.getSettings(db).filters], [before.role, before.filters]);
+});
+
+test('ADR 0012, «Отмена»: старая запись о переносе интервью, где нет нового времени, возвращает прежнее', async () => {
+  const { db, edit, undo } = setup();
+  const id = vacancy(db, 1);
+  app.apply(db, id, []);
+  await edit('interview_set', interview(id, 'screen', '2026-11-12T10:00'));
+  const [planned] = interviews.interviewsOf(db, id);
+  const moved = await edit('interview_set', interview(id, 'screen', '2026-11-13T15:00', planned.id));
+  db.prepare("UPDATE edits SET after_json = json_remove(after_json, '$.saved') WHERE id = ?").run(moved);
+  await undo(moved);
+  assert.equal(interviews.interviewsOf(db, id)[0].startsAt, planned.startsAt);
+});
+
 test('ADR 0012, «Отмена»: фильтры отменяются по одному — другой фильтр и щелчок «включён» остаются', async () => {
   const { db, edit, undo } = setup();
   await edit('role_set', { roles: [cook, baker] });
@@ -273,6 +296,12 @@ test('BR-09: отмена переезда убирает своё несогл�
   await edit('disagree', { verdict: 'caveats', comment: 'четвёртое' }, other);
   await undo(first);
   assert.deepEqual([statusOf(db, other), comments()], ['to_decide', ['второе', 'четвёртое']]);
+
+  const older = vacancy(db, 3);
+  app.disagree(db, older, 'no', 'пятое');
+  db.prepare("UPDATE disagreements SET created_at = '2026-01-01T00:00:00.000Z' WHERE vacancy_id = ?").run(older);
+  app.undoLastStatus(db, older);
+  assert.deepEqual(comments(), ['второе', 'четвёртое'], 'прежние версии записывали несогласие чуть раньше события');
 });
 
 test('08 ST-02, CR-07: отмена «написали» убирает контакт и время; после «Игнора» вакансия остаётся соискателя', () => {

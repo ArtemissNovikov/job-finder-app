@@ -2,7 +2,6 @@ import type { AgentActionType, AgentProposal } from '../shared/types.ts';
 
 const approved: unique symbol = Symbol('approved');
 
-/** Разрешение записать правку. Создаётся только здесь: символ наружу не отдаётся (ADR 0012, «„Да“ — без модели»). */
 export interface Approved {
   readonly [approved]: true;
   readonly type: AgentActionType;
@@ -17,12 +16,10 @@ export function approveAtOnce({ type, params, detail }: Action, allowed: readonl
   return allowed.includes(type) ? { [approved]: true, type, params, detail, proposalId: null } : null;
 }
 
-/** `now` — что эта же правка изменила бы сейчас. Не совпало с показанным — человек соглашался на другое. */
 export function approveShown({ id, type, params, detail }: AgentProposal, now: string): Approved | null {
   return now === detail ? { [approved]: true, type, params, detail, proposalId: id } : null;
 }
 
-/** Предложение, каким человек видел его на экране. */
 export type Shown = Pick<AgentProposal, 'id' | 'detail'>;
 
 export function readShown(value: unknown): Shown[] {
@@ -40,7 +37,6 @@ interface Turn {
   withdrawn?: number[];
 }
 
-/** Предложения, которые ещё ждут «Да»: новый набор закрывает прежний, поправленное — только то, которое заменяет. */
 export function awaitingProposals(history: Turn[]): AgentProposal[] {
   return history.reduce<AgentProposal[]>((open, { proposals = [], applied = [], withdrawn = [] }) => {
     const left = open.filter((p) => !withdrawn.includes(p.id) && !applied.some((a) => (a.proposalId ? a.proposalId === p.id : a.type === p.type)));
@@ -53,7 +49,6 @@ export function awaitingProposals(history: Turn[]): AgentProposal[] {
 const YES = new Set(['да', 'ага', 'давай', 'давайте', 'ок', 'окей', 'ok', 'согласен', 'согласна', 'применяй', 'применяйте', 'записывай', 'записывайте', 'подтверждаю']);
 const FILLER = new Set(['все', 'верно', 'правильно', 'спасибо', 'пожалуйста']);
 
-/** Согласие без условий: любое другое слово — уже реплика для агента. */
 export function isYes(text: string): boolean {
   if (text.includes('?')) return false;
   const words = text.toLowerCase().replaceAll('ё', 'е').split(/[\s.,!…]+/).filter(Boolean);

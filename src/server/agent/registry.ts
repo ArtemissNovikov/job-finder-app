@@ -17,7 +17,6 @@ import { messageRulesSet, resumeRulesSet } from './actions/rules.ts';
 import { settings } from './actions/settings.ts';
 import { storySet } from './actions/story.ts';
 
-/** Все действия агента. Порядок — тот, в котором их видит модель. */
 export const ACTIONS: Record<AgentActionType, Action> = {
   settings,
   disagree,
@@ -51,7 +50,6 @@ export const GENERAL = typesOf('immediate', 'confirm');
 export const IMMEDIATE = typesOf('immediate');
 export const CONFIRMED = typesOf('confirm');
 
-/** Как отменить правку из журнала; вид незнакомый или отменять нечего — `null`. */
 export function undoOf(kind: string): Action['undo'] {
   const type = oneOf(AGENT_ACTIONS, kind);
   return type && ACTIONS[type].undo;

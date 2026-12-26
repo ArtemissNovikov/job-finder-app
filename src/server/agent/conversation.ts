@@ -43,7 +43,6 @@ export function renderConversation(messages: repo.StoredMessage[]): string {
   return lines.join('\n');
 }
 
-/** Действие, каким его прислала модель: ничего ещё не проверено. */
 export interface ModelAction {
   op: string;
   type: string;

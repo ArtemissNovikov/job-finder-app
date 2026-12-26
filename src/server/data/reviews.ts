@@ -8,14 +8,12 @@ import type { Row } from './sql.ts';
 export type ReviewErrorKind = 'limit' | 'error';
 const ERROR_KINDS: ReviewErrorKind[] = ['limit', 'error'];
 
-/** Транскрипт интервью и его разбор. */
 export interface StoredReview {
   interviewId: number;
   fileName: string | null;
   parseError: string | null;
-  /** `null` — файл не разобран. */
   turns: Turn[] | null;
-  /** Реплики тем текстом, каким записаны: от него считается хэш разбора. */
+  // Реплики дословно, как в базе: от этого текста считается хэш разбора.
   turnsText: string;
   diarized: boolean;
   me: string | null;
@@ -89,7 +87,6 @@ export function findReview(db: Db, interviewId: number): StoredReview | null {
   return row ? toReview(row) : null;
 }
 
-/** Прежний разбор остаётся в строке, но по хэшу уже «устарел» (IR-11): номера реплик другие. */
 export function saveTranscript(db: Db, interviewId: number, transcript: { fileName: string; turns: Turn[]; diarized: boolean; me: string | null }): void {
   const at = now();
   run(
@@ -125,7 +122,6 @@ export function saveSpeaker(db: Db, interviewId: number, me: string): void {
   run(db, 'UPDATE interview_reviews SET me = ?, error = NULL, error_kind = NULL, updated_at = ? WHERE interview_id = ?', me, now(), interviewId);
 }
 
-/** `null` — прежняя ошибка снята: разбор начался заново. */
 export function saveReviewError(db: Db, interviewId: number, error: { message: string; kind: ReviewErrorKind } | null): void {
   run(db, 'UPDATE interview_reviews SET error = ?, error_kind = ?, updated_at = ? WHERE interview_id = ?', error?.message ?? null, error?.kind ?? null, now(), interviewId);
 }

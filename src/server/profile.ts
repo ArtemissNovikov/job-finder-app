@@ -12,7 +12,6 @@ export type { MapEntryInput } from './repo.ts';
 const KINDS: Record<string, ProximityKind> = { навык: 'skill', инструмент: 'tool', домен: 'domain', роль: 'role' };
 const LEVELS: Record<string, ProximityLevel> = { есть: 'have', близко: 'near', далеко: 'far' };
 
-/** 06 MR-11: домен не бывает «далеко». */
 export const levelFor = (kind: ProximityKind, level: ProximityLevel): ProximityLevel => (kind === 'domain' && level === 'far' ? 'near' : level);
 
 export const KIND_LABEL: Record<ProximityKind, string> = { skill: 'навык', tool: 'инструмент', domain: 'домен', role: 'роль' };
@@ -50,7 +49,6 @@ export function listProximityMap(db: Db): ProximityEntry[] {
   return repo.proximityMap(db);
 }
 
-/** `numbered` — с номерами записей: агент анализа ссылается на запись номером, а не текстом (ADR 0004, 2026-10-28). */
 export function renderProximityMap(entries: ProximityEntry[], numbered = false): string {
   const lines: string[] = [];
   let section: string | null | undefined;
@@ -70,7 +68,6 @@ export function hashText(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 12);
 }
 
-/** Хеш карты в том виде, в каком она уходит агенту анализа: по нему видно, что карта изменилась после разбора. */
 export function mapHashOf(db: Db): string {
   return hashText(renderProximityMap(listProximityMap(db), true));
 }

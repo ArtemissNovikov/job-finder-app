@@ -7,7 +7,6 @@ import { oneOf, record } from '../shared/read.ts';
 
 export const MOD = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
-/** Ключи таблицы подписей в порядке записи — с их типом, а не `string`. */
 export function keysOf<K extends string>(table: Record<K, unknown>): K[] {
   const keys: K[] = [];
   for (const key in table) keys.push(key);
@@ -61,7 +60,6 @@ export function RowTask({ row }: { row: VacancyRow }) {
   return null;
 }
 
-/** Тема оформления (08 UI-03): тёмная по умолчанию; выбор хранится в браузере — это удобство, а не данные. */
 export type Theme = 'dark' | 'light';
 
 export function savedTheme(): Theme {
@@ -76,9 +74,7 @@ export function applyTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme;
   try {
     localStorage.setItem('jf-theme', theme);
-  } catch {
-    // хранилище недоступно — тема действует до перезагрузки
-  }
+  } catch {}
 }
 
 export function levelToAssessment(r: Reason): NonNullable<Reason['assessment']> {
@@ -86,7 +82,6 @@ export function levelToAssessment(r: Reason): NonNullable<Reason['assessment']> 
 }
 
 export function mainReason(row: VacancyRow): string {
-  // Причина строки — та, что определила вердикт: отказ у «Не подходит», оговорка у «Подходит с оговорками».
   const worst = row.verdict === 'no' ? 'refusal' : row.verdict === 'caveats' ? 'caveat' : 'covered';
   const reason = row.reasons.find((r) => r.level === worst) ?? row.reasons[0];
   return reason ? (reason.rationale ?? reason.requirement) : '—';
@@ -189,14 +184,11 @@ export function useSort<K extends string>(storageKey: string, columns: Record<K,
     try {
       if (next) localStorage.setItem(storageKey, JSON.stringify(next));
       else localStorage.removeItem(storageKey);
-    } catch {
-      // браузер без хранилища — сортировка просто не запомнится
-    }
+    } catch {}
   };
   return [sort, toggle] as const;
 }
 
-/** Сортировка устойчивая: при равенстве остаётся порядок по умолчанию, пустые значения — внизу. */
 export function sortRows<R, K extends string>(rows: R[], sort: SortState<K> | null, columns: Record<K, SortColumn<R>>): R[] {
   if (!sort) return rows;
   const { value } = columns[sort.key];

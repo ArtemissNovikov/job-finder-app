@@ -432,3 +432,13 @@ test('25, раздел 6: на шаге настройки поправка сл
   assert.deepEqual(repo.getSettings(w.db).role.roles.map((r) => r.name), ['Grill cook']);
   assert.deepEqual(setup.viewOf(w.deps).conversation?.awaiting, []);
 });
+
+test('25 ER-INT-07: первая проверка не запустилась — настройка всё равно пройдена', () => {
+  const w = world([]);
+  setRole(w.db);
+  repo.updateSettings(w.db, { filters: [filter('f1', { approved: true })], linkedinLoggedIn: true });
+  closeAll(w.db, 'sources');
+  const deps: setup.SetupDeps = { ...w.deps, startCheck: () => { throw new Error('сбой'); } };
+  assert.deepEqual(setup.closeStep(deps, 'sources'), { finished: true });
+  assert.deepEqual([setup.passed(w.db), repo.getSettings(w.db).filters[0].enabled], [true, true]);
+});

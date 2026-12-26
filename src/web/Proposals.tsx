@@ -7,7 +7,6 @@ export function awaitingOf(conversation: Conversation | null): AgentProposal[] {
 
 interface ProposalListProps {
   proposals: AgentProposal[];
-  /** Все предложения разговора, которые ждут «Да»: «Да, всё» под последними записывает и ждущие выше. */
   awaiting: AgentProposal[];
   busy: boolean;
   onYes: (agreed: AgentProposal[]) => void;
@@ -20,7 +19,6 @@ export function ProposalList({ proposals, awaiting, busy, onYes }: ProposalListP
     <>
       {proposals.map((p) => (
         <div key={p.id} className="proposal-line">
-          {/* Номер — чтобы поправить словами: «седьмое убери» (08 ON-10). */}
           <span>
             <span className="proposal-no">{p.id}.</span> {p.detail}
           </span>

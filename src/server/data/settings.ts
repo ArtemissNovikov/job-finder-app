@@ -15,7 +15,6 @@ import { booleanOrNull, isRecord, listOf, numberOrNull, oneOf, orNull, readable,
 import { one, run, text as column } from './sql.ts';
 import { hasVacancies } from './vacancies.ts';
 
-/** Битый JSON — ошибка, а не «настроек нет»: иначе следующая запись стёрла бы их значениями по умолчанию. */
 export function getSetting(db: Db, key: string): unknown {
   const row = one(db, 'SELECT value FROM settings WHERE key = ?', key);
   return row ? JSON.parse(column(row, 'value')) : undefined;
@@ -39,13 +38,11 @@ function legacyLinkedinFilter(value: unknown): Omit<LinkedinFilter, 'id'> | null
 
 const legacyLinkedinFilters = (searches: unknown): Filter[] => readable(searches, legacyLinkedinFilter).map((filter, i) => ({ id: `f${i + 1}`, ...filter }));
 
-/** Роль из базы или журнала правок; прежний вид переводится в нынешний. */
 export function readRole(stored: unknown, legacyExtra?: unknown): Role {
   const role = { ...DEFAULT_SETTINGS.role, ...sanitizeRole(upgradeRole(stored, legacyExtra)) };
   return { ...role, roles: withRoleIds(role.roles, role.roles) };
 }
 
-/** Шапка резюме из базы или формы: чего нет — пустая строка. */
 export function readHeader(value: unknown): ResumeHeader | null {
   if (!isRecord(value)) return null;
   const line = (field: keyof ResumeHeader) => text(value[field]).trim();
@@ -123,7 +120,6 @@ export function getSettings(db: Db): Settings {
     messageRules: strings(stored.messageRules),
     resumeSummaryMaxChars: read('resumeSummaryMaxChars', numberOrNull),
   };
-  // Незнакомые поля остаются как есть и уходят в базу со следующей записью: их могла добавить более новая версия.
   return { ...DEFAULT_SETTINGS, ...stored, ...known };
 }
 

@@ -9,18 +9,11 @@ export type FilterSource = 'linkedin' | 'hirify';
 export const FILTER_SOURCES: FilterSource[] = ['linkedin', 'hirify'];
 export const SOURCE_LABEL: Record<FilterSource, string> = { linkedin: 'LinkedIn', hirify: 'hirify' };
 
-/**
- * Место фильтра. `other` — место, которого нет в перечне стран и справочнике регионов: у поисков, переведённых из прежних
- * настроек, и у поисков, уже лежавших в аккаунте hirify. По нему «!» по стране не ставится (22).
- */
 export type FilterPlace = { kind: 'country'; code: string } | { kind: 'region'; key: string } | { kind: 'anywhere' } | { kind: 'other'; label: string };
 
-/**
- * Уровень LinkedIn у фильтра (05 DS-09, B-25): «Entry-level» — для ролей, которым подходит Intern или Junior; у остальных
- * фильтров уровня нет. Отдельного уровня стажировки у LinkedIn нет — она внутри Entry-level.
- */
 export type FilterLevel = 'entry';
 export const LEVEL_LABEL: Record<FilterLevel, string> = { entry: 'Entry-level' };
+// Отдельного уровня стажировки у LinkedIn нет — она внутри Entry-level.
 export const LEVEL_GRADES: Record<FilterLevel, Grade[]> = { entry: ['intern', 'junior'] };
 
 export function parseLevel(value: unknown): FilterLevel | null | undefined {
@@ -41,21 +34,17 @@ export interface FilterBase {
   place: FilterPlace;
   remote: boolean;
   approved: boolean;
-  /** По фильтру идёт обычный сбор. До конца настройки — нет; «Закончить настройку» включает отмеченные. */
   enabled: boolean;
   reset: { reason: FilterResetReason; note: string } | null;
-  /** Отметка из-за расхождения со списками стран уже снята — чтобы снять её один раз (FL-05). */
   countryFlagged: boolean;
 }
 
-/** Сохранённый поиск в аккаунте hirify; `id` — null, пока hirify его не показал. */
 export interface FilterFeed {
   id: number | null;
   name: string;
   criteria: Record<string, unknown>;
 }
 
-/** Что есть только у одного источника. `level: null` — общий фильтр; `geoId: null` — номер места ещё не собран. */
 export type FilterSetup =
   | { source: 'linkedin'; level: FilterLevel | null; geoId: string | null; feed: null }
   | { source: 'hirify'; level: null; geoId: null; feed: FilterFeed };
@@ -85,10 +74,6 @@ export function parsePlace(name: unknown): FilterPlace | null {
 
 export const rolesOf = (role: Role, filter: Pick<Filter, 'roleIds'>): RoleRow[] => role.roles.filter((r) => filter.roleIds.includes(r.id));
 
-/**
- * Грейды фильтра — подходящие грейды его ролей, всех вместе; у фильтра с уровнем — только те, что уровень закрывает
- * (FL-05, DS-09).
- */
 export const filterGrades = (role: Role, filter: Pick<Filter, 'roleIds' | 'level'>): string[] => {
   const rows = rolesOf(role, filter);
   const of = filter.level ? LEVEL_GRADES[filter.level] : GRADES;
@@ -98,16 +83,11 @@ export const filterGrades = (role: Role, filter: Pick<Filter, 'roleIds' | 'level
 const fitsAny = (rows: RoleRow[], grades: Grade[]) => rows.some((row) => grades.some((g) => row.grades[g].fits));
 const namesOf = (rows: RoleRow[]) => (rows.length === 1 ? `роли «${rows[0].name}»` : `ролям ${rows.map((r) => `«${r.name}»`).join(', ')}`);
 
-/** Почему фильтру этих ролей нельзя поставить уровень; можно — null (DS-09): грейд уровня должен подходить хотя бы одной. */
 export function levelProblem(rows: RoleRow[], level: FilterLevel | null): string | null {
   if (!level || !rows.length) return null;
   return fitsAny(rows, LEVEL_GRADES[level]) ? null : `уровень ${LEVEL_LABEL[level]} — для ролей, которым подходит Intern или Junior; ${namesOf(rows)} они не подходят`;
 }
 
-/**
- * Подсказка агенту по общему фильтру LinkedIn (DS-09): роли подходит Intern или Junior, а такого же фильтра с уровнем
- * Entry-level нет; или роли подходят только они — тогда общий фильтр лишний. Всё в порядке — null.
- */
 export function levelHint(role: Role, filter: Filter, all: Filter[]): string | null {
   if (filter.source !== 'linkedin' || filter.level) return null;
   const rows = rolesOf(role, filter);
@@ -128,7 +108,6 @@ const placeKey = (p: FilterPlace) => (p.kind === 'country' ? `c:${p.code}` : p.k
 
 type FilterKey = Pick<Filter, 'source' | 'keywords' | 'place' | 'remote' | 'level'>;
 
-/** Тот же фильтр — источник, слова, место, формат, уровень — второй раз не создаётся, к каким бы ролям ни относился (05 DS-09). */
 export const sameFilter = (a: FilterKey, b: FilterKey): boolean =>
   a.source === b.source && a.keywords.trim().toLowerCase() === b.keywords.trim().toLowerCase() && placeKey(a.place) === placeKey(b.place) && a.remote === b.remote && a.level === b.level;
 
@@ -139,10 +118,6 @@ export function nextFilterId(filters: Filter[]): string {
   return `f${n}`;
 }
 
-/**
- * «!» по стране — по состоянию, а не по правке (FL-05): место фильтра — одна страна, которой нет ни в одном списке или
- * которая в «Только удалённо», а фильтр не только удалённый. Регион, «без привязки» и непонятное место — без «!».
- */
 export function countryMismatch(filter: Filter, lists: CountryLists): string | null {
   if (filter.place.kind !== 'country') return null;
   const where = listOf(lists, filter.place.code);
@@ -152,10 +127,6 @@ export function countryMismatch(filter: Filter, lists: CountryLists): string | n
   return null;
 }
 
-/**
- * Свести фильтры со списками стран. Отметка «Подходит» снимается один раз — в момент, когда расхождение появилось;
- * поставленная после этого снова, она остаётся. Возвращает фильтры и те, с которых отметка снята сейчас.
- */
 export function syncCountryFlags(filters: Filter[], lists: CountryLists): { filters: Filter[]; unapproved: Filter[] } {
   const unapproved: Filter[] = [];
   const next = filters.map((f) => {

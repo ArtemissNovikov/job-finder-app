@@ -350,3 +350,14 @@ test('05 DS-09: фильтр из базы — поля только своег�
   assert.deepEqual([linkedin.level, linkedin.geoId, linkedin.feed], ['entry', '92000000', null]);
   assert.deepEqual([hirify.level, hirify.geoId, hirify.feed], [null, null, base.feed]);
 });
+
+test('25 ER-HIR-06, ER-HIR-07: поиск hirify не изменился или не удалился — фильтр остаётся прежним', async () => {
+  const db = openDb(':memory:');
+  migrate(db);
+  const own = { source: 'hirify', roleIds: ['r1'], keywords: 'повар', place: { kind: 'anywhere' }, approved: true, enabled: true };
+  repo.updateSettings(db, { role: ROLE, filters: sanitizeFilters([{ ...own, id: 'f1', remote: true, feed: { id: 7, name: 'Кухня', criteria: {} } }, { ...own, id: 'f2', remote: false, feed: { id: 8, name: 'Бар', criteria: {} } }]) });
+  const [first, second] = repo.getSettings(db).filters;
+  const { done, failed } = await sendOps(db, [{ kind: 'change', before: first, after: { ...first, keywords: 'пекарь' } }, { kind: 'delete', filter: second }], async () => null);
+  assert.deepEqual(saveOps(db, done).after, [first, second]);
+  assert.deepEqual(failed.map((note) => /не изменён|не удалён/.exec(note)?.[0]), ['не изменён', 'не удалён']);
+});

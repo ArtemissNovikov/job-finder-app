@@ -105,6 +105,8 @@ test('CR-10: «Искать ещё» дополняет список — пре�
       ['Анна Смирнова', 'IT Recruiter', 'anna@acme.example'],
     ].sort(byText),
   );
+  const anna = cached.people.find((p) => p.name === 'Анна Смирнова');
+  assert.deepEqual([anna?.emailKind, anna?.emailEvidenceUrl], ['published', 'https://acme.example/office'], 'почта остаётся вместе со своим видом и источником (CR-09)');
 });
 
 test('CR-12: показ hirify — только когда зовут в Telegram, а ника нет; ник берётся из ответа любого вида', () => {
@@ -117,7 +119,7 @@ test('CR-12: показ hirify — только когда зовут в Telegra
   assert.equal(telegramFrom({ form: 'https://acme.example/apply' }), null);
 });
 
-test('ADR 0011: у поиска — только веб-инструменты, заранее разрешённые; у анализа — никаких', () => {
+test('ADR 0011, NFR-30: у поиска — только веб-инструменты, заранее разрешённые; у анализа — никаких', () => {
   const settings = { claudeModel: 'sonnet', claudeEffort: 'medium' };
   const search = buildArgs(settings, 'prompt.txt', {}, ['WebSearch', 'WebFetch']);
   assert.equal(search[search.indexOf('--tools') + 1], 'WebSearch,WebFetch');

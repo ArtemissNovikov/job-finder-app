@@ -15,12 +15,6 @@ import type { ContactFree } from '../resume-file.ts';
 import { parseUsage } from '../usage.ts';
 import type { CallKind, CallRecord } from '../repo.ts';
 
-// Анализ через `claude -p` под подпиской (07, ADR 0005, NFR-30): без инструментов, в чистом окружении,
-// из пустой папки, без MCP-серверов и навыков пользователя; промпт — через stdin, системный — файлом.
-// Контракт — ADR 0004 с пересмотрами. В системном промпте — памятка (`rules/vacancy.md`) с условиями и ролью
-// соискателя и карта близости. Ответ — по схеме ниже: короткие цитаты, номер записи карты, обоснование только
-// у непокрытых. Вердикта в ответе нет: его считает приложение по оценкам (06 MR-01, пересмотр 2026-11-29).
-
 
 const nullableString = { type: ['string', 'null'] };
 
@@ -85,10 +79,7 @@ export function extractMemo(rules: string): string | null {
   return match ? match[1].trim() : null;
 }
 
-/**
- * Переменные окружения, без которых CLI не видит вход по подписке: на Windows проверено 2026-10-24;
- * на macOS (20, срез 8) — HOME, USER, TMPDIR, язык и CLAUDE_CONFIG_DIR, если задана; вход там — в Связке ключей, проверяется на Mac.
- */
+// Без этих переменных CLI не видит вход по подписке.
 const ENV_KEEP = [
   'PATH', 'PATHEXT', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'ProgramData',
   'ProgramFiles', 'SystemRoot', 'SystemDrive', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'USERNAME',
@@ -98,7 +89,6 @@ const ENV_KEEP = [
 export function cleanEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ENV_KEEP) if (source[key] !== undefined) env[key] = source[key];
-  // Ключи API имеют приоритет над подпиской в -p и списывают деньги — никогда не передаём (07).
   return env;
 }
 
@@ -106,11 +96,9 @@ export function buildArgs(
   settings: { claudeModel: string; claudeEffort: string },
   systemPromptFile: string,
   schema: object = SCHEMA,
-  /** Инструменты агента. По умолчанию — никаких (NFR-30); веб-поиск — только у поиска контактов (ADR 0011). */
   tools: string[] = [],
   streamInput = false,
 ): string[] {
-  // Разрешённые инструменты подтверждаются заранее: в режиме dontAsk остальные запросы отклоняются.
   const toolArgs = tools.length ? ['--tools', tools.join(','), '--allowedTools', tools.join(',')] : ['--tools', ''];
   return [
     '-p',
@@ -118,8 +106,7 @@ export function buildArgs(
     '--json-schema', JSON.stringify(schema),
     ...(streamInput ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'] : ['--output-format', 'json']),
     ...toolArgs,
-    // MCP-серверы и навыки из пользовательских настроек Claude Code агенту не нужны, а их описания
-    // добавляли ~78 тыс. токенов к каждому вызову (07, П-5, 2026-10-27).
+    // Описания MCP-серверов и навыков человека добавляли ~78 тыс. токенов к каждому вызову.
     '--strict-mcp-config',
     '--disable-slash-commands',
     '--no-session-persistence',
@@ -140,11 +127,9 @@ export function buildUserPrompt(input: AnalysisInput): string {
   return `<vacancy>\nНазвание: ${input.title}\nКомпания: ${input.company ?? 'Неизвестно'}\n${hints}\n${input.description}\n</vacancy>`;
 }
 
-// «429» — только отдельным числом (код ответа): внутри номера запроса или «4290 tokens» это не лимит,
-// а лимит без времени сброса ставит анализ на паузу до «Продолжить» (LM-02).
 const LIMIT_PATTERN = /hit your (session|weekly|opus) limit|usage limit|rate.?limit|\b429\b/i;
 
-/** Время сброса из сообщения о лимите, например «resets 3:45pm» (LM-02). Формат в -p ещё не подтверждён (07). */
+// Формат времени сброса в ответах -p не подтверждён: читается вид «resets 3:45pm».
 export function parseResetTime(message: string, now = new Date()): Date | null {
   const match = message.match(/resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
   if (!match) return null;
@@ -207,7 +192,6 @@ export function setCallRecorder(recorder: ((call: CallRecord) => void) | null): 
   callRecorder = recorder;
 }
 
-/** Файлы системной инструкции рядом с песочницей: свой на каждый вызов, живут только на время вызова (20, 2026-11-22). */
 const SYSTEM_PROMPT_FILE = /^[a-z-]*system-prompt-[\w-]+\.txt$/;
 
 export function cleanSystemPrompts(dataDir: string): number {
@@ -241,7 +225,6 @@ export function runClaude(options: {
 }): Promise<RunResult> {
   const { systemPrompt, images = [] } = options;
   const stream = images.length > 0;
-  // Свой файл на вызов: параллельные вызовы не перезаписывают и не удаляют инструкцию друг друга.
   const tempPrompt = systemPrompt !== undefined ? join(options.sandboxDir, '..', `system-prompt-${randomUUID()}.txt`) : null;
   const systemPromptFile = tempPrompt ?? options.systemPromptFile;
   if (!systemPromptFile) return Promise.resolve({ kind: 'error', message: 'нет системной инструкции для claude' });
@@ -251,7 +234,7 @@ export function runClaude(options: {
   return new Promise<RunResult>((resolveRun) => {
     let settled = false;
     const resolve = (result: RunResult) => {
-      // Сбой запуска даёт и «error», и «close»: итог и расход — один раз.
+      // Сбой запуска даёт и «error», и «close».
       if (settled) return;
       settled = true;
       if (tempPrompt) rmSync(tempPrompt, { force: true });
@@ -272,7 +255,6 @@ export function runClaude(options: {
       }
       resolveRun(result);
     };
-    // Сквозные тесты интерфейса подставляют скрипт вместо CLI (14 «Тестирование»): токены не тратятся.
     const fake = process.env.JOBFINDER_CLAUDE;
     const child = spawn(fake ? process.execPath : options.command, fake ? [fake, ...args] : args, {
       cwd: options.sandboxDir,
@@ -319,7 +301,6 @@ export function streamResult(stdout: string): string {
     })
     .filter(isRecord);
   const result = events.findLast((e) => e.type === 'result');
-  // Подставной CLI тестов и макета отвечает одним объектом — он и есть результат.
   return JSON.stringify(result ?? events.at(-1) ?? {});
 }
 
@@ -354,12 +335,10 @@ export function parseCliOutput(stdout: string, input: AnalysisInput, model: stri
   const requirements = listOf(output.requirements, readRequirement);
   if (!requirements) return { kind: 'error', message: 'нет structured_output по схеме' };
 
-  // MR-08: цитата должна быть в тексте вакансии; нет — у требования нет подсветки.
   const reasons = requirements.map((r): Reason => {
     const mapEntry = r.mapEntry === null ? null : (mapSubjects[r.mapEntry - 1] ?? null);
     const rationale = r.rationale || (mapEntry ? 'есть в карте' : 'есть');
     const quoteFound = quoteInVacancy(input, r.quote);
-    // 06 MR-14: отказ по условию — факт из текста. Цитаты в тексте нет — отказ не засчитан: причина остаётся оговоркой с пометкой.
     const uncounted = r.assessment === 'condition' && !quoteFound;
     return {
       level: uncounted ? 'caveat' : levelOf(r),
@@ -392,7 +371,6 @@ export function parseCliOutput(stdout: string, input: AnalysisInput, model: stri
   };
   return {
     kind: 'ok',
-    // 06 MR-01: вердикт считает приложение по уровням причин — модель его не выбирает.
     verdict: verdictOf(reasons),
     reasons,
     model,
@@ -401,10 +379,7 @@ export function parseCliOutput(stdout: string, input: AnalysisInput, model: stri
   };
 }
 
-/**
- * Цитата есть в названии или тексте вакансии (MR-08, 06 PF-03) — без учёта регистра и пробелов: модель может склеить строки
- * или убрать двойной пробел. `prefix` — сверять только начало цитаты: длинную цитату модель иногда обрывает.
- */
+// prefix: длинную цитату модель иногда обрывает — сверяется только её начало.
 export function quoteInVacancy(input: Pick<AnalysisInput, 'title' | 'description'>, quote: string, prefix?: number): boolean {
   const wanted = normalizeQuote(quote).slice(0, prefix);
   return wanted !== '' && normalizeQuote(`${input.title}\n${input.description}`).includes(wanted);
@@ -444,7 +419,6 @@ export function createClaudeAnalyzer(options: ClaudeAnalyzerOptions): Analyzer {
       if (!conditionsBlock) return Promise.resolve({ kind: 'error', unspent: true, message: 'в rules/vacancy.md не найден блок условий (06 CN-03)' });
       const map = renderProximityMap(entries, true);
       const mapSubjects = entries.map((e) => e.subject);
-      // 06 CN-03, RL-03: блок условий — тот же, что у отсева; условия и роль соискателя — из настроек профиля.
       const filled = withRole(withConditions(memo, settings.conditions, conditionsBlock), settings.role);
       const systemPrompt = buildSystemPrompt(filled, map, resumeForModel(settings));
       const versions: AnalysisVersions = {

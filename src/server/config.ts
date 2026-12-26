@@ -22,9 +22,7 @@ export interface Config {
   storiesPath: string;
   whisperExe: string;
   whisperModel: string;
-  /** Временные записи голоса — удаляются сразу после распознавания (NFR-33). */
   sttDir: string;
-  /** Профиль браузера с входом в LinkedIn (ADR 0014): вне папки приложения. */
   linkedinProfileDir: string;
 }
 
@@ -51,7 +49,6 @@ export function findWhisper(dir: string, pathEnv = '', platform: NodeJS.Platform
   const files = filesIn(dir);
   const isExe = (name: string) => ['whisper-cli.exe', 'whisper-cli', 'whisper-cpp'].includes(name.toLowerCase());
   let exes = files.filter((f) => isExe(f.name));
-  // Нет в папке whisper — ищем в PATH: Homebrew ставит whisper-cli в /opt/homebrew/bin (20, срез 8).
   if (!exes.length) {
     for (const part of pathEnv.split(platform === 'win32' ? ';' : ':').filter(Boolean)) {
       for (const name of platform === 'win32' ? ['whisper-cli.exe'] : ['whisper-cli', 'whisper-cpp']) {
@@ -87,7 +84,6 @@ export function platformDirs(env: NodeJS.ProcessEnv = process.env, platform: Nod
   return { data: base, local: base };
 }
 
-/** Пути без побочных действий — для проверки установки (scripts/doctor.mjs; 20, срез 6). */
 export function configPaths(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Config {
   const dirs = platformDirs(env, platform);
   const dataDir = env.JOBFINDER_DATA_DIR ?? dirs.data;
@@ -102,7 +98,6 @@ export function configPaths(env: NodeJS.ProcessEnv = process.env, platform: Node
     logPath: join(dataDir, 'jobfinder.log'),
     sandboxDir: join(dataDir, 'claude-sandbox'),
     webDir: env.JOBFINDER_WEB_DIR ?? join(import.meta.dirname, '..', '..', 'dist', 'web'),
-    // Тексты для модели — в папке rules, без фактов о человеке; документы проекта приложение не читает (20, срез 4).
     rulesPath: join(import.meta.dirname, '..', '..', 'rules', 'vacancy.md'),
     proximityMapPath: join(profileDir, 'proximity-map.md'),
     stylePath: join(import.meta.dirname, '..', '..', 'rules', 'messages.md'),

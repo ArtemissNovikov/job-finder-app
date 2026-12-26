@@ -9,7 +9,7 @@ import * as repo from './repo.ts';
 import { log } from './log.ts';
 
 const WINDOW_MS = 5 * 60 * 60 * 1000;
-/** Сколько общая часть промпта живёт в кеше после вызова: TTL кеша — 5 минут, берём с запасом. */
+// Кеш промпта живёт 5 минут после вызова.
 const CACHE_WARM_MS = 4 * 60 * 1000;
 
 export interface WorkerOptions {
@@ -24,7 +24,6 @@ export class Worker {
   private db: Db;
   private options: WorkerOptions;
   private running = 0;
-  /** Взяты в работу, но до анализа ещё не дошли: место в потолке за ними уже занято. */
   private reserved = new Set<number>();
   private cacheWarmUntil = 0;
   private timer: NodeJS.Timeout | null = null;
@@ -59,7 +58,6 @@ export class Worker {
 
   resume(): void {
     const state = repo.getWorkerState(this.db);
-    // «Продолжить» при потолке — согласие ещё на столько же (LM-04).
     const window = state.pause?.reason === 'cap' ? { windowStart: null, windowCount: 0 } : {};
     repo.setWorkerState(this.db, { ...state, ...window, pause: null, waitingForCheck: false });
     this.wake();
@@ -112,8 +110,6 @@ export class Worker {
       log('info', `воркер: потолок ${settings.perWindowCap} за окно, пауза до ${resetAt}`);
       return;
     }
-    // Первый вызов после перерыва идёт один: остальные прочитают общую часть промпта из кеша,
-    // а не запишут её параллельно каждый (ADR 0004, пересмотр 2026-10-28; 07, П-5).
     if (now >= this.cacheWarmUntil) free = Math.min(free, 1 - this.running);
     if (free <= 0) return;
 
@@ -131,7 +127,6 @@ export class Worker {
     }
   }
 
-  /** Обращение к модели считается при отправке: упавший и закрытый посреди анализ лимит уже потратил (LM-04). */
   private countCall(jobId: number): void {
     this.reserved.delete(jobId);
     const state = repo.getWorkerState(this.db);
@@ -150,7 +145,6 @@ export class Worker {
     const input = { vacancyId: job.vacancyId, title: job.title, company: job.company, description: job.description, hints: job.hints };
     let outcome: AnalysisOutcome;
     try {
-      // 06 MR-13: язык вакансии — бесплатно, до отсева и анализа, для всех источников; языки не заданы — проверки нет.
       const lang = languageStop(job.description, settings.conditions.languages);
       if (lang) {
         const reasons: Reason[] = [
@@ -169,7 +163,6 @@ export class Worker {
         repo.saveAnalysis(this.db, job, { verdict: 'no', reasons, analyzer: 'prefilter', model: pre.model, durationMs: pre.durationMs, effort: settings.prefilterEffort });
         return;
       } else {
-        // 06 GR-01: роль и грейд анализ оценивает у вакансий всех источников — пометки источника нет.
         this.countCall(job.id);
         outcome = await analyzer.analyze(input, settings);
         if (outcome.kind === 'limit' || (outcome.kind === 'error' && outcome.unspent)) this.uncountCall();
@@ -186,7 +179,6 @@ export class Worker {
         model: outcome.model,
         durationMs: Date.now() - started,
         effort: outcome.effort,
-        // Полный ответ агента — рядом с разбором (ADR 0004): для разбора несогласий и будущего поиска копий (П-7).
         details: outcome.details === undefined ? undefined : { ...outcome.details, raw: outcome.raw },
         versions: outcome.versions,
       });
@@ -194,7 +186,6 @@ export class Worker {
     }
 
     if (outcome.kind === 'limit') {
-      // LM-01: очередь сохраняется, задание возвращается без траты попытки.
       repo.releaseJob(this.db, job.id);
       const state = repo.getWorkerState(this.db);
       if (!state.pause) {

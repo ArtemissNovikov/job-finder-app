@@ -1,7 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import { E2E_EMPTY_PORT, E2E_PORT } from './e2e/data.ts';
 
-// Сквозные тесты интерфейса (14 «Тестирование»): Firefox — браузер соискателя; сервер — e2e/server.ts.
 export default defineConfig({
   testDir: 'e2e',
   workers: 1,
@@ -16,7 +15,6 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 30_000,
     },
-    // Пустой профиль — первичная настройка по шагам (e2e/onboarding.spec.ts).
     {
       command: 'node --disable-warning=ExperimentalWarning e2e/server-empty.ts',
       url: `http://127.0.0.1:${E2E_EMPTY_PORT}/api/state`,

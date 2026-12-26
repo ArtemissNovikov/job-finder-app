@@ -11,7 +11,7 @@ import * as agent from '../src/server/agent.ts';
 import { detectLanguage, languageStop } from '../src/server/analysis/language.ts';
 import { extractMemo } from '../src/server/analysis/claude.ts';
 import { extractPrefilterPrompt } from '../src/server/analysis/prefilter.ts';
-import { DEFAULT_CONDITIONS as EMPTY_CONDITIONS, extractConditionsBlock, renderConditions, withConditions } from '../src/shared/conditions.ts';
+import { DEFAULT_CONDITIONS as EMPTY_CONDITIONS, extractConditionsBlock, renderConditions, sanitizeLanguages, withConditions } from '../src/shared/conditions.ts';
 import type { Conditions } from '../src/shared/conditions.ts';
 import { isRecord } from '../src/shared/read.ts';
 
@@ -237,4 +237,10 @@ test('06 LR-03, 25 UC-11…UC-13: агент называет страны и р
   assert.ok(c.remoteOnly.includes('IQ'), 'добавленная в регион страна появилась в списке, где стоит его метка');
   await agent.undoEdit(deps, conv.conversation.messages.at(-1)!.applied[0].editId!);
   assert.ok(!repo.getSettings(db).conditions.remoteOnly.includes('IQ'), 'правка состава отменяется из журнала');
+});
+
+test('06 MR-12: языки соискателя — только известные приложению; незнакомый — правка не принимается', () => {
+  assert.deepEqual(sanitizeLanguages(['RU', 'en']), ['ru', 'en']);
+  assert.equal(sanitizeLanguages(['ru', 'клингонский']), null);
+  assert.equal(sanitizeLanguages([]), null);
 });

@@ -2,10 +2,8 @@ import type { Settings } from '../shared/types.ts';
 import { sanitizeSettings } from './settings.ts';
 import { resumeForModel } from './resume-file.ts';
 
-/** Меняет только человек в форме (NFR-35). */
 type Personal = 'resumeHeaders' | 'resumeFile' | 'contactsManual';
 
-/** Настройки, которые агент видит и меняет. Личная настройка в этом списке не компилируется. */
 const HELP = {
   autoContinue: 'продолжать анализ после сброса лимита подписки',
   perWindowCap: 'не больше N вакансий на анализ за 5-часовое окно, повтор после ошибки считается ещё раз; null — без ограничения',

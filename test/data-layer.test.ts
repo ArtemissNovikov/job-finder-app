@@ -53,6 +53,24 @@ test('ADR 0017: битая настройка — ошибка, а не «нас
   assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'settings'").get()?.value, '{');
 });
 
+test('настройка, которую записала более новая версия, переживает запись', () => {
+  const db = oldDb();
+  repo.updateSettings(db, { concurrency: 2 });
+  const stored = () => String(db.prepare("SELECT value FROM settings WHERE key = 'settings'").get()?.value);
+  db.prepare("UPDATE settings SET value = ? WHERE key = 'settings'").run(stored().replace('{', '{"fromFuture":7,'));
+  repo.updateSettings(db, { concurrency: 3 });
+  assert.match(stored(), /"fromFuture":7/);
+  assert.equal(repo.getSettings(db).concurrency, 3);
+});
+
+test('ADR 0012: импорт карты из файла не стирает синонимы, которые добавил агент', () => {
+  const db = oldDb();
+  const entry = { subject: 'Гриль', kind: 'skill', level: 'near', evidence: 'год', section: 'Навыки' } as const;
+  repo.addMapEntry(db, { ...entry, aliases: 'grill', source: 'agent' });
+  repo.replaceSeekerMap(db, [{ ...entry, level: 'have', aliases: null, source: 'seeker' }]);
+  assert.deepEqual(repo.proximityMap(db).map((e) => [e.level, e.aliases, e.source]), [['have', 'grill', 'seeker']]);
+});
+
 test('ST-02: смена статуса и событие истории — одной операцией', () => {
   const db = oldDb();
   const id = vacancyIn(db, '1');

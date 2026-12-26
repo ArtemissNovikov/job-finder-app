@@ -11,10 +11,6 @@ import * as resume from './resume.ts';
 import { getCard } from './applications.ts';
 import { log } from './log.ts';
 
-// Вёрстка резюме, подгонка под страницу и PDF (ADR 0015, 08 RV-05, RV-10).
-// Chrome без окна открывает печатную страницу самого приложения — тот же React-шаблон, что превью в карточке,
-// поэтому превью и PDF совпадают по построению. Браузер — установленный Google Chrome, иначе Chromium Playwright.
-
 let browserPromise: Promise<Browser> | null = null;
 
 async function browser(): Promise<Browser> {
@@ -65,7 +61,6 @@ async function withPrintPage<T>(selfUrl: string, vacancyId: number, fit: boolean
   }
 }
 
-/** После сборки (RV-05): подогнать текущую версию под первую страницу; ошибка вёрстки сборку не валит. */
 export async function fitCurrent(db: Db, selfUrl: string, vacancyId: number): Promise<void> {
   try {
     const result = await withPrintPage(selfUrl, vacancyId, true, async (_page, r) => r);

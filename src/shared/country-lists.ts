@@ -8,7 +8,6 @@ export const COUNTRY_LISTS: CountryList[] = ['remoteOnly', 'anyFormat'];
 export const LIST_LABEL: Record<CountryList, string> = { remoteOnly: 'Только удалённо', anyFormat: 'В любом формате' };
 export const otherList = (list: CountryList): CountryList => (list === 'remoteOnly' ? 'anyFormat' : 'remoteOnly');
 
-/** Метка «соискатель назвал этот регион для этого списка»; порядок в массиве — порядок, в котором регионы названы. */
 export interface RegionMark {
   region: string;
   list: CountryList;
@@ -83,7 +82,6 @@ const put = (lists: CountryLists, list: CountryList, codes: string[]): CountryLi
   [otherList(list)]: without(lists[otherList(list)], codes),
 });
 
-/** Страна, названная для списка, встаёт в него и уходит из другого (FL-03). */
 export const addCountry = (lists: CountryLists, list: CountryList, country: string): CountryLists => (isCountry(country) ? put(lists, list, [country]) : lists);
 
 export function removeCountry(lists: CountryLists, country: string): CountryLists {
@@ -95,10 +93,6 @@ export function moveCountry(lists: CountryLists, country: string): CountryLists 
   return from ? put(lists, otherList(from), [country]) : lists;
 }
 
-/**
- * Регион, названный для списка: метка встаёт в список, страны региона добавляются — кроме тех, что уже стоят в другом
- * списке (FL-03). Метка региона в другом списке, если была, остаётся: там могут стоять его страны.
- */
 export function addRegion(lists: CountryLists, list: CountryList, region: string): CountryLists {
   if (!isRegion(region)) return lists;
   const other = lists[otherList(list)];
@@ -107,7 +101,6 @@ export function addRegion(lists: CountryLists, list: CountryList, region: string
   return { ...lists, [list]: sortCountries([...new Set([...lists[list], ...codes])]), regions };
 }
 
-/** «✕» у метки региона: уходят метка и страны региона в этом списке, которых не держит другая метка того же списка. */
 export function removeRegion(lists: CountryLists, list: CountryList, region: string): CountryLists {
   const regions = lists.regions.filter((m) => !(m.region === region && m.list === list));
   const kept = new Set(regions.filter((m) => m.list === list).flatMap((m) => regionCountries(m.region, lists.regionEdits)));
@@ -115,10 +108,6 @@ export function removeRegion(lists: CountryLists, list: CountryList, region: str
   return { ...lists, [list]: without(lists[list], drop), regions };
 }
 
-/**
- * Правка состава региона у соискателя (UC-13). Добавленная страна появляется в списках, где стоит метка региона, если её нет
- * в другом списке; убранная из состава остаётся в списке — теряет только цвет. Правка, возвращающая справочный состав, стирается.
- */
 export function editRegion(lists: CountryLists, region: string, country: string, op: 'add' | 'remove'): CountryLists {
   const known = REGION_BY_KEY.get(region);
   if (!known || !isCountry(country)) return lists;
@@ -160,7 +149,6 @@ export function changeLists(lists: CountryLists, changes: Partial<Record<Country
       }
     }
   };
-  // Страны, названные по одной, из региона другого списка уходят: сначала они, потом регионы — регион их уже не тронет.
   each('add', (list, place) => {
     if (place.kind === 'country') next = addCountry(next, list, place.code);
   });
@@ -174,7 +162,6 @@ export function changeLists(lists: CountryLists, changes: Partial<Record<Country
   return { lists: next, unknown: [...new Set(unknown)] };
 }
 
-/** Списки из базы или из чужих рук: только известные страны и регионы, страна — в одном списке, без повторов. */
 export function sanitizeLists(body: unknown): CountryLists {
   const b = record(body);
   const codes = (v: unknown): string[] => sortCountries([...new Set(strings(v).filter(isCountry))]);

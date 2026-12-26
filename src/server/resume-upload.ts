@@ -10,10 +10,6 @@ import { CONTACT_FIELDS, MAX_RESUME_CHARS, extractResume, findContacts, resumeLa
 import type { PdfLine, ResumeKind } from './resume-file.ts';
 import { ActionError } from './applications.ts';
 
-// Резюме файлом (08 ON-04; 25 UC-05, UC-06): загрузка → найденные контакты на проверку → подтверждённое — в шапку,
-// агенту — текст без контактов. До подтверждения загрузка живёт только в памяти: новый файл заменяет прежний после
-// кнопки, а не раньше (25 UC-06 AF-1). После — файл в папке профиля (для оформления, ON-08), текст — в profileText.
-
 export interface Upload {
   id: string;
   fileName: string;
@@ -39,7 +35,6 @@ const REFUSAL = {
 };
 const THIN_PAGE_CHARS = 400;
 
-/** Знак замены или управляющий символ, которого в тексте не бывает. */
 function isBinary(char: string): boolean {
   const code = char.charCodeAt(0);
   return code === 0xfffd || code <= 0x08 || (code >= 0x0e && code <= 0x1f);
@@ -96,11 +91,6 @@ const shortLink = (value: string) => value.trim().replace(/^https?:\/\/(www\.)?/
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/**
- * Подтверждение: непустые контакты — в шапку резюме языка `lang` (остальные поля шапки не трогаются); из текста вырезаются
- * по сути и подтверждённые, и найденные в файле, но не выбранные (25 FL-06). Файл ложится в папку профиля, текст без
- * контактов — в profileText. Возвращает текст для агента.
- */
 export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: ResumeLang): { upload: Upload; message: string; text: string } {
   const upload = uploads.get(id);
   if (!upload) throw new ActionError('загрузка устарела — загрузите резюме ещё раз');

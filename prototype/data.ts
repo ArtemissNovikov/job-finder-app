@@ -1,5 +1,3 @@
-// Демо-данные макета (13): вымышленные вакансии, по которым видны все состояния интерфейса.
-// Разбор каждой — заранее заданный ответ подставного Claude (prototype/fake-claude.ts); сохраняется через настоящий воркер.
 import type { Verdict } from '../src/shared/types.ts';
 import { placeDates, titleAllowed, type BankPlace } from '../src/server/resume-bank.ts';
 
@@ -7,11 +5,10 @@ export interface DemoRequirement {
   quote: string;
   mandatory: boolean;
   assessment: 'covered' | 'near' | 'far' | 'other_profession' | 'condition';
-  /** Слово для поиска записи карты близости; нет — «оценено агентом». */
   map?: string;
   rationale?: string;
   caveat?: boolean;
-  /** Цитаты намеренно нет в тексте вакансии — пример отказа по условию, который приложение не засчитало (06 MR-14). */
+  // Цитаты намеренно нет в тексте вакансии: пример отказа, который приложение не засчитало.
   noQuote?: boolean;
 }
 
@@ -22,12 +19,10 @@ export interface DemoVacancy {
   company: string;
   daysAgo: number;
   text: string;
-  /** Ожидаемый вердикт: приложение считает его по оценкам требований (06 MR-01) — сверяет тест. */
   verdict: Verdict;
   summary: string;
   requirements: DemoRequirement[];
   publisher?: 'employer' | 'agency';
-  /** Что с вакансией после разбора — шаги соискателя в приложении. */
   followUp?:
     | { do: 'seen' }
     | { do: 'letter' }
@@ -35,7 +30,6 @@ export interface DemoVacancy {
     | { do: 'apply'; contact: string; status?: 'applied' | 'screen' | 'tech' | 'offer' | 'declined'; daysAgo?: number }
     | { do: 'skip' }
     | { do: 'error' };
-  /** Копия этой вакансии в другом источнике (D-11). */
   copyIn?: 'hirify' | 'linkedin';
   hints?: Record<string, unknown>;
 }
@@ -89,7 +83,6 @@ export const DEMO: DemoVacancy[] = [
       { quote: 'Experience with card schemes (Visa, Mastercard)', mandatory: true, assessment: 'near', rationale: 'Платежи были, карточные схемы — нет.', caveat: true },
       { quote: 'Writing user stories and acceptance criteria', mandatory: true, assessment: 'covered', map: 'User Story' },
       { quote: 'Fluent English', mandatory: true, assessment: 'covered', map: 'Английский' },
-      // 06 MR-14: модель сослалась на требование, которого в тексте нет, — отказ не засчитан, в карточке — пометка.
       { quote: 'Fluent Serbian is required', mandatory: true, assessment: 'condition', rationale: 'Обязателен сербский язык.', noQuote: true },
     ],
     hints: { location: 'Belgrade, Serbia', workplace: 'Hybrid', employment: 'Full-time' },
@@ -169,7 +162,6 @@ export const DEMO: DemoVacancy[] = [
     requirements: [],
     followUp: { do: 'error' },
   },
-  // --- Отсеянные ---
   {
     key: 'serb',
     source: 'linkedin',
@@ -245,7 +237,6 @@ export const DEMO: DemoVacancy[] = [
     ],
     followUp: { do: 'disagree', verdict: 'no', comment: 'Биллинг тут — основная работа, без него не возьмут.' },
   },
-  // --- Мои отклики ---
   {
     key: 'iota',
     source: 'hirify',
@@ -319,7 +310,6 @@ export const DEMO: DemoVacancy[] = [
     followUp: { do: 'skip' },
   },
   {
-    // 06 MR-13: вакансия на украинском — отсев по языку без анализа.
     key: 'omicron',
     source: 'hirify',
     title: 'Бізнес-аналітик (Платежі)',
@@ -339,7 +329,6 @@ export const DEMO: DemoVacancy[] = [
   },
 ];
 
-/** Карточки, отсеянные по названию до чтения текста (06 TR-09): список «По названию» в «Отсеянных» с первого экрана макета. */
 export const DEMO_TITLE_DROPPED: { key: string; source: 'hirify' | 'linkedin'; title: string; company: string; decision: 'drop_role' | 'drop_grade'; role: string | null; grade: string | null }[] = [
   { key: 'onec', source: 'linkedin', title: 'Бизнес-аналитик 1С', company: 'Omega Bank', decision: 'drop_role', role: null, grade: null },
   { key: 'supply', source: 'linkedin', title: 'Supply Chain Analyst', company: 'Delta Foods', decision: 'drop_role', role: null, grade: null },
@@ -348,14 +337,12 @@ export const DEMO_TITLE_DROPPED: { key: string; source: 'hirify' | 'linkedin'; t
   { key: 'spo', source: 'hirify', title: 'Senior Product Owner', company: 'Kappa Pay', decision: 'drop_grade', role: 'Product Owner', grade: 'Senior' },
 ];
 
-/** Карточки следующей проверки LinkedIn, которые отбор по названию отсеет на глазах (подставная модель — по словам названия). */
 export const DEMO_NEXT_NOISE = [
   { key: 'data-next', title: 'Data Analyst', company: 'Wolt' },
   { key: 'intern-next', title: 'Business Analyst Intern', company: 'Endava' },
   { key: 'marketing-next', title: 'Marketing Analyst', company: 'Glovo' },
 ];
 
-/** Что «найдёт» «Проверить» в макете: по одной новой вакансии в каждом источнике. */
 export const DEMO_NEXT: DemoVacancy[] = [
   {
     key: 'sigma',
@@ -390,11 +377,6 @@ export const DEMO_NEXT: DemoVacancy[] = [
 
 export const ALL_DEMO = [...DEMO, ...DEMO_NEXT];
 
-/** Периоды мест на языке резюме — модель переводит их из заголовка места, демо-сборка берёт готовые. */
-/**
- * Резюме под вакансию (08 TP-3b): демо-сборка по банку пунктов из списка историй (19 RS-16) — первые пункты каждого места;
- * название — из вакансии в границах места (RS-07…RS-09).
- */
 export function demoResume(vacancyTitle: string, lang: 'en' | 'ru', bank: BankPlace[]) {
   const core = vacancyTitle.replace(/\(.*?\)|,.*$/g, '').replace(/^(Senior|Middle|Lead)\s+/i, '').trim() || 'Business Analyst';
   const ru = lang === 'ru';
@@ -411,7 +393,6 @@ export function demoResume(vacancyTitle: string, lang: 'en' | 'ru', bank: BankPl
   });
   const first = (company: string) => places.find((p) => p.company === company)?.bullets[0]?.slice(0, 40) ?? null;
   return {
-    // 19 RS-06: от роли из вакансии, коротко, без штампов.
     summary: ru
       ? `${core}, 6+ лет на стыке бизнес и системного анализа: платежи, маркетплейс, enterprise. Проектирую интеграции и API-контракты под нагрузку до ~3k RPS, довожу размытые требования до проверяемых NFR и разбираю прод через SQL, логи и код.`
       : `${core} with 6+ years across payments, e-commerce and enterprise, mostly on API-heavy platforms (~3k RPS). I turn vague business and regulatory asks into clear requirements, BPMN flows and API contracts, and check them against real data with SQL and logs.`,

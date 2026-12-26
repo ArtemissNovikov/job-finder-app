@@ -59,7 +59,7 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
     scrollToApply.current = true;
     setMode('apply');
   };
-  // Прокрутка — после отрисовки шага: иначе браузер подвинет страницу, удерживая текст на месте.
+  // Прокрутка — после отрисовки: иначе браузер подвинет страницу, удерживая текст на месте.
   useEffect(() => {
     if (mode !== 'apply' || !scrollToApply.current) return;
     scrollToApply.current = false;
@@ -72,10 +72,8 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
         const next = await api.card(id);
         setCard(next);
         setError(null);
-        // После отклика шага отклика нет — сообщения пишутся в «Вашем отклике» (CR-05).
         const waiting = next.row.working.includes('message') || next.row.ready === 'message';
         if (first && waiting && !AFTER_APPLY_STATUSES.includes(next.row.status)) setMode('apply');
-        // Огонёк «готово» гаснет, когда вакансия открыта (08 UI-01) — в том числе если задача закончилась при открытой карточке.
         if (first || next.row.ready) api.seen(id).then(onChanged, () => undefined);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
@@ -97,7 +95,6 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
   }, [version]);
 
   const index = rows.findIndex((r) => r.id === id);
-  /** После решения — следующая непросмотренная, иначе следующая по списку (08, раздел 3). */
   const goNext = () => {
     const rest = rows.filter((r) => r.id !== id);
     const after = rest.slice(Math.max(0, index));
@@ -336,7 +333,6 @@ function ApplyFlow(props: {
         <li>
           <strong>Кому написали</strong>
           <ContactsEditor contacts={contacts} onChange={setContacts} />
-          {/* Канал не спрашиваем — он по публикатору (D-10, 2026-11-03); предупреждения D-9 и CR-04 — здесь. */}
           {warnings.map((w, i) => (
             <p key={i} className="warn-text small">
               ⚠ {w.text}
@@ -382,9 +378,7 @@ function Fold({ id, title, summary, closed = false, children }: { id: string; ti
     setOpen(next);
     try {
       localStorage.setItem(key, next ? 'open' : 'closed');
-    } catch {
-      // Хранилище недоступно — выбор живёт до перезагрузки.
-    }
+    } catch {}
   };
   return (
     <>
@@ -409,7 +403,6 @@ function People(props: { card: VacancyCard; applied: boolean; managerQueries: st
   const [error, setError] = useState<string | null>(null);
   const company = contactCompany(card);
 
-  // Поиск идёт на сервере (08 UI-01): вернулись к вакансии, пока он идёт, — кнопка занята; закончился — список перечитывается.
   const searching = busy || card.row.working.includes('contacts');
   useEffect(() => {
     api.people(card.row.id).then(setPeople, () => setPeople(null));
@@ -594,15 +587,13 @@ function Messages({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  // Письмо пишется на сервере (08 UI-01): ушли к другой вакансии — ответ этой карточке уже не нужен.
   const alive = useRef(true);
   useEffect(() => {
-    // Включать при монтировании: React в режиме разработки монтирует компонент дважды (StrictMode).
+    // StrictMode монтирует компонент дважды.
     alive.current = true;
     return () => void (alive.current = false);
   }, []);
   const writing = busy || card.row.working.includes('message');
-  // Формат на экране сейчас: письмо, заказанное для другого формата, в чужую вкладку не попадает.
   const onScreen = useRef(format);
   onScreen.current = format;
 
@@ -611,7 +602,6 @@ function Messages({
     setDraft(shown);
     setCopied(false);
     setError(null);
-    // Поле на сайте: прежний максимум этой формы подставляется, чтобы перегенерировать без повторного ввода.
     if (format === 'site' && shown?.maxChars) setMaxChars((current) => current || String(shown.maxChars));
   }, [format, card.messages]);
 
@@ -619,7 +609,6 @@ function Messages({
     setBusy(true);
     setError(null);
     try {
-      // Максимум вводится только для поля на сайте; у почты, Telegram и LinkedIn лимит — из настроек (16).
       const limit = format === 'site' && maxChars ? Number(maxChars) : null;
       const message = await api.generateMessage(card.row.id, format, limit, wishes);
       if (!alive.current) return;
@@ -731,7 +720,6 @@ function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyC
   const days = row.lastContactAt ? daysSince(row.lastContactAt) : null;
   const [resumeSummary, setResumeSummary] = useState('');
   const canMessage = isPositiveVerdict(row.verdict);
-  // Открыта вкладка последнего сохранённого сообщения — скорее всего, того, что ушло с откликом.
   const lastFormat: MessageFormat = [...card.messages].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.format ?? 'email';
 
   return (
@@ -858,7 +846,6 @@ function Analysis({ card, expanded }: { card: VacancyCard; expanded: boolean }) 
         </dl>
       )}
       {reasons.length > 0 && (
-        // Пока открыт чат — раскрыто: соискатель говорит про конкретные строки (ADR 0012).
         <details open={expanded || undefined}>
           <summary>Требования и оценка ({reasons.length})</summary>
           <table className="requirements">
@@ -866,7 +853,6 @@ function Analysis({ card, expanded }: { card: VacancyCard; expanded: boolean }) 
               {reasons.map((r, i) => (
                 <tr key={i}>
                   <td>
-                    {/* 06 MR-14, 08 UX-15: отказ по условию без цитаты из текста показан как оговорка с пометкой. */}
                     <span className={`badge ${r.uncounted ? 'near' : assessmentOf(r)}`}>{ASSESSMENT_LABEL[assessmentOf(r)]}</span>
                     {r.uncounted && <div className="warn-text small">без цитаты — не засчитано</div>}
                     {r.mandatory === false && <div className="muted small">желательно</div>}

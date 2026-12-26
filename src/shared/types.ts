@@ -9,7 +9,6 @@ import type { ResumeHeader } from './resume.ts';
 import type { ResumeStyle } from './resume-style.ts';
 import { oneOf } from './read.ts';
 
-/** Вердикт (06 раздел 2, MR-01): по худшему уровню причин; считает приложение, а не модель. От лучшего к худшему. */
 export const VERDICTS = ['ok', 'caveats', 'no'] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
@@ -52,14 +51,12 @@ export function verdictStatus(verdict: Verdict): 'to_decide' | 'rejected' {
   return isPositiveVerdict(verdict) ? 'to_decide' : 'rejected';
 }
 
-/** Перепроверяются по карте только «К решению» и «Отсеянные»; вакансии в работе — нет (08 ST-04). */
 export const RECHECK_STATUSES: VacancyStatus[] = ['to_decide', 'rejected'];
 
 export const ACTIVE_STATUSES: VacancyStatus[] = ['applied', 'ignored', 'reply', 'screen', 'tech', 'fit'];
 export const FINISHED_STATUSES: VacancyStatus[] = ['offer', 'declined'];
 export const AFTER_APPLY_STATUSES: VacancyStatus[] = [...ACTIVE_STATUSES, ...FINISHED_STATUSES];
 
-/** Канал отклика (D-10): не выбирается — проставляется по публикатору вакансии (2026-11-03). */
 export const CHANNELS = ['direct', 'agency'] as const;
 export type Channel = (typeof CHANNELS)[number];
 export const CHANNEL_LABEL: Record<Channel, string> = {
@@ -130,7 +127,6 @@ export interface VacancyCard {
   rechecking: boolean;
 }
 
-/** Человек, найденный поиском контактов (TP-3a, CR-08, CR-09) — кандидат, а не контакт отклика. */
 export const EMAIL_KINDS = ['published', 'guessed'] as const;
 export const CONFIDENCES = ['high', 'medium', 'low'] as const;
 
@@ -138,7 +134,6 @@ export interface ContactCandidate {
   id: number;
   name: string;
   role: string | null;
-  /** Приоритет по BR-10: 1 — рекрутер вакансии, 2 — IT-рекрутер, 3 — нанимающий менеджер, 4 — HRBP. */
   priority: number | null;
   why: string | null;
   linkedinUrl: string | null;
@@ -162,7 +157,6 @@ export interface CompanyPeople {
 
 export interface ApplicationRow extends VacancyRow {
   contacts: Contact[];
-  /** Дней с последнего контакта — пока статус «Отклик» (CR-06). */
   daysWithoutReply: number | null;
   updatedAt: string;
 }
@@ -175,7 +169,6 @@ export type RefusalKind = 'condition' | 'experience' | 'other_profession';
 export interface Reason {
   level: ReasonLevel;
   requirement: string;
-  /** Дословная цитата из текста вакансии (MR-08). */
   quote: string;
   quoteFound?: boolean;
   mandatory?: boolean;
@@ -184,7 +177,6 @@ export interface Reason {
   mapEntry?: string | null;
   rationale?: string;
   needsCaveat?: boolean;
-  /** 06 MR-14: отказ по условию, цитаты которого нет в тексте вакансии, — не засчитан: уровень причины — оговорка. */
   uncounted?: boolean;
 }
 
@@ -283,13 +275,11 @@ export interface VacancyRow {
   publishedAt: string | null;
   status: VacancyStatus;
   verdict: Verdict | null;
-  /** Вердикт соискателя по последнему несогласию — бейдж в «Отсеяно вами» (08 BR-06). */
   userVerdict: Verdict | null;
   analysisError: string | null;
   reasons: Reason[];
   copies: number;
   summary: string | null;
-  /** Кто поставил статус (ST-01): системный пересчитывается, поставленный соискателем — нет. */
   statusOwner: 'system' | 'user';
   seen: boolean;
   channel: Channel | null;
@@ -312,7 +302,6 @@ export interface DuplicateRow {
   original: { vacancyId: number; title: string; company: string | null };
 }
 
-/** Карточка, отсеянная по названию до чтения текста (06 TR-09): не вакансия — строки в реестре и вердикта у неё нет. */
 export interface TitleDroppedRow {
   sourceId: string;
   externalId: string;
@@ -336,7 +325,6 @@ export interface SourceResult {
   checkedAt?: string;
 }
 
-/** Проверка доступа к источнику (05 DS-05): ok = null — идёт. */
 export interface SourceProbe {
   ok: boolean | null;
   detail: string;
@@ -371,7 +359,6 @@ export interface AppState {
   linkedin: LinkedinState;
   tasks: { working: number; ready: number };
   settings: Settings;
-  /** Первичная настройка пройдена (25 FL-07): нет — показывается только экран настройки. */
   setupPassed: boolean;
 }
 
@@ -390,7 +377,6 @@ export interface Settings {
   linkedinMaxReads: number;
   prefilterModel: string;
   prefilterEffort: string;
-  /** DS-07: публикации старше N дней в анализ не идут. */
   maxAgeDays: number;
   emailMaxChars: number;
   telegramMaxChars: number;
@@ -402,39 +388,31 @@ export interface Settings {
   agentModel: string;
   agentEffort: string;
   agentHistoryLimit: number;
-  /** Пояс соискателя (08 IV-03), имя IANA. */
   timeZone: string;
-  /** Рабочие часы для свободных окон (08 IV-08): дни недели (1 — пн … 7 — вс), с и до, часы по поясу соискателя. */
+  // days: 1 — понедельник … 7 — воскресенье
   workHours: { days: number[]; from: number; to: number };
   conditions: Conditions;
   role: Role;
-  /** Шапка резюме по языкам (19 RS-05): в модель не передаётся (NFR-35). */
   resumeHeaders: { en: ResumeHeader | null; ru: ResumeHeader | null };
   resumeFile: ResumeFileInfo | null;
-  /** Контакты, которые соискатель вписал или поправил руками: замена резюме их не перетирает (25 UC-06). */
   contactsManual: (keyof ResumeContacts)[];
   onboarding: Onboarding;
-  /** Оформление резюме (19 RS-19); null — не выбрано, «Классическое». Правит только агент (resume_style_set). */
   resumeStyle: ResumeStyle | null;
   resumeModel: string;
   resumeEffort: string;
   resumeDir: string | null;
-  /** Правила резюме соискателя (19 RS-18): правятся только через агента после «Да» (resume_rules_set). */
   resumeRules: string[];
-  /** Правила сообщений соискателя (16 MS-01): вступление, подпись, одобренные формулировки, чего не упоминать; правятся только через агента после «Да» (message_rules_set). */
   messageRules: string[];
   resumeSummaryMaxChars: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   autoContinue: true,
-  // 08 ON-12: у нового профиля — 50 за окно, чтобы первая проверка не выбрала лимит подписки за раз.
   perWindowCap: 50,
   concurrency: 1,
   claudeModel: 'sonnet',
   claudeEffort: 'medium',
   profileText: '',
-  // 05 DS-10: у нового профиля источников нет — hirify включается сохранением ключа, LinkedIn — галочкой в «Настройки → Источники».
   enabledSources: [],
   hirifyLegacyFeeds: null,
   hirifyMaxReads: 50,
@@ -528,10 +506,8 @@ export interface AgentProposal {
   id: number;
   type: AgentActionType;
   summary: string;
-  /** Что именно изменится — строкой, собранной приложением, а не агентом. */
   detail: string;
   params: Record<string, unknown>;
-  /** Номер прежнего предложения, вместо которого это. */
   replaces?: number;
 }
 
@@ -556,7 +532,6 @@ export interface ChatMessage {
 export interface Conversation {
   vacancyId: number | null;
   messages: ChatMessage[];
-  /** Номера предложений, у которых работает «Да». */
   awaiting: number[];
   historyLimit: number;
 }
@@ -571,13 +546,11 @@ export interface EditRow {
   undoneAt: string | null;
 }
 
-/** Этапов пять (IV-02): «другое» — со своим названием (stageName). */
 export const INTERVIEW_STAGES = ['screen', 'tech', 'fit', 'manager', 'other'] as const;
 export type InterviewStage = (typeof INTERVIEW_STAGES)[number];
 export const INTERVIEW_STAGE_LABEL: Record<InterviewStage, string> = { screen: 'Первичное', tech: 'Техническое', fit: 'Фит', manager: 'С менеджером', other: 'Другое' };
 export const STAGE_STATUS: Partial<Record<InterviewStage, VacancyStatus>> = { screen: 'screen', tech: 'tech', fit: 'fit' };
 
-/** Чьих людей искать и под каким ключом хранить найденных (05 CR-10): компания вакансии, иначе клиент агентства. */
 export function contactCompany(card: Pick<VacancyCard, 'row' | 'details'>): string | null {
   return card.row.company ?? card.details?.facts?.agencyClient ?? null;
 }
@@ -601,9 +574,7 @@ export interface Interview {
   company: string | null;
   status: VacancyStatus;
   stage: InterviewStage;
-  /** Своё название этапа «другое». */
   stageName: string | null;
-  /** Момент начала, ISO UTC. */
   startsAt: string;
   durationMin: number;
   employerTz: string;

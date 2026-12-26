@@ -1,4 +1,3 @@
-/** «Правила сообщений» (16 MS-04): только просмотр; правка — через агента после «Да». */
 export function MessageRulesView({ rules, onEdit }: { rules: string[]; onEdit: () => void }) {
   return (
     <div className="wide conditions">
@@ -21,7 +20,6 @@ export function MessageRulesView({ rules, onEdit }: { rules: string[]; onEdit: (
   );
 }
 
-/** «Правила резюме» (19 RS-18): только просмотр; правка — через агента после «Да». */
 export function ResumeRulesView({ rules, summaryMax, onEdit }: { rules: string[]; summaryMax: number; onEdit: () => void }) {
   return (
     <div className="wide conditions">

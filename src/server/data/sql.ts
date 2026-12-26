@@ -21,7 +21,6 @@ export function run(db: Db, sql: string, ...params: Param[]): Written {
 export const marks = (values: readonly unknown[]): string => values.map(() => '?').join(', ');
 export const now = (): string => new Date().toISOString();
 
-/** В базе старая строка с незнакомым значением (ADR 0002). Причина — имя колонки, без содержимого. */
 export class UnreadableRow extends Error {
   constructor(column: string) {
     super(`строка базы не читается: ${column}`);
@@ -50,7 +49,6 @@ export const flag = (row: Row, column: string): boolean => row[column] === 1;
 export const choiceOrNull = <T extends string>(row: Row, column: string, values: readonly T[]): T | null => oneOf(values, row[column]);
 export const choice = <T extends string>(row: Row, column: string, values: readonly T[]): T => need(choiceOrNull(row, column, values), column);
 
-/** Содержимое колонки `*_json`; пусто или битое — `null`. Вид проверяет вызывающий. */
 export function json(row: Row, column: string): unknown {
   const value = textOrNull(row, column);
   if (value === null) return null;
@@ -61,7 +59,6 @@ export function json(row: Row, column: string): unknown {
   }
 }
 
-/** Одна нечитаемая строка не прячет остальные. */
 export function readAll<T>(rows: Row[], read: (row: Row) => T): T[] {
   return rows.flatMap((row) => {
     try {

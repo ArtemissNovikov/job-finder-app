@@ -1,4 +1,4 @@
-// Функции для page.evaluate выполняются в браузере: без замыканий на код сервера.
+// Функции …InPage выполняет браузер: код сервера из них не виден.
 
 import type { FilterLevel } from '../../shared/filters.ts';
 
@@ -10,18 +10,13 @@ export interface JobCard {
   posted: string | null;
 }
 
-/**
- * Уровень «Experience level» в адресе выдачи — параметр f_SAL (05 DS-09). Коды — внутренние номера LinkedIn, сняты пробой
- * 2026-12-08 (07, «Грейд в запросе LinkedIn»); прежний f_E выдача не принимает. Другие уровни: Senior 277001,
- * Manager 278001, Director 272003, Executive 279001.
- */
+// f_SAL — внутренние номера LinkedIn, сняты пробой 2026-12-08; прежний f_E выдача не принимает.
 const LEVEL_SAL: Record<FilterLevel, string> = { entry: 'f_SA_id_227001:276001' };
 
 export const searchUrl = (search: { keywords: string; geoId: string; remote?: boolean; level?: FilterLevel | null }, tpr: string, start: number) =>
   `https://www.linkedin.com/jobs/search-results/?keywords=${encodeURIComponent(search.keywords)}&geoId=${search.geoId}` +
   `&f_TPR=${tpr}&sortBy=DD${search.remote ? '&f_WT=2' : ''}${search.level ? `&f_SAL=${encodeURIComponent(LEVEL_SAL[search.level])}` : ''}${start ? `&start=${start}` : ''}`;
 
-/** LinkedIn принял уровень: после загрузки он остался в адресе. Убрал — фильтр молча стал общим. */
 export const levelKept = (url: string, level: FilterLevel | null | undefined): boolean => !level || new URL(url).searchParams.get('f_SAL') === LEVEL_SAL[level];
 
 export const jobUrl = (id: string) => `https://www.linkedin.com/jobs/view/${id}/`;
@@ -43,7 +38,7 @@ export function readCardsInPage(): JobCard[] {
   return out;
 }
 
-/** Прокрутить список карточек (колесо мыши в Firefox висло — 07, П-6c). */
+// Колесо мыши в Firefox висло.
 export function scrollListInPage(dy: number): void {
   const cards = document.querySelectorAll<HTMLElement>('[componentkey^="job-card-component-ref-"]');
   let el: HTMLElement | null = cards[cards.length - 1] ?? null;

@@ -1,7 +1,4 @@
-// Ярлык запуска (NFR-25): npm run shortcut.
-// Windows — «Job Finder.lnk» на рабочем столе (create-shortcut.ps1).
-// macOS — приложение «Job Finder.app» в ~/Applications и копия на рабочем столе (osacompile, встроен в macOS; 20, срез 8).
-// Пути к node и лаунчеру прописываются абсолютные: у программы, запущенной из Finder, короткий PATH.
+// Пути — абсолютные: у программы, запущенной из Finder, короткий PATH.
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';

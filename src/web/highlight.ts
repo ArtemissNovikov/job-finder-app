@@ -1,18 +1,12 @@
 import type { Reason, ReasonLevel } from '../shared/types.ts';
 
-// Подсветка требований в полном тексте вакансии (08 раздел 3, MR-08): цитаты из анализа — дословные,
-// но агент может склеить строки или изменить пробелы, поэтому пробелы и регистр при поиске не важны.
-// Цитата — короткий фрагмент (ADR 0004, 2026-10-28): подсвечивается вся строка с ним, если она не длиннее LINE_MAX.
-
 export interface Segment {
   text: string;
   reason: Reason | null;
 }
 
-/** Порядок важности: при пересечении цитат подсвечивается более тяжёлая. */
 const SEVERITY: ReasonLevel[] = ['refusal', 'caveat', 'covered'];
 
-/** Строка длиннее — сплошной абзац без переносов: подсвечиваем только сам фрагмент. */
 const LINE_MAX = 300;
 
 function lineAround(text: string, start: number, end: number): { start: number; end: number } {

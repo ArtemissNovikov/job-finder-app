@@ -35,13 +35,10 @@ async function prepareDatabase(): Promise<Db> {
 }
 
 const db = await prepareDatabase().catch((error: unknown) => failStart('база не открылась', error));
-// Инструкции Claude живут только на время вызова; остатки прежних версий и сбоев — в папке данных не копятся (20).
 const leftovers = cleanSystemPrompts(config.dataDir);
 if (leftovers) log('info', `убраны старые файлы инструкций Claude: ${leftovers}`);
 
 setCallRecorder((call) => recordCall(db, call));
-// Профиль — в папке данных, не в репозитории (20): файлы из прежнего места переносятся один раз.
-// Только в рабочую папку данных: в макет и тесты (своя JOBFINDER_DATA_DIR) профиль владельца не попадает.
 if (!process.env.JOBFINDER_DATA_DIR) for (const name of moveLegacyProfile(config)) log('info', `профиль перенесён в папку данных: ${name}`);
 for (const seeded of seedProfile(db, config)) log('info', `профиль загружен из файла: ${seeded}`);
 if (seedRole(db, config.rolePath)) log('info', 'роль загружена из файла');
@@ -92,7 +89,6 @@ process.on('uncaughtException', (error) => log('error', 'необработан�
 process.on('unhandledRejection', (error) => log('error', 'необработанный отказ промиса', error));
 
 try {
-  // Только локальный адрес (NFR-02).
   await app.listen({ host: '127.0.0.1', port: config.port });
 } catch (error) {
   failStart(`не удалось занять порт ${config.port}`, error);

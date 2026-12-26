@@ -21,11 +21,9 @@ interface Story {
   before: string | null;
   block: string;
   section: string | null;
-  /** Пункты резюме есть в правке — их число; нет — остаются прежние. */
   bullets: number | null;
 }
 
-/** Новая запись истории поверх прежней: поля, которых нет в правке (в том числе «Уроки» и пункты резюме), сохраняются. */
 function storyInput(doc: string, params: Params): Story {
   const code = str(params.code).toUpperCase();
   if (!/^PR-\d+$/.test(code)) throw new ActionFailure(`номер истории — PR-NN, а не «${String(params.code)}»`);

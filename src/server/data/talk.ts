@@ -53,7 +53,6 @@ const ROLES: ChatMessage['role'][] = ['user', 'agent', 'app', 'event'];
 
 export const stepScope = (step: string) => `onboarding:${step}`;
 
-/** Разговор о вакансии, шага настройки (`scope`) или общий. */
 export function findConversation(db: Db, vacancyId: number | null, scope: string | null = null): number | null {
   const row =
     scope !== null

@@ -26,7 +26,7 @@ export function hasVacancies(db: Db): boolean {
 
 const yesNo = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
 
-/** Поля, которых код не знает, остаются: разбор мог записать их в прежней версии. */
+// Незнакомые поля остаются: их могла записать прежняя версия.
 function toReason(value: unknown): Reason | null {
   const r = read.record(value);
   const level = read.oneOf(REASON_LEVELS, r.level);
@@ -175,7 +175,6 @@ export function countReady(db: Db): number {
   return Number(one(db, 'SELECT COUNT(*) AS n FROM vacancies WHERE ready_result IS NOT NULL')?.n);
 }
 
-/** Канал и время контакта отклика; отклик отменён — оба `null`. */
 export function setApplication(db: Db, id: number, channel: Channel | null, lastContactAt: string | null): void {
   run(db, 'UPDATE vacancies SET channel = ?, last_contact_at = ? WHERE id = ?', channel, lastContactAt, id);
 }
@@ -184,7 +183,6 @@ export function setLastContact(db: Db, id: number, lastContactAt: string | null,
   run(db, 'UPDATE vacancies SET last_contact_at = ?, updated_at = ? WHERE id = ?', lastContactAt, updatedAt, id);
 }
 
-/** Отклики без ответа, последний контакт в которых — не позже `threshold`. */
 export function silentApplications(db: Db, threshold: string): number[] {
   return all(db, "SELECT id FROM vacancies WHERE status = 'applied' AND last_contact_at IS NOT NULL AND last_contact_at <= ?", threshold).map((row) => number(row, 'id'));
 }
@@ -216,7 +214,6 @@ export function deleteDisagreement(db: Db, id: number): void {
   run(db, 'DELETE FROM disagreements WHERE id = ?', id);
 }
 
-/** Несогласие, которое записал переезд в `at`. Раньше запись была старше события на миллисекунды. */
 export function deleteDisagreementAt(db: Db, vacancyId: number, at: string): void {
   run(
     db,
@@ -240,13 +237,11 @@ export function getAnalysisDetails(db: Db, vacancyId: number): AnalysisDetails |
   };
 }
 
-/** Карта, по которой вакансию последний раз разобрала модель. */
 export function analyzedMapHash(db: Db, vacancyId: number): string | null {
   const row = one(db, "SELECT map_hash FROM analyses WHERE vacancy_id = ? AND analyzer = 'claude' ORDER BY id DESC LIMIT 1", vacancyId);
   return row ? textOrNull(row, 'map_hash') : null;
 }
 
-/** Счётчики вкладок. Числа «Календаря» — из interviews.upcoming(): те же интервью, что в «Ближайших» и «Как прошло?». */
 export function counts(db: Db): Omit<AppState['counts'], 'interviews' | 'interviewsPending'> {
   const count = (from: string, ...params: string[]) => Number(one(db, `SELECT COUNT(*) AS n FROM ${from}`, ...params)?.n);
   return {
@@ -254,7 +249,6 @@ export function counts(db: Db): Omit<AppState['counts'], 'interviews' | 'intervi
     unseen: count("vacancies WHERE status = 'to_decide' AND seen_at IS NULL"),
     applications: count(`vacancies WHERE status IN (${marks(ACTIVE_STATUSES)})`, ...ACTIVE_STATUSES),
     rejected: count("vacancies WHERE status = 'rejected'"),
-    // 08 BR-06: на проверку — отсеянные системой; «Отсеяно вами» не проверяется.
     rejectedUnseen: count("vacancies WHERE status = 'rejected' AND status_owner = 'system' AND seen_at IS NULL"),
     duplicates: count('publications WHERE is_copy = 1'),
   };

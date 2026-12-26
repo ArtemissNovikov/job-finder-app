@@ -19,7 +19,6 @@ interface Day {
   year: number;
   month: number;
   day: number;
-  /** 1 — пн … 7 — вс */
   weekday: number;
   start: Date;
 }

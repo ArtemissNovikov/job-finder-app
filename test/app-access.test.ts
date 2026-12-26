@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { migrate, openDb } from '../src/server/db.ts';
@@ -8,7 +8,8 @@ import { ingest } from '../src/server/collector.ts';
 import * as repo from '../src/server/repo.ts';
 import * as resume from '../src/server/resume.ts';
 import { buildApp, isLocalHost, isLocalOrigin } from '../src/server/app.ts';
-import { idleWorker } from './support.ts';
+import type { SourceModule } from '../src/server/sources/types.ts';
+import { heard, idleWorker } from './support.ts';
 
 // 11 NFR-02: сервер отвечает только запросам к своему адресу и со своих страниц (CSRF, DNS rebinding).
 
@@ -25,7 +26,7 @@ test('NFR-02: Host и Origin — только этот компьютер', () =
   assert.equal(isLocalOrigin('null'), false);
 });
 
-function localApp(onShutdown: () => void = () => undefined) {
+function localApp(onShutdown: () => void = () => undefined, sources: SourceModule[] = []) {
   const db = openDb(':memory:');
   migrate(db);
   const dir = mkdtempSync(join(tmpdir(), 'jf-access-'));
@@ -34,7 +35,7 @@ function localApp(onShutdown: () => void = () => undefined) {
   const app = buildApp({
     db,
     worker: idleWorker(db),
-    sources: [],
+    sources,
     webDir: dir,
     proximityMapPath: join(dir, 'map.md'),
     stylePath: join(dir, 'style.md'),
@@ -46,8 +47,9 @@ function localApp(onShutdown: () => void = () => undefined) {
     whisper: { exe: '', model: '', dir },
     selfUrl: 'http://127.0.0.1:0',
     onShutdown,
+    runClaude: () => Promise.resolve({ kind: 'error', message: 'модели в этом тесте нет' }),
   });
-  return { app, db };
+  return { app, db, dir };
 }
 
 test('NFR-02: запрос с чужого сайта или чужого имени хоста — 403, своё — как обычно', async () => {
@@ -134,6 +136,47 @@ test('ADR 0017: запрос не того вида — понятный отк�
       assert.match(reply.body, reason);
     }
     assert.deepEqual((await send('POST', '/api/recheck', { vacancyIds: 'все' })).json(), { queued: 0 });
+  } finally {
+    await app.close();
+  }
+});
+
+test('08 BR-08: максимум знаков из запроса — только у поля на сайте; у письма — из настроек', async () => {
+  const { app, db, dir } = localApp();
+  try {
+    writeFileSync(join(dir, 'style.md'), 'Коротко.');
+    ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title: 'Повар', company: 'Кафе', description: 'Гриль, смены.', publishedAt: null });
+    const [job] = repo.claimJobs(db, 1);
+    repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+    const asked = (format: string) => heard(() => Promise.resolve(app.inject({ method: 'POST', url: `/api/vacancies/${job.vacancyId}/messages`, headers: { host: '127.0.0.1:47821' }, payload: { format, maxChars: 200 } })));
+    assert.match(await asked('site'), /Не больше 194 символов/);
+    assert.match(await asked('email'), new RegExp(`Не больше ${Math.floor(repo.getSettings(db).emailMaxChars * 0.97)} символов`));
+  } finally {
+    await app.close();
+  }
+});
+
+test('25 UC-14: вход в LinkedIn во время настройки обычный сбор не запускает, после неё — запускает', async () => {
+  let collected = 0;
+  const linkedin: SourceModule = {
+    id: 'linkedin',
+    name: 'LinkedIn',
+    fetch: () => {
+      collected++;
+      return Promise.resolve([]);
+    },
+    openLoginWindow: (onLoggedIn) => Promise.resolve(onLoggedIn()),
+  };
+  const { app, db } = localApp(undefined, [linkedin]);
+  const login = async (done: boolean) => {
+    repo.updateSettings(db, { onboarding: { ...repo.getSettings(db).onboarding, done } });
+    assert.equal((await app.inject({ method: 'POST', url: '/api/sources/linkedin/login', headers: { host: '127.0.0.1:47821' } })).statusCode, 202);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return collected;
+  };
+  try {
+    assert.equal(await login(false), 0);
+    assert.equal(await login(true), 1);
   } finally {
     await app.close();
   }

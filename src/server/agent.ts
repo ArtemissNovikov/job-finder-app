@@ -1,4 +1,3 @@
-/** Агент приложения для остального кода; сам он — в `agent/`: одно действие — одно описание в `agent/actions/`. */
 export type { AgentDeps } from './agent/action.ts';
 export { filtersContext } from './agent/contexts.ts';
 export { clearConversation, getConversation } from './agent/conversation.ts';

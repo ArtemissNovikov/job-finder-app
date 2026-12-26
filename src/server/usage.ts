@@ -1,8 +1,7 @@
 import type { Usage } from './repo.ts';
 import { numberOrNull, record } from '../shared/read.ts';
 
-// Учёт расхода Claude (П-5): каждый вызов `claude -p` — токены и расчётная стоимость из ответа CLI.
-// По подписке деньги не списываются, но `total_cost_usd` показывает относительный расход лимита (07, П-2).
+// По подписке деньги не списываются: total_cost_usd — мера расхода лимита.
 
 export function parseUsage(stdout: string): Usage {
   try {

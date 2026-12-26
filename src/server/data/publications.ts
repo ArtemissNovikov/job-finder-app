@@ -35,7 +35,6 @@ export function copyCandidates(db: Db, matchKey: string, fingerprint: string): S
   }));
 }
 
-/** Текст вакансии и подсказки источника — у публикации, с которой она пришла, а не у копий. */
 export function originalText(db: Db, vacancyId: number): { description: string; hints: Record<string, unknown> | null } | null {
   const row = one(db, 'SELECT description, hints_json FROM publications WHERE vacancy_id = ? AND is_copy = 0', vacancyId);
   if (!row) return null;
@@ -199,7 +198,6 @@ export function restoreTitleDecision(db: Db, sourceId: string, externalId: strin
   });
 }
 
-/** Возвращённые соискателем карточки, которые источник ещё не прочитал: читаются первыми, даже если ушли из выдачи. */
 export function restoredTitleCards(db: Db, sourceId: string, days = TITLE_DROPPED_DAYS): TitleCardRow[] {
   const rows = all(
     db,
@@ -245,7 +243,6 @@ function finishedRuns(db: Db, limit: number): { finishedAt: string; results: Sou
   });
 }
 
-/** Последний результат каждого источника: LinkedIn может проверяться отдельно — после входа (08 UX-23). */
 export function latestSourceResults(db: Db): { finishedAt: string; results: SourceResult[] } | null {
   const runs = finishedRuns(db, 30);
   if (!runs.length) return null;
@@ -279,7 +276,6 @@ export function listDuplicates(db: Db): DuplicateRow[] {
   }));
 }
 
-/** Номер вакансии в источнике, из которого она пришла. */
 export function externalIdOf(db: Db, vacancyId: number, sourceId: string): string | null {
   const row = one(db, 'SELECT external_id FROM publications WHERE vacancy_id = ? AND source_id = ? AND is_copy = 0', vacancyId, sourceId);
   return row ? text(row, 'external_id') : null;

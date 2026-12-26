@@ -23,7 +23,6 @@ const toPerson = (row: Row): ContactCandidate => ({
   foundAt: text(row, 'found_at'),
 });
 
-/** Последний поиск по компании и все найденные люди; не искали — `null`. */
 export function companyPeople(db: Db, companyKey: string): CompanyPeople | null {
   const search = one(db, 'SELECT company_label, searched_at, notes, company_linkedin_url FROM company_searches WHERE company_key = ?', companyKey);
   if (!search) return null;
@@ -77,7 +76,6 @@ export interface CompanySearch {
   companyLinkedinUrl: string | null;
 }
 
-/** Страница компании, найденная раньше, не теряется, если в этот раз её не нашли. */
 export function saveCompanySearch(db: Db, search: CompanySearch): void {
   run(
     db,

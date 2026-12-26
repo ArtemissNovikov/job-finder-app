@@ -1,4 +1,3 @@
-/** Единственная дверь к базе: запросы — в `data/`, остальной код берёт их отсюда (ADR 0017). */
 export * from './data/applications.ts';
 export * from './data/interviews.ts';
 export * from './data/journal.ts';

@@ -1,4 +1,3 @@
-// npm run restore — список копий базы; npm run restore 1 — вернуть первую из списка (NFR-37).
 import { configPaths } from '../src/server/config.ts';
 import { NewerDatabaseError } from '../src/server/db.ts';
 import { isAppRunning } from '../src/server/health.ts';

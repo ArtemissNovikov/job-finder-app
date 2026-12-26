@@ -11,7 +11,6 @@ import { MAX_RECORD_MS, Recorder, micError } from './voice.ts';
 
 export interface ChatPrefill {
   text: string;
-  /** Новое значение — вписать текст заново, даже если он тот же. */
   nonce: number;
 }
 
@@ -66,7 +65,6 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [conversation?.messages.length, waiting]);
 
-  // Ушли с вакансии посреди записи — запись выбрасывается, не распознаётся.
   useEffect(
     () => () => {
       recorder.current?.cancel();
@@ -352,7 +350,6 @@ function Message({ message: m, awaiting, busy, onYes, onUndo, onRecheck }: Messa
 
 const CONTACT_LABEL: Record<keyof ResumeContacts, string> = { name: 'Имя', email: 'Почта', phone: 'Телефон', linkedin: 'LinkedIn', telegram: 'Telegram' };
 
-/** Найденные контакты на проверку (08 ON-04): подтверждённое — в шапку резюме, из текста для агента вырезается. */
 function ResumeContactsForm({ upload, busy, onSend, onCancel }: { upload: ResumeUploadBrief; busy: boolean; onSend: (contacts: ResumeContacts, lang: 'en' | 'ru') => void; onCancel: () => void }) {
   const [contacts, setContacts] = useState<ResumeContacts>(upload.found);
   const [lang, setLang] = useState(upload.lang);

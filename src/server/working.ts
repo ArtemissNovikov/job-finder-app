@@ -1,7 +1,5 @@
 import type { TaskKind } from '../shared/types.ts';
 
-// Счётчик, а не флажок: две задачи одного вида по одной вакансии (два разбора интервью подряд) идут одновременно —
-// огонёк гаснет и «идёт» в /api/state уменьшается с каждой, иначе интерфейс не узнает о конце второй.
 const running = new Map<number, Map<TaskKind, number>>();
 
 export function workingOn(vacancyId: number): TaskKind[] {

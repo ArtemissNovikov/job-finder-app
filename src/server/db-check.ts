@@ -5,7 +5,6 @@ import type { OpenDb } from './db.ts';
 
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
-/** Сколько строк каждой таблицы не приняли бы нынешние правила (NFR-40): строки по одной пробуются на вставку в пустую базу. */
 export function brokenRows(db: OpenDb): Record<string, number> {
   const strict = openDb(':memory:');
   try {
@@ -37,7 +36,6 @@ export interface DatabaseReport {
   fix: string | null;
 }
 
-/** Для `npm run doctor`: только названия таблиц и количества, без содержимого строк. */
 export function databaseReport(path = configPaths().dbPath): DatabaseReport {
   if (!existsSync(path)) return { level: 'ok', detail: 'появится при первом запуске', fix: null };
   let db: OpenDb | undefined;

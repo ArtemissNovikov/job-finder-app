@@ -5,15 +5,11 @@ import { readSecret } from '../secrets.ts';
 import { log } from '../log.ts';
 import { isRecord, numberOrNull, orNull, readable, record, text } from '../../shared/read.ts';
 
-// Источник hirify.me (12, П-3): REST API по личному ключу (Plus).
-// Берём вакансии из сохранённых поисков соискателя; полный текст читаем только для новых —
-// каждое чтение тратит дневной лимит открытий (1000/день).
-
 const BASE_URL = 'https://api.hirify.me';
 export const HIRIFY_SECRET = 'hirify';
 
 const PER_PAGE = 50;
-/** Не больше страниц на один сохранённый поиск за проверку — бережём лимит запросов (5000/день). */
+// hirify отвечает не больше чем на 5000 запросов в день.
 const MAX_PAGES = 10;
 const READ_CONCURRENCY = 4;
 
@@ -30,7 +26,6 @@ export class HirifyError extends Error {
   }
 }
 
-/** Ответ hirify: что в `data`, разбирает тот, кто спросил. */
 interface Answer {
   data: unknown;
   lastPage: number | null;
@@ -45,7 +40,7 @@ export async function hirifyGet(apiKey: string, path: string, query: Record<stri
 const hirifyPost = (apiKey: string, path: string, body?: unknown): Promise<Answer> =>
   ask(apiKey, new URL(path, BASE_URL), { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 
-/** Показ контакта вакансии (`reveal`): тратит один из 100 показов в день; используется только по CR-12. */
+// Тратит один из 100 показов контакта в день.
 export async function hirifyReveal(apiKey: string, vacancyId: string): Promise<unknown> {
   const { data } = await hirifyPost(apiKey, `/api/agent/vacancies/${vacancyId}/reveal`);
   return data;
@@ -80,7 +75,6 @@ export interface HirifyFeed {
   active: boolean;
 }
 
-/** Форма элемента списка поисков в OpenAPI не описана — читаем осторожно. */
 export function toFeed(raw: Record<string, unknown>): HirifyFeed {
   const id = Number(raw.id ?? raw.feed_id);
   return {
@@ -102,10 +96,7 @@ export async function listFeedsFull(apiKey: string): Promise<HirifyFeedFull[]> {
   }).filter((f) => Number.isFinite(f.id));
 }
 
-/**
- * Создать поиск или заменить фильтры поиска с этим названием (`setup/saved-search`, state = present).
- * PATCH /feeds/{id} фильтры не меняет — только название и включение (openapi, 2026-11-04).
- */
+// PATCH /feeds/{id} фильтры не меняет — только название и включение.
 export async function saveFeed(apiKey: string, name: string, filters: Record<string, unknown>): Promise<void> {
   await hirifyPost(apiKey, '/api/agent/setup/saved-search', { name, state: 'present', filters });
 }
@@ -127,7 +118,6 @@ export interface FeedCard {
   slug: string;
 }
 
-/** Без номера карточку не прочитать и не запомнить; остального может не быть — оно есть и в полной вакансии. */
 function toFeedCard(raw: unknown): FeedCard | null {
   const card = record(raw);
   const id = numberOrNull(card.vacancy_id) ?? Number(orNull(card.vacancy_id) || NaN);
@@ -142,7 +132,6 @@ async function feedPage(apiKey: string, feedId: number, page: number, perPage: n
   return { cards, last: data.length < perPage || (lastPage !== null && page >= lastPage) };
 }
 
-/** Карточки поиска — в `cards`. `true` — страниц в поиске больше, чем читаем. */
 async function readFeed(apiKey: string, feedId: number, cards: Map<number, FeedCard>): Promise<boolean> {
   for (let page = 1; page <= MAX_PAGES; page++) {
     const got = await feedPage(apiKey, feedId, page, PER_PAGE);
@@ -156,11 +145,6 @@ const cardUrl = (card: FeedCard) => `https://hirify.me/vacancy/${card.slug}`;
 
 export const toTitleCard = (card: FeedCard): TitleCard => ({ externalId: String(card.vacancy_id), title: card.title, company: null, url: cardUrl(card) });
 
-/**
- * Что читать после отбора по названию (06 раздел 1): сначала карточки, которые соискатель вернул кнопкой
- * «Всё-таки проверить» (TR-09) и которых уже нет в ленте, затем взятые — свежие первыми, не больше лимита (DS-07, DS-08).
- * `rest` — новые карточки ленты, которые в эту проверку не читаются: в первую проверку они — базовая линия (DS-06).
- */
 export function planReads(fresh: FeedCard[], keptIds: Set<string>, restored: TitleCard[], limit: number): { toRead: FeedCard[]; rest: FeedCard[] } {
   const inFeed = new Set(fresh.map((card) => String(card.vacancy_id)));
   const back: FeedCard[] = restored
@@ -171,11 +155,7 @@ export function planReads(fresh: FeedCard[], keptIds: Set<string>, restored: Tit
   return { toRead, rest: fresh.filter((card) => !reading.has(card.vacancy_id)) };
 }
 
-/**
- * Полная вакансия. Схема в OpenAPI открытая; по образцу 2026-10-26: `description` (текст после обработки hirify),
- * `company` (строка), `url` (страница на hirify), `created_at` (когда hirify нашёл вакансию — даты публикации нет).
- * Остальные имена — запас на случай изменений API.
- */
+// created_at — когда вакансию нашёл hirify: даты публикации он не отдаёт.
 export function toPublication(card: FeedCard, full: Record<string, unknown>): RawPublication {
   const pick = (...keys: string[]) => {
     for (const key of keys) {
@@ -233,13 +213,11 @@ export function createHirifySource(db: Db): SourceModule {
   return {
     id: 'hirify',
     name: 'hirify',
-    // 05 DS-05: одна карточка из первого выбранного поиска — лимит чтения вакансий не тратится.
     async probe() {
       const { apiKey, feeds } = await selectedFeeds(db);
       const { cards } = await feedPage(apiKey, feeds[0].id, 1, 1);
       return cards.length ? `доступ есть · поиск «${feeds[0].name}» отдаёт вакансии` : `доступ есть · в поиске «${feeds[0].name}» сейчас пусто`;
     },
-    // 25 UC-16: выдача фильтров карточками — полные тексты не читаются, лимит открытий не тратится.
     async preview(filters, emit) {
       const apiKey = await readSecret(db, HIRIFY_SECRET);
       if (!apiKey) throw new Error('не задан ключ hirify');
@@ -253,7 +231,6 @@ export function createHirifySource(db: Db): SourceModule {
           const truncated = await readFeed(apiKey, f.feed.id, cards);
           emit(f.id, { cards: [...cards.values()].map(toTitleCard), truncated });
         } catch (error) {
-          // ER-HIR-03: ключ перестал подходить — источник останавливается целиком; прочее — сбой этого фильтра.
           if (error instanceof HirifyError && ['unauthenticated', 'access_restricted', 'action_required'].includes(error.code)) throw new Error(`hirify отклонил ключ: ${error.message}`);
           emit(f.id, { error: error instanceof HirifyError ? `${error.message} (${error.code})` : String(error) });
         }
@@ -266,13 +243,10 @@ export function createHirifySource(db: Db): SourceModule {
       const cards = new Map<number, FeedCard>();
       for (const feed of feeds) await readFeed(apiKey, feed.id, cards);
 
-      // D-0 и DS-06 до чтения: известные и уже виденные не открываем — не тратим лимит.
-      // DS-07: свежие первыми — ID hirify растут со временем.
+      // ID hirify растут со временем: свежие — первыми.
       const fresh = [...cards.values()]
         .filter((card) => !context.isKnown(String(card.vacancy_id)) && !context.isSeen(String(card.vacancy_id)))
         .sort((a, b) => b.vacancy_id - a.vacancy_id);
-      // 06 раздел 1: отбор по названию — до чтения полного текста, чтобы не тратить лимит открытий на чужие вакансии.
-      // Отсеянные сборщик сам помечает виденными; отбор не прошёл — исключение, ничего не читается (TR-07).
       const kept = new Set((await context.screenTitles(fresh.map(toTitleCard), settings.hirifyMaxReads)).map((c) => c.externalId));
       const { toRead, rest } = planReads(fresh, kept, context.restoredCards(), settings.hirifyMaxReads);
       if (context.firstRun && rest.length) {

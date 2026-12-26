@@ -9,7 +9,6 @@ export interface BankBullet {
   n: number;
   en: string;
   ru: string;
-  /** «Только с: N» — пункт берётся только вместе с пунктом N той же истории. */
   only: number | null;
 }
 
@@ -30,7 +29,6 @@ export interface BulletInput {
   only: number | null;
 }
 
-/** RS-11: пункт не длиннее самого длинного пункта соискателя. */
 export const MAX_BULLET_CHARS = 440;
 
 const OFFICIAL_LINE = /^- \*\*Для резюме — официально:\*\*\s*(.*?)\s*·\s*\*\*грейд:\*\*\s*(.*?)\s*·\s*\*\*домен \(EN \/ RU\):\*\*\s*(.*)$/m;
@@ -62,7 +60,6 @@ export function renderBullets(bullets: BulletInput[]): string[] {
   ];
 }
 
-/** Проверка пунктов от «Агента» (story_set): оба языка, длина (RS-11), «Только с» — на пункт с меньшим номером (RS-16). */
 export function checkBullets(value: unknown): BulletInput[] {
   if (!Array.isArray(value)) throw new Error('пункты резюме — списком');
   return value.map((item, i) => {
@@ -113,7 +110,6 @@ const MONTHS: Record<ResumeLang, string[]> = {
   en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
   ru: ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'],
 };
-/** Первые три буквы месяца; «мая» и «мае» — тоже май. */
 const MONTH_START = [/^(jan|янв)/, /^(feb|фев)/, /^(mar|мар)/, /^(apr|апр)/, /^(may|ма[йяе])/, /^(jun|июн)/, /^(jul|июл)/, /^(aug|авг)/, /^(sep|сен)/, /^(oct|окт)/, /^(nov|ноя)/, /^(dec|дек)/];
 
 type Point = 'now' | { year: number; month: number | null };
@@ -134,7 +130,6 @@ interface Period {
   to: Point;
 }
 
-/** «март 2024 — сейчас», «2018-2019», «03.2018 — 11.2019», «2024». Не читается — null: даты никто не сочиняет (19 RS-09). */
 export function readPeriod(text: string): Period | null {
   const points = text.split(/\s*[—–]\s*|\s+-\s+|(?<=\d{4})-(?=\d)/).map(readPoint);
   const [from, to = from] = points;
@@ -164,7 +159,6 @@ const plural = (n: number, one: string, few: string, many: string) =>
   n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
 const years = (months: number) => `${Math.floor(months / 12)}+ ${plural(Math.floor(months / 12), 'год', 'года', 'лет')}`;
 
-/** Стаж по местам для сводки (19 RS-06): считает приложение, чтобы модель не ошиблась в годах. */
 export function experienceBlock(bank: BankPlace[], now = new Date()): string {
   let total = 0;
   const lines = bank.map((p) => {
@@ -233,7 +227,6 @@ export function replacePlaceLines(doc: string, company: string, lines: string[])
 const LADDER = ['middle', 'senior', 'lead', 'principal', 'head', 'director', 'chief'];
 const hasWord = (text: string, word: string) => new RegExp(`(^|[^a-zа-яё])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-zа-яё])`, 'i').test(text);
 
-/** RS-08, RS-09: название в границах места — без запрещённого и без грейда выше бывшего. */
 export function titleAllowed(title: string, place: BankPlace): boolean {
   if (/как есть/i.test(place.functions ?? '') && place.official) return same(title, place.official);
   const banned = place.banned ?? '';
@@ -251,7 +244,6 @@ export function titleAllowed(title: string, place: BankPlace): boolean {
 
 const same = (a: string, b: string) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
 
-/** Пункты места по банку: чужие — убрать, «Только с: N» — добавить N перед пунктом, пункты одной истории — в порядке номеров. */
 function placeBullets(chosen: string[], place: BankPlace, lang: ResumeLang): string[] {
   let picked = chosen.map((text) => place.bullets.find((b) => same(b[lang], text))).filter((b) => b !== undefined);
   picked = picked.filter((b, i) => picked.indexOf(b) === i);
@@ -268,10 +260,6 @@ function placeBullets(chosen: string[], place: BankPlace, lang: ResumeLang): str
   return ordered.map((b) => b[lang]);
 }
 
-/**
- * RS-01: в резюме — только банк. Места — из банка и в его порядке; домен — из описания места (RS-10);
- * название вне границ — официальное (RS-08, RS-09); требование, закрытое убранным пунктом, — «Нет пункта под».
- */
 export function applyBank<T extends Pick<ResumeDoc, 'coverage'> & { places: ChosenPlace[] }>(doc: T, bank: BankPlace[], lang: ResumeLang): Omit<T, 'places'> & Pick<ResumeDoc, 'places'> {
   const places: ResumePlace[] = [];
   for (const place of bank) {

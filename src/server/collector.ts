@@ -7,13 +7,6 @@ import { NEAR_LITERAL_THRESHOLD, fingerprint, jaccard, matchKey, shingles } from
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 
-/**
- * Отбор по названию — общий шаг для источников, где название известно до чтения текста (06 раздел 1, ADR 0006).
- * Возвращает взятые карточки в прежнем порядке. Карточки с сохранённым решением в модель повторно не идут (TR-08);
- * остальные уходят пачками, пока взятых не наберётся на лимит чтений (TR-04) — до прочих очередь дойдёт в следующую
- * проверку. Отсеянные помечаются виденными и остаются в списке «по названию» (TR-09).
- * Нет модели отбора или таблица ролей пустая — берутся все (TR-06). Вызов не удался — исключение (TR-07).
- */
 export async function screenCards(
   db: Db,
   sourceId: string,
@@ -39,7 +32,6 @@ export async function screenCards(
     const batch = pending.slice(from, from + TITLE_BATCH);
     const outcome = await screen.screen(batch.map((c) => c.title), settings);
     if (outcome.kind !== 'ok') {
-      // TR-07: читать всё подряд без отбора приложение не станет — источник в эту проверку ничего не читает.
       throw new Error(`отбор по названию не прошёл: ${outcome.kind === 'limit' ? 'лимит подписки Claude — ' : ''}${outcome.message}`);
     }
     repo.saveTitleDecisions(db, sourceId, batch.map((card, i) => ({ ...card, ...outcome.verdicts[i] })));
@@ -55,8 +47,6 @@ export async function screenCards(
 
 export async function runCheck(db: Db, sources: SourceModule[], titleScreen?: TitleScreen): Promise<SourceResult[]> {
   const runId = repo.startCheckRun(db);
-  // Источники опрашиваются параллельно; ошибка одного не мешает остальным (NFR-08).
-  // Каждый источник сохраняется, как только закончил: долгий сбор LinkedIn не задерживает hirify (05 DS-08).
   const maxAgeMs = repo.getSettings(db).maxAgeDays * 86_400_000;
   const results: SourceResult[] = [];
   await Promise.all(
@@ -97,11 +87,9 @@ function store(db: Db, source: SourceModule, outcome: PromiseSettledResult<RawPu
     log('warn', `источник ${source.id}: ошибка: ${result.error}`);
     return result;
   }
-  // Публикации обрабатываются по одной, поэтому копии внутри пачки находятся так же, как копии в реестре.
   const settled: string[] = [];
   let tooOld = 0;
   for (const raw of outcome.value) {
-    // DS-07: старше N дней в анализ не идёт; дата неизвестна — проходит (MR-04).
     if (raw.publishedAt && Date.now() - Date.parse(raw.publishedAt) > maxAgeMs) {
       tooOld++;
       settled.push(raw.externalId);
@@ -130,7 +118,6 @@ export function ingest(
   sourceId: string,
   raw: RawPublication,
 ): IngestResult {
-  // D-0: тот же источник и та же ссылка — та же строка; правки текста в MVP не отслеживаются (S-02).
   const known = repo.findPublication(db, sourceId, raw.externalId);
   if (known) {
     repo.touchPublication(db, known.id);

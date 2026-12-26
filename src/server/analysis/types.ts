@@ -17,7 +17,6 @@ export interface AnalysisVersions {
 export interface CallError {
   kind: 'error';
   message: string;
-  /** Лимит не потрачен: до модели не дошло. Нет пометки — считается потраченным (LM-04). */
   unspent?: boolean;
 }
 

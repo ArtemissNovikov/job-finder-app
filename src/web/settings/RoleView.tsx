@@ -1,7 +1,6 @@
 import { GRADES, GRADE_LABEL, ROLE_FIELDS, ROLE_LABEL, gradeCellText, roleValue } from '../../shared/role.ts';
 import type { Role } from '../../shared/role.ts';
 
-/** «Роль» (06 RL-06): только просмотр; правка — через агента после «Да». */
 export function RoleView({ role, onEdit }: { role: Role; onEdit: () => void }) {
   return (
     <div className="wide conditions">

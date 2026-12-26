@@ -12,9 +12,6 @@ import type { Role } from '../shared/role.ts';
 import * as repo from './repo.ts';
 import type { FoundPerson } from './repo.ts';
 
-// Поиск контактов для отклика (08 TP-3a, BR-10, 05 CR-08…CR-12, ADR 0011): агент с веб-поиском по кнопке.
-// В промпт — только данные вакансии; данных соискателя нет (ADR 0011).
-
 export const SEARCH_TOOLS = ['WebSearch', 'WebFetch'];
 
 const nullableString = { type: ['string', 'null'] };
@@ -54,7 +51,6 @@ export const CONTACT_SCHEMA = {
   },
 };
 
-/** Кто нанимает на роль соискателя — из его роли (06 RL-05); в промпт уходит только это, без данных о нём. */
 export type HiringRole = Pick<Role, 'hiringManagers' | 'hiringManagerQueries'>;
 
 export const contactInstructions = (role: HiringRole) => `Ты ищешь людей, которым соискатель может написать и отправить резюме на вакансию: тех, кто занимается наймом на эту позицию.
@@ -138,10 +134,6 @@ function readPerson(value: unknown): RawPerson {
   };
 }
 
-/**
- * Правила CR-09 в коде: без ссылки на источник человек отбрасывается; почта без обоснования — убирается;
- * угаданная — только с образцом и шаблоном.
- */
 export function validatePeople(found: RawPerson[]): { people: FoundPerson[]; dropped: number } {
   const people: FoundPerson[] = [];
   let dropped = 0;
@@ -251,10 +243,6 @@ export function personKeys(p: { name: string; linkedinUrl: string | null; email:
   return keys;
 }
 
-/**
- * CR-10: «Искать заново» дополняет список. Новый человек добавляется; найденный снова — обновляется
- * (новые непустые поля поверх старых) и получает новую дату; не найденный в этот раз — остаётся со своей датой.
- */
 export function saveCompanyPeople(
   db: Db,
   company: string,
@@ -272,7 +260,6 @@ export function saveCompanyPeople(
         repo.addCompanyPerson(db, key, p, at);
         continue;
       }
-      // Почта меняется только целиком: с её видом, образцом и шаблоном (CR-09).
       const { email, emailKind, emailEvidenceUrl, emailPattern } = p.email ? p : same;
       const merged: FoundPerson = {
         name: p.name,
@@ -302,7 +289,6 @@ export function saveCompanyPeople(
   });
 }
 
-/** Вход поиска из карточки вакансии; компания неизвестна — поиск не запускается (CR-11). */
 export function searchInputFor(db: Db, vacancyId: number): SearchInput {
   const card = getCard(db, vacancyId);
   const company = contactCompany(card);
@@ -321,11 +307,9 @@ export function searchInputFor(db: Db, vacancyId: number): SearchInput {
 
 export function needsTelegramReveal(description: string, contact: string | null): boolean {
   if (contact) return false;
-  // Границы слова — через \p{L}: в JS \b не видит границ кириллических слов.
   return /telegram|телеграм|(?<!\p{L})(тг|tg)(?!\p{L})/iu.test(description);
 }
 
-/** Ник в Telegram из ответа показа контакта: формат ответа hirify не описан, поэтому ищем по виду. */
 export function telegramFrom(payload: unknown): string | null {
   const text = JSON.stringify(payload ?? '');
   const link = text.match(/t(?:elegram)?\.me\/([A-Za-z0-9_]{4,32})/);

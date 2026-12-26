@@ -14,7 +14,7 @@ const SCHEMA = {
   additionalProperties: false,
   required: ['plan', 'gaps', 'subject', 'text'],
   properties: {
-    // План — до текста (16, 2026-11-03): по нему пишется сообщение и проверяется каждый пункт.
+    // План — до текста: по нему модель пишет сообщение.
     plan: {
       type: 'array',
       maxItems: 4,
@@ -77,7 +77,6 @@ const DEPTH_RULES = {
 
 export interface MessageRequest {
   format: MessageFormat;
-  /** Для поля на сайте — обязательно: у каждой формы свой максимум (BR-08). */
   maxChars?: number | null;
   wishes?: string | null;
 }
@@ -155,7 +154,7 @@ export async function generateMessage(
   const resumeStories = storiesOfResume(db, vacancyId);
   const language = card.details?.facts?.language ?? (typeof card.hints?.vacancy_language === 'string' ? card.hints.vacancy_language : null);
   const prompt = [
-    // Запас 3%: модель считает символы приблизительно и иногда выходит за лимит на несколько знаков.
+    // Запас 3%: модель считает символы приблизительно.
     `${FORMAT_RULES[request.format]}${maxChars ? ` Не больше ${Math.floor(maxChars * 0.97)} символов вместе с пробелами.` : ''} ${DEPTH_RULES[depthFor(maxChars)]}`,
     language ? `Язык вакансии: ${language}.` : '',
     `<vacancy>\nНазвание: ${card.row.title}\nКомпания: ${card.row.company ?? 'Неизвестно'}\n\n${card.description}\n</vacancy>`,
@@ -174,7 +173,6 @@ export async function generateMessage(
     timeoutMs: 300_000,
     systemPrompt: system,
     schema: SCHEMA,
-    // Письма — своя модель (BR-08, 2026-11-03): их мало, а качество текста важнее расхода.
     settings: { claudeModel: settings.messageModel, claudeEffort: settings.messageEffort },
     prompt,
     label: { kind: 'message', vacancyId },

@@ -14,7 +14,6 @@ export function normalizeText(text: string): string {
 const LEGAL_FORMS = new Set(['ооо', 'ао', 'пао', 'зао', 'ип', 'llc', 'ltd', 'inc', 'gmbh']);
 
 export function normalizeCompany(company: string | null): string {
-  // По словам, а не через \b: в JS \b не видит границ кириллических слов.
   return normalizeText(company ?? '')
     .split(' ')
     .filter((word) => word && !LEGAL_FORMS.has(word))

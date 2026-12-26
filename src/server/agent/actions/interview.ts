@@ -38,7 +38,6 @@ function interviewInput({ db, vacancyId }: Context, params: Params): interviews.
   };
 }
 
-/** Правила интервью проверяет `interviews.ts`; человеку и модели его отказ уходит как есть. */
 function checked<T>(step: () => T): T {
   try {
     return step();
@@ -104,7 +103,6 @@ export const interviewSet = defineAction<interviews.InterviewInput, InterviewCha
     revert({ db }, { before: { before, statusEvent }, after: { id, saved } }, edit) {
       if (before) {
         const now = storedFields(interviews.getInterview(db, id));
-        // До 2026-12-26 в журнале не было, каким интервью стало: известно лишь, что запись снимала исход.
         const left = saved ?? (now && { ...now, outcome: null });
         if (now && left) interviews.changeInterview(db, id, ownFields(() => 'интервью', now, before, left));
       } else interviews.removeInterview(db, id);

@@ -9,7 +9,6 @@ import type { SortColumn } from './common.tsx';
 type Filter = 'active' | 'finished' | 'skipped';
 const FILTER_LABEL: Record<Filter, string> = { active: 'Активные', finished: 'Завершённые', skipped: 'Пропущенные' };
 
-/** Воронка (08 UX-20): дальше продвинулись — выше; Игнор и Отказ — внизу. */
 const FUNNEL: VacancyStatus[] = ['offer', 'fit', 'tech', 'screen', 'reply', 'applied', 'ignored', 'declined', 'skipped', 'to_decide'];
 
 const SKIPPED_CHOICES: VacancyStatus[] = ['skipped', 'to_decide', ...AFTER_APPLY_STATUSES];

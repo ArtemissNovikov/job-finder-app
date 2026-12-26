@@ -2,7 +2,6 @@ import { conditionValue } from '../../shared/conditions.ts';
 import type { Conditions } from '../../shared/conditions.ts';
 import { COUNTRIES_RULE, CountryListsView } from '../Countries.tsx';
 
-/** «Мои условия» (06 CN-06): только просмотр; правка — через агента после «Да». */
 export function ConditionsView({ conditions, onEdit }: { conditions: Conditions; onEdit: () => void }) {
   return (
     <div className="wide conditions">

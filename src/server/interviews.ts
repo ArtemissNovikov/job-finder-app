@@ -42,7 +42,6 @@ export interface InterviewInput {
 
 const ownStageName = (i: { stage: InterviewStage; stageName?: string | null }): string | null => (i.stage === 'other' ? (i.stageName?.trim() ?? null) : null);
 
-/** Проверка до записи: соискатель подтверждает то, что приложение запишет (ADR 0012). */
 export function checkInput(db: Db, input: InterviewInput): void {
   const status = repo.vacancyHead(db, input.vacancyId)?.status;
   if (!status) throw new ActionError('вакансия не найдена');
@@ -63,7 +62,6 @@ export interface Saved {
   id: number;
   before: Interview | null;
   saved: Interview;
-  /** Событие истории, на котором держится статус этапа: своё или прежнего интервью того же этапа. */
   statusEvent: number | null;
   statusChanged: boolean;
 }
@@ -79,17 +77,12 @@ function writeInterview(db: Db, input: InterviewInput): Saved {
   const fields = { stage, stageName: ownStageName(input), startsAt: input.startsAt.toISOString(), durationMin, employerTz, link, inCalendar };
   if (before) repo.updateInterview(db, before.id, { ...fields, outcome: null });
   const id = before?.id ?? repo.insertInterview(db, input.vacancyId, fields);
-  // IV-05: статус ставят только этапы воронки; «с менеджером» и «другое» его не трогают.
   const target = STAGE_STATUS[stage];
   const statusChanged = !!target && repo.vacancyHead(db, input.vacancyId)?.status !== target;
   if (target && statusChanged) setStatus(db, input.vacancyId, target, `${NOTE}${stageLabel(fields).toLowerCase()}`);
   return { id, before, saved: getInterview(db, id), statusEvent: target ? repo.standingEvent(db, input.vacancyId, target, NOTE) : null, statusChanged };
 }
 
-/**
- * Начало прошедшего интервью по дате и необязательному времени из формы (08 IR-03). Времени нет — полдень;
- * а если интервью было сегодня и полдень ещё не наступил — текущая минута: иначе утреннее интервью «было бы в будущем».
- */
 export function pastStart(date: string, time: string | null, tz: string, now = new Date()): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   if (time && /^\d{2}:\d{2}$/.test(time)) return parseLocal(`${date}T${time}`, tz);
@@ -100,10 +93,6 @@ export function pastStart(date: string, time: string | null, tz: string, now = n
   return new Date(Math.floor(now.getTime() / 60_000) * 60_000);
 }
 
-/**
- * Прошедшее интервью, которого нет в приложении, — под загруженный транскрипт (08 IR-03): единственная запись мимо агента.
- * Статус отклика не меняется: это запись о прошлом, а не новый этап.
- */
 export function addPast(db: Db, input: { vacancyId: number; stage: InterviewStage; stageName: string | null; startsAt: Date; employerTz: string }): number {
   const status = repo.vacancyHead(db, input.vacancyId)?.status;
   if (!status) throw new ActionError('вакансия не найдена');
@@ -123,7 +112,6 @@ export function addPast(db: Db, input: { vacancyId: number; stage: InterviewStag
   });
 }
 
-/** Отмена созданного: вместе с интервью каскадом пропали бы транскрипт и разбор. */
 export function removeInterview(db: Db, id: number): void {
   if (getInterview(db, id).outcome !== null) throw new ActionError('у интервью уже отмечено «Как прошло?» — сначала снимите отметку');
   if (repo.findReview(db, id)) throw new ActionError('к интервью загружен транскрипт — отмена удалила бы и его');

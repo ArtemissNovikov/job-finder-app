@@ -40,7 +40,6 @@ export function ProfileSettings({ settings, onChanged, ask }: { settings: Settin
     top.current?.scrollIntoView({ block: 'start' });
   }, [ask]);
 
-  // Общий разговор при закрытии не удаляется (ADR 0012, дополнение 2026-11-18).
   const closeChat = () => setChat(null);
   const toggle = (next: 'map' | 'stories' | 'conditions' | 'role' | 'rules' | 'messages' | 'style') => setView(view === next ? null : next);
 

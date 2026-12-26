@@ -1,5 +1,3 @@
-// Источники макета (13): те же id и поведение, что у hirify и LinkedIn, но без сети и браузера.
-// LinkedIn сначала «просит вход» — видно состояние 08 UX-23; «Открыть окно LinkedIn» через 3 с «входит».
 import type { Db } from '../src/server/db.ts';
 import { updateSettings } from '../src/server/repo.ts';
 import type { FetchContext, RawPublication, SourceModule, TitleCard } from '../src/server/sources/types.ts';
@@ -17,10 +15,6 @@ export const toRaw = (d: DemoVacancy, id = d.key): RawPublication => ({
   hints: d.hints ?? null,
 });
 
-/**
- * Сбор как у настоящих источников (06 раздел 1): карточки → отбор по названию → тексты только взятых. Карточки,
- * которые соискатель вернул кнопкой «Всё-таки проверить», читаются первыми; текст у них — заготовка макета.
- */
 async function collect(source: 'hirify' | 'linkedin', context: FetchContext, noise: { key: string; title: string; company: string }[]): Promise<RawPublication[]> {
   const demo = DEMO_NEXT.filter((d) => d.source === source && !context.isKnown(d.key) && !context.isSeen(d.key));
   const urlOf = (key: string) => toRaw({ ...DEMO[0], key, source }).url;
@@ -44,7 +38,6 @@ async function collect(source: 'hirify' | 'linkedin', context: FetchContext, noi
   return [...restored, ...demo.filter((d) => kept.has(d.key)).map((d) => toRaw(d))];
 }
 
-/** Выдача фильтра карточками — для проверки фильтров на шаге «Источники» (25 UC-16): демо-названия, без сети. */
 const PREVIEW_TITLES = [
   'Business Analyst', 'Senior Business Analyst', 'System Analyst', 'Business Analyst (Payments)', 'Junior Business Analyst', 'Product Owner', 'Data Analyst',
   'Business Systems Analyst', 'Senior System Analyst', 'Financial Analyst', 'Business Analyst Intern', 'IT Business Analyst',
@@ -60,7 +53,7 @@ const previewOf: NonNullable<SourceModule['preview']> = async (filters, emit) =>
 export function createSources(db: Db): SourceModule[] {
   let state: LinkedinState = 'idle';
   let loggedIn = false;
-  // 05 DS-05: при старте макета доступа «нет» (как после запуска без интернета), щелчок по жёлтому hirify — доступ есть.
+  // При старте доступа «нет», щелчок по hirify — доступ есть: видны оба состояния.
   let probes = 0;
   const hirify: SourceModule = {
     id: 'hirify',

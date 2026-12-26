@@ -79,7 +79,6 @@ export function App() {
   }
   if (!state) return <div className="offline">Загрузка…</div>;
 
-  // Перезагружаем списки, когда меняются счётчики, очередь или после действия соискателя.
   const c = state.counts;
   const version = `${c.inbox}-${c.unseen}-${c.applications}-${c.rejected}-${c.rejectedUnseen}-${c.duplicates}-${c.interviews}-${c.interviewsPending}-${state.queue.pending}-${state.tasks.working}-${state.tasks.ready}-${bump}`;
 
@@ -103,8 +102,6 @@ export function App() {
     setGlobalChat(null);
     setChat({ text, nonce: Date.now() });
   };
-  // IV-07: «Перенесли» — отклик и чат агента с подсказкой.
-  // Из «Календаря» отклик открывается в «Моих откликах»: неделе нужна вся ширина.
   const openApplication = (vacancyId: number) => {
     setTab('applications');
     setGlobalChat(null);
@@ -120,7 +117,6 @@ export function App() {
     openChat(disagreeText(row.verdict));
   };
 
-  // 22, раздел 5: пока настройка не пройдена, открыт только экран настройки — остальное приложение недоступно (25 FL-07).
   if (!state.setupPassed) return <Onboarding onDone={refresh} />;
 
   return (
@@ -156,7 +152,7 @@ export function App() {
             <AgentChat vacancyId={selected.id} prefill={chat} onClose={() => setChat(null)} onChanged={changed} />
           )}
           {agentOpen && <AgentChat vacancyId={null} prefill={globalChat} onClose={() => setGlobalChat(null)} onChanged={changed} />}
-          {/* Под чатом список скрыт, но живёт: обновляется и задаёт порядок навигации в карточке. */}
+          {/* Под чатом список скрыт, но живёт: задаёт порядок навигации в карточке. */}
           <TabGuard key={tab}>
           <div hidden={chatOpen || agentOpen}>
             {tab === 'inbox' && (

@@ -57,17 +57,12 @@ export function factsOf(db: Db): StepFacts {
 const save = (db: Db, onboarding: Onboarding) => repo.updateSettings(db, { onboarding });
 const patchStep = (o: Onboarding, step: OnbStep, patch: Partial<Onboarding['steps'][OnbStep]>): Onboarding => ({ ...o, steps: { ...o.steps, [step]: { ...o.steps[step], ...patch } } });
 
-/**
- * После любой правки: шаг, у которого обязательное перестало выполняться, снова не закрыт и становится дальним — шаги
- * после него сохраняют данные, но не открываются (25 UC-03 AF-3).
- */
 export function recheckSteps(db: Db): void {
   let o = repo.getSettings(db).onboarding;
   if (o.done) return;
   const facts = factsOf(db);
   let changed = false;
   for (const step of ONB_STEPS) {
-    // Шаг «Источники» закрывает только «Закончить настройку».
     if (step !== 'sources' && o.steps[step].closed && !canClose(step, facts)) {
       o = patchStep(o, step, { closed: false });
       changed = true;
@@ -112,7 +107,6 @@ function afterRoleChange(deps: SetupDeps, from: OnbStep, before: Role, after: Ro
     addEvent(db, from, text);
     if (from !== 'sources') addEvent(db, 'sources', text);
   }
-  // 25 FL-05: чужие профессии фильтры не задевают — уже собранные карточки отбираются по названию заново.
   if (JSON.stringify(before.foreignProfessions) !== JSON.stringify(after.foreignProfessions)) {
     const started = check.rescreen((ok) => addEvent(db, 'sources', ok ? 'Чужие профессии изменились — числа у проверенных фильтров пересчитаны' : 'Чужие профессии изменились, но пересчитать числа не удалось: у проверенных фильтров они посчитаны до правки'));
     if (started) addEvent(db, 'sources', 'Чужие профессии изменились — пересчитываю числа у проверенных фильтров');
@@ -131,14 +125,12 @@ function noteUnapproved(db: Db, from: OnbStep, unapproved: Filter[]): void {
 }
 
 const guardCheck = (deps: SetupDeps) => {
-  // 25 UC-16, FL-05: пока идёт проверка, фильтры не правятся и другие шаги не открываются.
   if (deps.check.state().running) throw new ActionError('идёт проверка фильтров — дождитесь её конца');
 };
 const guardOpen = (db: Db) => {
   if (passed(db)) throw new ActionError('настройка уже пройдена');
 };
 
-/** Открыть шаг (25 UC-02, UC-03): только не дальше дальнего. Агент начинает разговор шага сам — впервые или после правки раннего шага. */
 export function openStep(deps: SetupDeps, step: OnbStep): void {
   const { db } = deps;
   guardOpen(db);
@@ -174,11 +166,6 @@ export function closeStep(deps: SetupDeps, step: OnbStep): { finished: boolean }
   return { finished: false };
 }
 
-/**
- * Закончить настройку (25 UC-19): подходящие фильтры включаются, остальные остаются выключенными; источники с включёнными
- * фильтрами — включены; настройка отмечается пройденной. Одной записью: промежуточного состояния нет (ER-INT-04).
- * Затем — обычная проверка; её сбой настройку не отменяет (ER-INT-07).
- */
 function finish(deps: SetupDeps): void {
   const { db, check } = deps;
   const s = repo.getSettings(db);
@@ -218,7 +205,6 @@ export async function say(deps: SetupDeps, step: OnbStep, text: string): Promise
   turn(deps, step, 'reply');
 }
 
-/** «Да» на предложение шага: записывает приложение; записалось — агент продолжает разговор шага (25, раздел 6). */
 export async function confirm(deps: SetupDeps, step: OnbStep, shown: Shown[], said?: string): Promise<void> {
   guardTalk(deps, step);
   const { messages } = await confirmProposals(agentDeps(deps), null, shown, { scope: repo.stepScope(step), ...(said ? { said } : {}) });
@@ -234,10 +220,6 @@ export function retry(deps: SetupDeps, step: OnbStep): void {
   turn(deps, step, failedTurn(step) ?? 'reply');
 }
 
-/**
- * Подтвердить контакты загруженного файла (25 UC-05, UC-06). Первая загрузка — шаг закрывается, открывается «Роль».
- * Замена — шаги «Роль» и «Опыт» не сбрасываются: их агент получит новый текст и предложит сверить, когда шаг откроют.
- */
 export function confirmResume(deps: SetupDeps, uploadId: string, contacts: ResumeContacts, lang: ResumeLang): { finished: boolean } {
   const { db } = deps;
   guardOpen(db);
@@ -305,7 +287,6 @@ export function countryAct(deps: SetupDeps, act: CountryAct): void {
   if (repo.getSettings(db).filters.length) markStale(db, ['sources']);
 }
 
-/** «Подходит» и возврат в работу (25 UC-17). Отметить можно проверенный фильтр; с «!» по стране — тоже. */
 export function approveFilter(deps: SetupDeps, id: string, approved: boolean): void {
   const { db, check } = deps;
   guardOpen(db);
@@ -328,7 +309,6 @@ export async function removeFilter(deps: SetupDeps, id: string): Promise<void> {
   try {
     removed = await deleteFilter(db, id, deps.agent.hirifyKey);
   } catch (error) {
-    // 25 ER-HIR-07: поиск в hirify не удалился — строка остаётся.
     throw new ActionError(error instanceof Error ? error.message : String(error));
   }
   check.sync();

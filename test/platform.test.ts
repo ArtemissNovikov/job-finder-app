@@ -2,12 +2,13 @@
 // Тесты идут на любой системе: системные команды не вызываются, проверяется то, что им передаётся.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { configPaths, findWhisper, platformDirs } from '../src/server/config.ts';
 import { KEYCHAIN_SERVICE, keychainAddScript, keychainValue } from '../src/server/secrets.ts';
 import { sanitizeSettings } from '../src/server/settings.ts';
+import { transcribe } from '../src/server/stt.ts';
 import { appleScript, shQuote } from '../scripts/shortcut.mjs';
 
 test('20, срез 8: папки по системе — на Mac всё в ~/Library/Application Support, вход LinkedIn — не в папке приложения', () => {
@@ -54,4 +55,15 @@ test('08 RV-10, срез 8: папка PDF — путь Windows или Mac; от
   assert.equal(sanitizeSettings({ resumeDir: '/Users/demo/Documents/CV' }).resumeDir, '/Users/demo/Documents/CV');
   assert.equal(sanitizeSettings({ resumeDir: String.raw`C:\Users\demo\CV` }).resumeDir, String.raw`C:\Users\demo\CV`);
   assert.equal(sanitizeSettings({ resumeDir: 'CV' }).resumeDir, undefined);
+});
+
+test('NFR-33: запись голоса после распознавания не остаётся на диске — даже если оно не удалось', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jf-voice-'));
+  const model = join(dir, 'model.bin');
+  const recordings = join(dir, 'voice');
+  writeFileSync(model, '');
+  mkdirSync(recordings);
+  const result = await transcribe({ exe: process.execPath, model, dir: recordings }, Buffer.from('RIFF'), '');
+  assert.equal(result.kind, 'error', 'вместо whisper — программа, которая его ключей не знает');
+  assert.deepEqual(readdirSync(recordings), []);
 });

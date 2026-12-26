@@ -40,52 +40,36 @@ export interface Talk {
 export type Context = AgentDeps & Talk;
 export type Params = Record<string, unknown>;
 
-/** Отказ, который видят человек и модель. */
 export class ActionFailure extends Error {}
 
 export type ExportFile = 'map' | 'stories';
 
 export interface Outcome {
-  /** Что сказать в разговоре и что записать в журнал; без них — текст, на который согласился человек. */
   summary?: string;
   logged?: string;
-  /** Отклик, к которому относится правка, если это не вакансия разговора. */
   vacancyId?: number;
-  /** Записи карты, которые изменились: вакансии с ними можно перепроверить. */
   mapSubjects?: string[];
   file?: ExportFile;
   followUp?: () => void;
 }
 
-/** Что лежит в журнале: каким было место до правки и каким стало. */
 export interface Change {
   before: unknown;
   after: unknown;
 }
 
 export interface Undo<C extends Change> {
-  /** Журнал пишется годами: здесь же — чтение его прежних видов. */
   read(edit: Edit): C;
-  /** Места, которые изменила правка: пока их не отменили в более поздней, эту отменить нельзя. */
   places(change: C): string[];
-  /** Обращение к сети — до транзакции. */
   send?(deps: EditDeps, change: C): Promise<void>;
-  /** Вернуть то, что изменила правка. Возвращает, что сделать после записи. */
   revert(deps: EditDeps, change: C, edit: Edit): (() => void)[];
 }
 
-/**
- * Действие агента целиком. `immediate` — по слову соискателя сразу; `confirm` — только после «Да»; `setup` — есть
- * только на шагах настройки, и когда применять, решает шаг.
- */
 export type ActionSpec<P, C extends Change> = {
-  /** Строка о действии в промпте. */
   help: string;
   mode: 'immediate' | 'confirm' | 'setup';
   parse(ctx: Context, params: Params): P;
-  /** Что изменится — строкой от приложения: соискатель подтверждает её, а не пересказ агента. */
   describe(ctx: Context, input: P): string;
-  /** Обращение к сети — до транзакции. */
   send?(ctx: Context, input: P): Promise<P>;
 } & (
   | { apply(ctx: Context, input: P, detail: string): Outcome & { change: C }; undo: Undo<C> }
@@ -99,7 +83,6 @@ export interface Done {
   warning: string | null;
 }
 
-/** Действие для разговора и журнала: вид его параметров и записи журнала остаётся внутри. */
 export interface Action {
   readonly help: string;
   readonly mode: 'immediate' | 'confirm' | 'setup';
@@ -118,7 +101,6 @@ export function defineAction<P, C extends Change = Change>(spec: ActionSpec<P, C
     help,
     mode,
     describe: (ctx, params) => spec.describe(ctx, spec.parse(ctx, params)),
-    /** Правка и запись в журнале — одной транзакцией; сеть — до неё, файл — после (ADR 0012, «Отмена»). */
     async perform(ctx, { type, params, detail }) {
       const parsed = spec.parse(ctx, params);
       const input = spec.send ? await spec.send(ctx, parsed) : parsed;
@@ -141,7 +123,6 @@ export function defineAction<P, C extends Change = Change>(spec: ActionSpec<P, C
   };
 }
 
-/** Файл — копия базы: не записался — правка в силе, следующая выгрузка его догонит. Возвращает, что сказать человеку. */
 export function exportFile(deps: Pick<EditDeps, 'db' | 'proximityMapPath' | 'storiesPath'>, file: ExportFile): string | null {
   try {
     if (file === 'map') exportProximityMap(deps.db, deps.proximityMapPath);

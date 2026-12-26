@@ -18,7 +18,6 @@ interface ConditionsChange {
 function saveConditions(ctx: Context, after: Conditions): Outcome & { change: ConditionsChange } {
   const { conditions: before, filters } = repo.getSettings(ctx.db);
   repo.updateSettings(ctx.db, { conditions: after });
-  // 25 FL-05: фильтр, который после правки стран с ними не сходится, получает «!», отметка снимается один раз.
   const { unapproved } = saveFilters(ctx.db, filters);
   return {
     change: { before, after },

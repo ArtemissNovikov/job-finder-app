@@ -5,6 +5,7 @@ import { createHirifySource, HIRIFY_SECRET, toPublication } from '../src/server/
 import { readSecret, saveSecret } from '../src/server/secrets.ts';
 import * as repo from '../src/server/repo.ts';
 import { runCheck } from '../src/server/collector.ts';
+import { sanitizeFilters } from '../src/shared/filters.ts';
 
 function freshDb() {
   const db = openDb(':memory:');
@@ -12,7 +13,7 @@ function freshDb() {
   return db;
 }
 
-test('секрет шифруется DPAPI и читается обратно', { skip: process.platform !== 'win32' }, async () => {
+test('NFR-10: секрет шифруется DPAPI и читается обратно', { skip: process.platform !== 'win32' }, async () => {
   const db = freshDb();
   await saveSecret(db, 'test', 'ключ-123 ✓');
   const stored = repo.getSetting(db, 'secret:test');
@@ -123,4 +124,39 @@ test('ADR 0017: карточка hirify без номера пропускает
   });
   const found = await createHirifySource(db).fetch({ isKnown: () => false, isSeen: () => false, markSeen: () => {}, firstRun: false, screenTitles: async (cards) => cards, restoredCards: () => [] });
   assert.deepEqual(found.map((p) => [p.externalId, p.title, p.company]), [['2', 'Повар', 'Кафе']]);
+});
+
+const hirifyFilters = (...feeds: number[]) =>
+  sanitizeFilters(feeds.map((id) => ({ id: `f${id}`, source: 'hirify', roleIds: [], keywords: 'BA', place: { kind: 'anywhere' }, remote: false, approved: true, enabled: true, feed: { id, name: `BA ${id}`, criteria: {} } })));
+
+test('25 ER-HIR-03: hirify отклонил ключ — проверка источника останавливается; другой сбой — только у своего фильтра', { skip: process.platform !== 'win32' }, async (t) => {
+  const db = freshDb();
+  await saveSecret(db, HIRIFY_SECRET, 'test-key');
+  let code = 'not_found';
+  t.mock.method(globalThis, 'fetch', async (input: URL) =>
+    input.pathname.includes('/feeds/7/')
+      ? new Response(JSON.stringify({ ok: false, error: { code, message: 'отказ' } }), { status: 400 })
+      : new Response(JSON.stringify({ ok: true, data: [], meta: { last_page: 1 } })),
+  );
+  const seen: string[] = [];
+  const preview = () => createHirifySource(db).preview!(hirifyFilters(7, 8), (id, got) => seen.push(`${id}: ${'error' in got ? got.error : got.cards.length}`));
+  await preview();
+  assert.deepEqual(seen, ['f7: отказ (not_found)', 'f8: 0']);
+  code = 'unauthenticated';
+  await assert.rejects(preview(), /hirify отклонил ключ: отказ/);
+  assert.equal(seen.length, 2, 'после отказа ключа остальные фильтры не спрашиваются');
+});
+
+test('05 DS-05: проверка доступа к hirify — одна карточка выдачи, вакансии не открываются', { skip: process.platform !== 'win32' }, async (t) => {
+  const db = freshDb();
+  await saveSecret(db, HIRIFY_SECRET, 'test-key');
+  repo.updateSettings(db, { filters: hirifyFilters(7) });
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: URL) => {
+    calls.push(`${input.pathname} ${input.searchParams.get('per_page') ?? ''}`.trim());
+    const data = input.pathname === '/api/agent/feeds' ? [{ id: 7, name: 'BA 7', is_active: true }] : [{ vacancy_id: 1, title: 'BA' }];
+    return new Response(JSON.stringify({ ok: true, data, meta: { last_page: 1 } }));
+  });
+  assert.match((await createHirifySource(db).probe?.()) ?? '', /отдаёт вакансии/);
+  assert.deepEqual(calls, ['/api/agent/feeds', '/api/agent/feeds/7/vacancies 1']);
 });

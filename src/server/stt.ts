@@ -4,8 +4,6 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { log } from './log.ts';
 
-// WAV 16 кГц моно: whisper-cli читает его без ffmpeg.
-
 export interface SttOptions {
   exe: string;
   model: string;
@@ -21,7 +19,6 @@ export function sttMissing(options: Pick<SttOptions, 'exe' | 'model'>): string |
   return null;
 }
 
-/** Пометки Whisper вместо речи: «[BLANK_AUDIO]», «(музыка)» — это не текст соискателя. */
 export function cleanTranscript(stdout: string): string {
   return stdout
     .split(/\r?\n/)
@@ -32,10 +29,7 @@ export function cleanTranscript(stdout: string): string {
     .trim();
 }
 
-/**
- * Подсказка Whisper — английские слова и названия (всё, что латиницей) из карты и историй (ADR 0012),
- * чаще встречающиеся — первыми. Длина подсказки у Whisper ограничена (~224 токена) — берём до 600 символов.
- */
+// Подсказка Whisper — не длиннее ~224 токенов.
 export function termHints(...texts: string[]): string {
   const counts = new Map<string, number>();
   for (const text of texts) {

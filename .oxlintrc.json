@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "import", "unicorn"],
+  "jsPlugins": ["./scripts/comment-rule.ts"],
   "categories": { "correctness": "error" },
   "options": { "typeAware": true, "reportUnusedDisableDirectives": "error" },
   "ignorePatterns": ["dist", "private", "node_modules", "test-results", "playwright-report"],
@@ -21,7 +22,8 @@
     "typescript/no-misused-promises": ["error", { "checksVoidReturn": { "attributes": false } }],
     "typescript/switch-exhaustiveness-check": ["error", { "considerDefaultExhaustiveForUnions": false, "allowDefaultCaseForExhaustiveSwitch": true }],
     "import/no-cycle": "error",
-    "unicorn/no-abusive-eslint-disable": "error"
+    "unicorn/no-abusive-eslint-disable": "error",
+    "job-finder/comment": "error"
   },
   "overrides": [
     {
@@ -32,7 +34,8 @@
         "typescript/no-unsafe-member-access": "off",
         "typescript/no-unsafe-argument": "off",
         "typescript/no-unsafe-call": "off",
-        "typescript/no-unsafe-return": "off"
+        "typescript/no-unsafe-return": "off",
+        "job-finder/comment": "off"
       }
     },
     {
