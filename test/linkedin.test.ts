@@ -38,6 +38,9 @@ test('NFR-35: знакомые человека на странице вакан
   page.document = { querySelector: () => ({ innerText: lines.join('\n') }) };
   t.after(() => delete page.document);
   assert.deepEqual(readJobInPage(), { description: 'We need SQL and BPMN.', header: lines.slice(0, 2) });
+  const russian = ['Бизнес-аналитик', 'Белград', 'Люди, к которым можно обратиться', 'Анна Петрова', 'Об этой вакансии', 'Нужен SQL.', 'Познакомьтесь с командой: нас пятеро.', 'Познакомьтесь с командой по найму', 'Иван Орлов'];
+  lines.splice(0, lines.length, ...russian);
+  assert.deepEqual(readJobInPage(), { description: 'Нужен SQL.\nПознакомьтесь с командой: нас пятеро.', header: russian.slice(0, 2) });
 });
 
 test('LinkedIn: дата из «N days ago» и подсказки из верха страницы', () => {

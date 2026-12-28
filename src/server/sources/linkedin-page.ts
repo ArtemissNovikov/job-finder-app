@@ -49,16 +49,17 @@ export function scrollListInPage(dy: number): void {
 }
 
 export function readJobInPage(): { description: string; header: string[] } {
+  const PEOPLE = /^(people you can reach out to|meet the hiring team|люди, [ск] котор\S+ .{1,40}|(познакомьтесь с командой|команда) (по )?(найм|подбор)\S*)$/i;
   const main = document.querySelector<HTMLElement>('main') ?? document.body;
   const lines = main.innerText.split('\n').map((l) => l.trim()).filter(Boolean);
   const at = lines.findIndex((l) => /^(about the job|об этой вакансии|описание вакансии)$/i.test(l));
   const end = lines.findIndex(
-    (l, i) => i > at && /^(about the company|о компании|benefits found in job post|set alert for similar jobs|show less|people you can reach out to|meet the hiring team)$/i.test(l),
+    (l, i) => i > at && (PEOPLE.test(l) || /^(about the company|о компании|benefits found in job post|set alert for similar jobs|show less)$/i.test(l)),
   );
   const description = at >= 0 ? lines.slice(at + 1, end > at ? end : undefined).filter((l) => l !== '… more').join('\n') : '';
   const top = lines.findIndex((l) => /^activate premium/i.test(l));
   const above = lines.slice(top >= 0 && top < at ? top + 1 : 0, at >= 0 ? at : 40);
-  const people = above.findIndex((l) => /^(people you can reach out to|meet the hiring team)$/i.test(l));
+  const people = above.findIndex((l) => PEOPLE.test(l));
   const header = above
     .slice(0, people >= 0 ? people : undefined)
     .filter((l) => !/premium|tailor my resume|help me stand out|show match details|^apply$|^save$|use ai to assess/i.test(l));

@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import type { DuplicateRow, EditRow, ProximityEntry, StoriesView, TitleDroppedRow, UsageSummary } from '../src/shared/types.ts';
-import { briefOf, meeting, peopleOf, row, tab, withList, withState } from './fixtures.ts';
+import { briefOf, caughtUp, meeting, peopleOf, row, tab, withList, withState } from './fixtures.ts';
 import { held } from './page.ts';
 
 const WHY = 'база занята';
@@ -86,6 +86,28 @@ test('UX-27: поиск по откликам не ответил — прежн
   await expect(page.locator('tr', { hasText: 'Аналитик рисков' })).toBeVisible();
   await page.getByPlaceholder(/Поиск по всем откликам/).fill('Зета');
   await expect(page.locator('.load-failed')).toContainText('приложение не отвечает. Ниже — прежние данные.');
+});
+
+test('UX-27: поздний ответ на прежний поиск не заменяет найденное по новому', async ({ page }) => {
+  const reply = (title: string) => [{ ...row(1, { status: 'applied', title }), updatedAt: '2026-12-01T10:00:00Z', contacts: [], daysWithoutReply: 1 }];
+  const held: (() => Promise<void>)[] = [];
+  await page.route('**/api/applications?*', (r) => {
+    const url = decodeURIComponent(r.request().url());
+    if (url.includes('Альфа')) return void held.push(() => r.fulfill({ json: reply('Нашлось по Альфа') }));
+    return r.fulfill({ json: reply(url.includes('Бета') ? 'Нашлось по Бета' : 'Все отклики') });
+  });
+  await page.goto('/');
+  await tab(page, /^Мои отклики/);
+  const search = page.getByPlaceholder(/Поиск по всем откликам/);
+  await search.fill('Альфа');
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  await search.fill('Бета');
+  await expect(page.locator('tr', { hasText: 'Нашлось по Бета' })).toBeVisible();
+  const late = page.waitForResponse((r) => decodeURIComponent(r.url()).includes('Альфа'));
+  for (const answer of held) await answer();
+  await (await late).finished();
+  await caughtUp(page);
+  await expect(page.locator('tr.row .row-title')).toHaveText(['Нашлось по Бета']);
 });
 
 test('CR-04, UX-27: проверка «уже писали» не ответила — об этом сказано у контакта', async ({ page }) => {
