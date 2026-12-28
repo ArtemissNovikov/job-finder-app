@@ -541,4 +541,235 @@ export function toVerdict(value: unknown): Verdict | null {
     to: 'request.url}`;',
     tests: ['app-access'],
   },
+  {
+    what: '25, раздел 6: агент шага «Опыт: чего не делали» может удалять записи карты',
+    file: 'src/server/agent-setup.ts',
+    from: `didnt: ['requirements_set', 'requirements_mark'],`,
+    to: `didnt: ['requirements_set', 'requirements_mark', 'map_delete'],`,
+    tests: ['agent-consent'],
+  },
+  {
+    what: 'ADR 0012: состав региона меняется без «Да»',
+    file: 'src/server/agent/actions/conditions.ts',
+    from: `  mode: 'confirm',
+  parse({ db }, params) {
+    const current = repo.getSettings(db).conditions;
+    const region`,
+    to: `  mode: 'immediate',
+  parse({ db }, params) {
+    const current = repo.getSettings(db).conditions;
+    const region`,
+    tests: ['agent-consent'],
+  },
+  {
+    what: 'NFR-34: поиски hirify меняются без «Да»',
+    file: 'src/server/agent/actions/filters.ts',
+    from: `mode: 'confirm',`,
+    to: `mode: 'immediate',`,
+    tests: ['agent-consent'],
+  },
+  {
+    what: 'IV-01: интервью записывается без «Да»',
+    file: 'src/server/agent/actions/interview.ts',
+    from: `mode: 'confirm',`,
+    to: `mode: 'immediate',`,
+    tests: ['agent-consent'],
+  },
+  {
+    what: '25: общему «Агенту» доступно заполнение карты',
+    file: 'src/server/agent/actions/map.ts',
+    from: `mode: 'setup',`,
+    to: `mode: 'confirm',`,
+    tests: ['agent-consent'],
+  },
+  {
+    what: 'RS-08: описание места работы меняется без «Да»',
+    file: 'src/server/agent/actions/place.ts',
+    from: `mode: 'confirm',`,
+    to: `mode: 'immediate',`,
+    tests: ['agent-consent'],
+  },
+  {
+    what: 'ADR 0012: истории меняются без «Да»',
+    file: 'src/server/agent/actions/story.ts',
+    from: `mode: 'confirm',`,
+    to: `mode: 'immediate',`,
+    tests: ['agent-consent'],
+  },
+  {
+    what: '25 UC-10: частые требования составляются заново поверх отметок',
+    file: 'src/server/agent/actions/requirements.ts',
+    from: 'if (onboarding.requirements.length) throw',
+    to: 'if (onboarding.requirements.length > 1000) throw',
+    tests: ['data-safety'],
+  },
+  {
+    what: '25 UC-10: снятая отметка удаляет чужую запись карты',
+    file: 'src/server/agent/actions/requirements.ts',
+    from: 'else if (findMapEntry(db, subject)?.section === REQUIREMENTS_SECTION) deleteMapEntry(db, subject);',
+    to: 'else if (findMapEntry(db, subject)) deleteMapEntry(db, subject);',
+    tests: ['data-safety'],
+  },
+  {
+    what: '22: неотмеченное записывается в карту',
+    file: 'src/server/agent/actions/requirements.ts',
+    from: 'const rest = oneOf(MARKS, params.rest);',
+    to: `const rest = oneOf(MARKS, params.rest) ?? 'didnt';`,
+    tests: ['data-safety'],
+  },
+  {
+    what: '25 UC-15: ключ hirify сохраняется без проверки',
+    file: 'src/server/app.ts',
+    from: `await hirifyGet(key, '/api/agent/me');`,
+    to: 'void key;',
+    tests: ['data-safety'],
+  },
+  {
+    what: 'NFR-05: база не дожидается диска',
+    file: 'src/server/db.ts',
+    from: 'PRAGMA synchronous = NORMAL',
+    to: 'PRAGMA synchronous = OFF',
+    tests: ['data-safety'],
+  },
+  {
+    what: 'NFR-09: остаётся одна копия базы',
+    file: 'src/server/db.ts',
+    from: 'keep = 10',
+    to: 'keep = 1',
+    tests: ['data-safety'],
+  },
+  {
+    what: 'ADR 0002: обновление базы без транзакции',
+    file: 'src/server/db.ts',
+    from: `    transaction(db, () => {
+      db.exec(MIGRATIONS[version]);`,
+    to: `    [db].forEach(() => {
+      db.exec(MIGRATIONS[version]);`,
+    tests: ['data-safety'],
+  },
+  {
+    what: '25 UC-08: галочка грейда стирает его условие',
+    file: 'src/server/setup.ts',
+    from: '[grade]: { ...r.grades[grade], fits }',
+    to: `[grade]: { condition: '', fits }`,
+    tests: ['data-safety'],
+  },
+  {
+    what: 'NFR-06: зависшие задания после запуска остаются зависшими',
+    file: 'src/server/worker.ts',
+    from: 'const reset = repo.resetRunningJobs(this.db);',
+    to: 'const reset = Number(0);',
+    tests: ['data-safety'],
+  },
+  {
+    what: 'CR-07: «Игнор» ставится и после ответа',
+    file: 'src/server/data/vacancies.ts',
+    from: `WHERE status = 'applied' AND last_contact_at IS NOT NULL`,
+    to: `WHERE status IN ('applied', 'reply') AND last_contact_at IS NOT NULL`,
+    tests: ['data-safety'],
+  },
+  {
+    what: 'BR-06: просмотренной отмечается любая вакансия',
+    file: 'src/server/data/vacancies.ts',
+    from: `WHERE id = ? AND status = 'rejected' AND status_owner = 'system'\``,
+    to: 'WHERE id = ?`',
+    tests: ['data-safety'],
+  },
+  {
+    what: 'LM-01: лимит подписки тратит попытку',
+    file: 'src/server/worker.ts',
+    from: 'repo.releaseJob(this.db, job.id);',
+    to: 'repo.failJob(this.db, job, outcome.message, 0);',
+    tests: ['data-safety'],
+  },
+  {
+    what: 'NFR-10: отклонённый ключ hirify в журнале',
+    file: 'src/server/app.ts',
+    from: '      return reply.code(400).send({ error: `hirify не принял ключ: ',
+    to: `      log('warn', \`hirify: ключ \${key} не принят\`);
+      return reply.code(400).send({ error: \`hirify не принял ключ: `,
+    tests: ['data-safety'],
+  },
+  {
+    what: 'ER-HIR-01: hirify недоступен — ключ сохраняется непроверенным',
+    file: 'src/server/app.ts',
+    from: `    } catch (error) {
+      return reply.code(400).send({ error: \`hirify не принял ключ: `,
+    to: `    } catch (error) {
+      if (error instanceof HirifyError && error.code === 'unauthorized') return reply.code(400).send({ error: \`hirify не принял ключ: `,
+    tests: ['data-safety'],
+  },
+  {
+    what: '25 UC-15: ключ сохраняется до проверки',
+    file: 'src/server/app.ts',
+    from: `    try {
+      await hirifyGet(key, '/api/agent/me');`,
+    to: `    try {
+      await saveSecret(db, HIRIFY_SECRET, key);
+      await hirifyGet(key, '/api/agent/me');`,
+    tests: ['data-safety'],
+  },
+  {
+    what: 'NFR-06: задание со второй попытки не возвращается',
+    file: 'src/server/data/queue.ts',
+    from: `updated_at = ? WHERE state = 'running'"`,
+    to: `updated_at = ? WHERE state = 'running' AND attempts = 0"`,
+    tests: ['data-safety'],
+  },
+  {
+    what: '25 UC-10: «остальное не делал» меняет отмеченное',
+    file: 'src/server/agent/actions/requirements.ts',
+    from: '(r.mark ?? rest)',
+    to: '(rest ?? r.mark)',
+    tests: ['data-safety'],
+  },
+  {
+    what: 'ADR 0002: версия базы пишется отдельно от обновления',
+    file: 'src/server/db.ts',
+    from: `      db.exec(\`PRAGMA user_version = \${version + 1}\`);
+    });`,
+    to: `    });
+    db.exec(\`PRAGMA user_version = \${version + 1}\`);`,
+    tests: ['data-safety'],
+  },
+  {
+    what: '25, раздел 6: шаг принимает действия общего «Агента»',
+    file: 'src/server/agent/proposals.ts',
+    from: 'oneOf(allowed, action.type)',
+    to: 'oneOf([...new Set([...allowed, ...GENERAL])], action.type)',
+    tests: ['agent-consent'],
+  },
+  {
+    what: 'ADR 0012: общий «Агент» принимает действия настройки',
+    file: 'src/server/agent/proposals.ts',
+    from: 'oneOf(allowed, action.type)',
+    to: 'oneOf(Object.keys(ACTIONS) as AgentActionType[], action.type)',
+    tests: ['agent-consent'],
+  },
+  {
+    what: 'RS-08: предложение уже пишет',
+    file: 'src/server/agent/actions/place.ts',
+    from: 'parse: ({ db }, params) => placeInput(getStoriesDoc(db), params),',
+    to: `parse({ db }, params) {
+    const input = placeInput(getStoriesDoc(db), params);
+    setStoriesDoc(db, replacePlaceLines(input.doc, input.company, input.lines));
+    return input;
+  },`,
+    tests: ['agent-consent'],
+  },
+  {
+    what: 'RV-09: пересборка дописывает правило резюме',
+    file: 'src/server/agent/actions/resume-build.ts',
+    from: '    const build = () =>',
+    to: `    if (wish) repo.updateSettings(db, { resumeRules: [...repo.getSettings(db).resumeRules, wish] });
+    const build = () =>`,
+    tests: ['agent-consent'],
+  },
+  {
+    what: 'RV-09: пересборка ждёт «Да»',
+    file: 'src/server/agent/actions/resume-build.ts',
+    from: `mode: 'immediate'`,
+    to: `mode: 'confirm'`,
+    tests: ['agent-consent'],
+  },
 ];

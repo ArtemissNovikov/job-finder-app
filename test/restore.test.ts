@@ -93,7 +93,8 @@ test('NFR-37: база открыта другой программой — от
 
 test('NFR-37: перенос сорвался на полпути — прежние файлы возвращаются на место', async (t) => {
   const { root, dbPath, backupDir } = await crashed(t);
-  for (let i = 0; i < 10; i++) mkdirSync(join(backupDir, `before-restore-${backupStamp(new Date(Date.now() + i * 1000))}.db-wal`));
+  const now = Date.now();
+  for (let i = 0; i < 10; i++) mkdirSync(join(backupDir, `before-restore-${backupStamp(new Date(now + i * 1000))}.db-wal`));
   assert.throws(() => restoreBackup(dbPath, backupDir, listBackups(backupDir)[0].name), /не удалось заменить базу/);
   assert.deepEqual(files(root), ['jobfinder.db', 'jobfinder.db-wal']);
   assert.deepEqual(notes(dbPath), ['новое']);
