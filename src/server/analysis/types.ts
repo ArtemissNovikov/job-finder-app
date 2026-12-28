@@ -1,4 +1,4 @@
-import type { AnalysisDetails, Reason, Settings, Verdict } from '../../shared/types.ts';
+import type { AnalysisDetails, FailureKind, Reason, Settings, Verdict } from '../../shared/types.ts';
 
 export interface AnalysisInput {
   vacancyId?: number;
@@ -14,10 +14,21 @@ export interface AnalysisVersions {
   mapHash: string;
 }
 
-export interface CallError {
-  kind: 'error';
-  message: string;
-  unspent?: boolean;
+export type CallFailure =
+  | { kind: 'limit'; resetAt: Date | null; message: string }
+  | { kind: Exclude<FailureKind, 'limit'>; message: string; unspent?: boolean };
+
+export function failureText(failure: CallFailure): string {
+  switch (failure.kind) {
+    case 'login':
+      return 'войдите в Claude — команда «claude auth login» в терминале';
+    case 'limit':
+      return `лимит подписки Claude — ${failure.message}`;
+    case 'offline':
+      return 'Claude не отвечает — проверьте интернет';
+    case 'error':
+      return failure.message;
+  }
 }
 
 export type AnalysisOutcome =
@@ -31,8 +42,7 @@ export type AnalysisOutcome =
       raw?: unknown;
       versions?: AnalysisVersions;
     }
-  | { kind: 'limit'; resetAt: Date | null; message: string }
-  | CallError;
+  | CallFailure;
 
 export interface Analyzer {
   name: string;

@@ -345,7 +345,10 @@ export const BLOCK_TEXT: Record<LinkedinBlock, { chip: string; reason: string; a
 
 export type LinkedinState = 'idle' | 'collecting' | 'login_window' | LinkedinBlock;
 
-export const PAUSE_REASONS = ['limit', 'cap'] as const;
+export const FAILURE_KINDS = ['login', 'limit', 'offline', 'error'] as const;
+export type FailureKind = (typeof FAILURE_KINDS)[number];
+
+export const PAUSE_REASONS = ['limit', 'cap', 'login'] as const;
 export type PauseReason = (typeof PAUSE_REASONS)[number];
 
 export interface WorkerPause {
@@ -470,8 +473,14 @@ export interface SourceInfo {
   enabled: boolean;
 }
 
+export interface HirifyTrouble {
+  kind: FailureKind;
+  message: string;
+}
+
 export interface HirifyStatus {
   hasKey: boolean;
+  rejected: boolean;
   account: { plan: string; planExpiresAt: string | null; readsRemaining: number | null; requestsRemaining: number | null } | null;
   error: string | null;
 }

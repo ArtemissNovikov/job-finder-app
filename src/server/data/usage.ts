@@ -1,5 +1,5 @@
 import type { Db } from '../db.ts';
-import type { UsageSummary } from '../../shared/types.ts';
+import type { FailureKind, UsageSummary } from '../../shared/types.ts';
 import { all, choice, now, number, readAll, run, text } from './sql.ts';
 
 const CALL_KINDS = ['analysis', 'prefilter', 'titles', 'message', 'contacts', 'agent', 'probe', 'resume', 'review'] as const;
@@ -20,7 +20,7 @@ export interface CallRecord {
   model: string;
   effort: string;
   durationMs: number;
-  outcome: 'ok' | 'limit' | 'error';
+  outcome: 'ok' | FailureKind;
   usage: Usage;
 }
 

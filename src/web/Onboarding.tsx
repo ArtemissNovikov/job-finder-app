@@ -453,6 +453,8 @@ function SourcesObject({ view, busy, act }: { view: OnboardingView; busy: boolea
             const oldTitle = source === 'hirify' ? 'Уже были в вашем hirify · не по вашим ролям' : 'Из прежних настроек · не по вашим ролям';
             const count = (state: FilterRow['state']) => rows.filter((r) => r.state === state).length;
             const connected = view.sources[source];
+            const trouble = source === 'hirify' ? view.hirifyTrouble : null;
+            const rejected = trouble?.kind === 'login';
             return [
               <tr className="g" key={source}>
                 <td>
@@ -496,14 +498,25 @@ function SourcesObject({ view, busy, act }: { view: OnboardingView; busy: boolea
                     </form>
                   ) : (
                     <>
-                      <span className="muted">{connected ? 'ключ задан' : 'ключ не задан'}</span>
+                      <span className="muted">{rejected ? 'ключ не подошёл' : connected ? 'ключ задан' : 'ключ не задан'}</span>
                       <button type="button" className={connected ? undefined : 'primary'} disabled={busy} onClick={() => setKeyOpen(true)}>
-                        {connected ? 'Изменить ключ' : 'Ввести ключ'}
+                        {connected || rejected ? 'Изменить ключ' : 'Ввести ключ'}
                       </button>
                     </>
                   )}
                 </td>
               </tr>,
+              trouble && (
+                <tr key={`${source}-trouble`}>
+                  <td />
+                  <td colSpan={6} className="warn-text small" role="status">
+                    {trouble.message}{' '}
+                    <button type="button" className="quiet" disabled={busy} onClick={() => act(() => api.hirify().then(() => undefined))}>
+                      Повторить
+                    </button>
+                  </td>
+                </tr>
+              ),
               open[source] && !all.length && (
                 <tr key={`${source}-empty`}>
                   <td />
@@ -569,7 +582,7 @@ function FilterLine({ row, busy, act, folded }: { row: FilterRow; busy: boolean;
       <td>
         {row.title}
         {n?.truncated && <div className="muted small">найдено больше, чем просмотрено</div>}
-        {n?.stale && <div className="warn-text small">числа посчитаны до правки чужих профессий</div>}
+        {n?.stale && <div className="warn-text small">числа посчитаны до правки чужих профессий{row.state === 'checked' && ' — проверьте фильтр ещё раз'}</div>}
       </td>
       <td className="n">{cell(n?.found)}</td>
       <td className={`n ${n && n.found > 20 && n.kept < 6 ? 'warn-text' : ''}`}>{cell(n?.kept)}</td>

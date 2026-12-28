@@ -3,6 +3,7 @@ import { oneOf, record } from '../../shared/read.ts';
 import { withRole } from '../../shared/role.ts';
 import type { Settings } from '../../shared/types.ts';
 import { readStructured, runClaude } from './claude.ts';
+import type { CallFailure } from './types.ts';
 
 export const TITLE_DECISIONS = ['keep', 'drop_role', 'drop_grade'] as const;
 export type TitleDecision = (typeof TITLE_DECISIONS)[number];
@@ -38,10 +39,7 @@ export interface TitleVerdict {
   grade: string | null;
 }
 
-export type TitleScreenOutcome =
-  | { kind: 'ok'; verdicts: TitleVerdict[]; model: string }
-  | { kind: 'limit'; resetAt: Date | null; message: string }
-  | { kind: 'error'; message: string };
+export type TitleScreenOutcome = { kind: 'ok'; verdicts: TitleVerdict[]; model: string } | CallFailure;
 
 export interface TitleScreen {
   screen(titles: string[], settings: Settings): Promise<TitleScreenOutcome>;

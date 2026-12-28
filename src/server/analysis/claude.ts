@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { Assessment, MapProposal, Reason, ReasonLevel, VacancyFacts } from '../../shared/types.ts';
 import { ASSESSMENTS, verdictOf } from '../../shared/types.ts';
-import type { Analyzer, AnalysisInput, AnalysisOutcome, AnalysisVersions, CallError } from './types.ts';
+import type { Analyzer, AnalysisInput, AnalysisOutcome, AnalysisVersions, CallFailure } from './types.ts';
 import type { Db } from '../db.ts';
 import { hashText, listProximityMap, renderProximityMap } from '../profile.ts';
 import { resumeForModel } from '../resume-file.ts';
@@ -127,7 +127,15 @@ export function buildUserPrompt(input: AnalysisInput): string {
   return `<vacancy>\nНазвание: ${input.title}\nКомпания: ${input.company ?? 'Неизвестно'}\n${hints}\n${input.description}\n</vacancy>`;
 }
 
-const LIMIT_PATTERN = /hit your (session|weekly|opus) limit|usage limit|rate.?limit|\b429\b/i;
+const LIMIT_PATTERN = /hit your (session|weekly|opus|sonnet) limit|usage limit|rate.?limit|\b429\b/i;
+const LOGIN_PATTERN = /not logged in|run \/login|log ?in again|failed to authenticate|API Error: 401/i;
+const OFFLINE_PATTERN = /unable to connect|can't reach the api|couldn't connect|no internet|connection (refused|dropped)|check your internet/i;
+
+function failureOf(text: string): CallFailure | null {
+  if (LIMIT_PATTERN.test(text)) return { kind: 'limit', resetAt: parseResetTime(text), message: text };
+  if (LOGIN_PATTERN.test(text)) return { kind: 'login', message: text };
+  return OFFLINE_PATTERN.test(text) ? { kind: 'offline', message: text } : null;
+}
 
 // Формат времени сброса в ответах -p не подтверждён: читается вид «resets 3:45pm».
 export function parseResetTime(message: string, now = new Date()): Date | null {
@@ -182,10 +190,7 @@ function levelOf(r: Requirement): ReasonLevel {
   return r.assessment === 'near' ? 'caveat' : 'refusal';
 }
 
-export type RunResult =
-  | { kind: 'ok'; stdout: string }
-  | { kind: 'limit'; resetAt: Date | null; message: string }
-  | CallError;
+export type RunResult = { kind: 'ok'; stdout: string } | CallFailure;
 
 let callRecorder: ((call: CallRecord) => void) | null = null;
 export function setCallRecorder(recorder: ((call: CallRecord) => void) | null): void {
@@ -278,8 +283,7 @@ export function runClaude(options: {
       clearTimeout(timer);
       if (!stdout.trim()) {
         const text = stderr.trim().slice(0, 500);
-        if (LIMIT_PATTERN.test(text)) return resolve({ kind: 'limit', resetAt: parseResetTime(text), message: text });
-        return resolve({ kind: 'error', message: `claude завершился с кодом ${code}: ${text || 'пустой ответ'}` });
+        return resolve(failureOf(text) ?? { kind: 'error', message: `claude завершился с кодом ${code}: ${text || 'пустой ответ'}` });
       }
       resolve({ kind: 'ok', stdout: stream ? streamResult(stdout) : stdout });
     });
@@ -307,10 +311,7 @@ export function streamResult(stdout: string): string {
   return JSON.stringify(result ?? events.at(-1) ?? {});
 }
 
-export type StructuredResult =
-  | { kind: 'ok'; output: unknown }
-  | { kind: 'limit'; resetAt: Date | null; message: string }
-  | CallError;
+export type StructuredResult = { kind: 'ok'; output: unknown } | CallFailure;
 
 export function readStructured(stdout: string): StructuredResult {
   let payload: Record<string, unknown>;
@@ -318,14 +319,12 @@ export function readStructured(stdout: string): StructuredResult {
     payload = record(JSON.parse(stdout));
   } catch {
     const start = stdout.trim().slice(0, 500);
-    if (LIMIT_PATTERN.test(start)) return { kind: 'limit', resetAt: parseResetTime(start), message: start };
-    return { kind: 'error', message: `ответ CLI не JSON: ${start}` };
+    return failureOf(start) ?? { kind: 'error', message: `ответ CLI не JSON: ${start}` };
   }
   const resultText = text(payload.result);
   if (payload.is_error) {
-    if (LIMIT_PATTERN.test(resultText)) return { kind: 'limit', resetAt: parseResetTime(resultText), message: resultText };
-    const message = resultText || 'CLI вернул ошибку';
-    return payload.total_cost_usd === 0 ? { kind: 'error', message, unspent: true } : { kind: 'error', message };
+    const failure = failureOf(resultText) ?? { kind: 'error', message: resultText || 'CLI вернул ошибку' };
+    return failure.kind !== 'limit' && payload.total_cost_usd === 0 ? { ...failure, unspent: true } : failure;
   }
   if (payload.structured_output === undefined) return { kind: 'error', message: 'нет structured_output по схеме' };
   return { kind: 'ok', output: payload.structured_output };

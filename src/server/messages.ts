@@ -6,6 +6,7 @@ import { orNull, readable, record, strings, text } from '../shared/read.ts';
 import { getCard, saveMessage } from './applications.ts';
 import { getStoriesDoc, listProximityMap, renderProximityMap } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
+import type { CallFailure } from './analysis/types.ts';
 import { storiesOfResume } from './resume.ts';
 import { resumeForModel } from './resume-file.ts';
 
@@ -81,10 +82,7 @@ export interface MessageRequest {
   wishes?: string | null;
 }
 
-export type MessageOutcome =
-  | { kind: 'ok'; message: ApplicationMessage }
-  | { kind: 'limit'; message: string; resetAt: Date | null }
-  | { kind: 'error'; message: string };
+export type MessageOutcome = { kind: 'ok'; message: ApplicationMessage } | CallFailure;
 
 export function maxCharsFor(format: MessageFormat, settings: Settings, requested?: number | null): number | null {
   if (format === 'site') return requested ?? null;

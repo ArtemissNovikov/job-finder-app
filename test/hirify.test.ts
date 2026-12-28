@@ -141,9 +141,9 @@ test('25 ER-HIR-03: hirify отклонил ключ — проверка ист
   const seen: string[] = [];
   const preview = () => createHirifySource(db).preview!(hirifyFilters(7, 8), (id, got) => seen.push(`${id}: ${'error' in got ? got.error : got.cards.length}`));
   await preview();
-  assert.deepEqual(seen, ['f7: отказ (not_found)', 'f8: 0']);
+  assert.deepEqual(seen, ['f7: hirify ответил ошибкой: отказ (not_found)', 'f8: 0']);
   code = 'unauthenticated';
-  await assert.rejects(preview(), /hirify отклонил ключ: отказ/);
+  await assert.rejects(preview(), /ключ hirify не подошёл: отказ/);
   assert.equal(seen.length, 2, 'после отказа ключа остальные фильтры не спрашиваются');
 });
 

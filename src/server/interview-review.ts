@@ -11,6 +11,7 @@ import type { StoredReview } from './repo.ts';
 import * as resume from './resume.ts';
 import { getStoriesDoc, hashText } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
+import { failureText } from './analysis/types.ts';
 import type { AnalysisOutcome } from './analysis/types.ts';
 import { guessMe, parseTranscript, TranscriptError } from './transcript.ts';
 
@@ -223,8 +224,8 @@ export type ReviewOutcome = { kind: 'ok' } | Exclude<AnalysisOutcome, { kind: 'o
 function fail(db: Db, interviewId: number, outcome: Exclude<ReviewOutcome, { kind: 'ok' }>): ReviewOutcome {
   const limit = outcome.kind === 'limit';
   const hhmm = limit && outcome.resetAt ? new Date(outcome.resetAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: repo.getSettings(db).timeZone }) : null;
-  const message = limit ? `лимит Claude${hhmm ? `, повторите после ${hhmm}` : ' — повторите позже'}` : outcome.message;
-  repo.saveReviewError(db, interviewId, { message, kind: outcome.kind });
+  const message = limit ? `лимит Claude${hhmm ? `, повторите после ${hhmm}` : ' — повторите позже'}` : failureText(outcome);
+  repo.saveReviewError(db, interviewId, { message, kind: limit ? 'limit' : 'error' });
   return outcome;
 }
 

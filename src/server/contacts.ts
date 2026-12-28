@@ -8,6 +8,7 @@ import { getCard } from './applications.ts';
 import { normalizeCompany, normalizeText } from './dedup.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import type { RunResult } from './analysis/claude.ts';
+import type { CallFailure } from './analysis/types.ts';
 import type { Role } from '../shared/role.ts';
 import * as repo from './repo.ts';
 import type { FoundPerson } from './repo.ts';
@@ -181,8 +182,7 @@ export type SearchOutcome =
       durationMs: number;
       costUsd: number | null;
     }
-  | { kind: 'limit'; message: string; resetAt: Date | null }
-  | { kind: 'error'; message: string };
+  | CallFailure;
 
 export async function runContactSearch(
   input: SearchInput,

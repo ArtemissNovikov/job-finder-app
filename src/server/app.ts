@@ -7,6 +7,7 @@ import type { SourceModule } from './sources/types.ts';
 import type { AppState, HirifyStatus, ProximityEntry, SourceInfo, SourceProbe, StoriesView } from '../shared/types.ts';
 import { runCheck } from './collector.ts';
 import type { TitleScreen } from './analysis/title-screen.ts';
+import { failureText } from './analysis/types.ts';
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 import { enabledSources } from './sources/registry.ts';
@@ -19,7 +20,7 @@ import * as resumeUpload from './resume-upload.ts';
 import * as filters from './filters.ts';
 import * as resumeDesign from './resume-design.ts';
 import type { ResumeContacts } from '../shared/setup.ts';
-import { HIRIFY_SECRET, HirifyError, hirifyGet, hirifyReveal } from './sources/hirify.ts';
+import { HIRIFY_SECRET, checkKey, forgetTrouble, hirifyGet, hirifyReveal } from './sources/hirify.ts';
 import { getCompanyPeople, searchForVacancy } from './contacts.ts';
 import { deleteSecret, hasSecret, readSecret, saveSecret } from './secrets.ts';
 import { getStoriesView, listProximityMap } from './profile.ts';
@@ -308,8 +309,7 @@ export function buildApp(deps: AppDeps) {
       (o) => o.kind === 'ok',
     );
     if (outcome.kind === 'ok') return outcome.message;
-    const error = outcome.kind === 'limit' ? `лимит подписки: ${outcome.message}` : outcome.message;
-    return reply.code(outcome.kind === 'limit' ? 429 : 400).send({ error });
+    return reply.code(outcome.kind === 'limit' ? 429 : 400).send({ error: failureText(outcome) });
   });
 
   app.put('/api/vacancies/:id/messages/:format', async (request) => {
@@ -344,8 +344,7 @@ export function buildApp(deps: AppDeps) {
       (o) => o.kind === 'ok',
     );
     if (outcome.kind === 'ok') return resume.getView(db, vacancyId);
-    const error = outcome.kind === 'limit' ? `лимит подписки: ${outcome.message}` : outcome.message;
-    return reply.code(outcome.kind === 'limit' ? 429 : 400).send({ error });
+    return reply.code(outcome.kind === 'limit' ? 429 : 400).send({ error: failureText(outcome) });
   });
   app.put('/api/vacancies/:id/resume', async (request) => {
     const doc = readResumeDoc(bodyOf(request).doc);
@@ -396,7 +395,7 @@ export function buildApp(deps: AppDeps) {
       if (!key) throw new Error('нет ключа hirify');
       const externalId = repo.externalIdOf(db, vid, 'hirify');
       if (externalId === null) throw new Error('у вакансии нет публикации hirify');
-      return hirifyReveal(key, externalId);
+      return hirifyReveal({ db, key }, externalId);
     };
     let outcome;
     try {
@@ -410,8 +409,7 @@ export function buildApp(deps: AppDeps) {
     } catch (error) {
       throw new applications.ActionError(error instanceof Error ? error.message : String(error));
     }
-    if (outcome.kind === 'limit') return reply.code(429).send({ error: `лимит подписки: ${outcome.message}` });
-    if (outcome.kind === 'error') return reply.code(400).send({ error: outcome.message });
+    if (outcome.kind !== 'ok') return reply.code(outcome.kind === 'limit' ? 429 : 400).send({ error: failureText(outcome) });
     if (outcome.revealError) log('warn', `hirify: показ контакта не удался: ${outcome.revealError}`);
     log('info', `поиск контактов: вакансия ${vacancyId}, людей ${outcome.people.length}, отброшено ${outcome.dropped}, ${Math.round(outcome.durationMs / 1000)} с`);
     const card = applications.getCard(db, vacancyId);
@@ -624,7 +622,7 @@ export function buildApp(deps: AppDeps) {
       await agent.undoEdit(agentDeps, id(request));
     } catch (error) {
       if (error instanceof applications.ActionError) throw error;
-      throw new applications.ActionError(error instanceof HirifyError ? `hirify: ${error.message}` : String(error));
+      throw new applications.ActionError(error instanceof Error ? error.message : String(error));
     }
     return { ok: true };
   });
@@ -665,11 +663,12 @@ export function buildApp(deps: AppDeps) {
     const key = text(bodyOf(request).key).trim();
     if (!key) return reply.code(400).send({ error: 'пустой ключ' });
     try {
-      await hirifyGet(key, '/api/agent/me');
+      await checkKey(key);
     } catch (error) {
-      return reply.code(400).send({ error: `hirify не принял ключ: ${error instanceof Error ? error.message : String(error)}` });
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
     }
     await saveSecret(db, HIRIFY_SECRET, key);
+    forgetTrouble(db);
     const settings = repo.getSettings(db);
     if (!settings.enabledSources.includes('hirify')) {
       repo.updateSettings(db, { enabledSources: [...settings.enabledSources, 'hirify'] });
@@ -682,16 +681,17 @@ export function buildApp(deps: AppDeps) {
 
   app.delete('/api/sources/hirify/key', async () => {
     deleteSecret(db, HIRIFY_SECRET);
+    forgetTrouble(db);
     return { ok: true };
   });
 
   app.get('/api/sources/hirify', async (): Promise<HirifyStatus> => {
-    const status: HirifyStatus = { hasKey: hasSecret(db, HIRIFY_SECRET), account: null, error: null };
+    const status: HirifyStatus = { hasKey: hasSecret(db, HIRIFY_SECRET), rejected: false, account: null, error: null };
     if (!status.hasKey) return status;
     try {
       const key = await readSecret(db, HIRIFY_SECRET);
       if (!key) throw new Error('нет ключа hirify');
-      const me = record((await hirifyGet(key, '/api/agent/me')).data);
+      const me = record((await hirifyGet({ db, key }, '/api/agent/me')).data);
       const quota = record(me.quota);
       status.account = {
         plan: orNull(me.plan) ?? '—',
@@ -701,9 +701,9 @@ export function buildApp(deps: AppDeps) {
       };
       await filters.syncHirify(db, key);
     } catch (error) {
-      status.error = error instanceof HirifyError ? `${error.message} (${error.code})` : String(error);
+      status.error = error instanceof Error ? error.message : String(error);
     }
-    return status;
+    return { ...status, rejected: !filters.connectedSources(db).hirify };
   });
 
   app.put('/api/filters/:id', async (request, reply) => {

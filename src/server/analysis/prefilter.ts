@@ -1,11 +1,14 @@
 import { extractConditionsBlock, withConditions } from '../../shared/conditions.ts';
-import { isRecord, orNull, text } from '../../shared/read.ts';
+import { isRecord, oneOf, orNull, text } from '../../shared/read.ts';
 import { readFileSync } from 'node:fs';
 import type { Settings } from '../../shared/types.ts';
 import { buildUserPrompt, quoteInVacancy, readStructured, runClaude } from './claude.ts';
-import type { AnalysisInput } from './types.ts';
+import type { AnalysisInput, CallFailure } from './types.ts';
 
-export const FACTOR_LABEL: Record<string, string> = {
+const FACTORS = ['banned_country', 'language', 'text_language'] as const;
+type Factor = (typeof FACTORS)[number];
+
+export const FACTOR_LABEL: Record<Factor, string> = {
   banned_country: 'страна не подходит',
   language: 'обязательный язык',
   text_language: 'язык текста',
@@ -17,16 +20,15 @@ export const PREFILTER_SCHEMA = {
   required: ['stop', 'factor', 'quote', 'reason'],
   properties: {
     stop: { type: 'boolean' },
-    factor: { type: ['string', 'null'], enum: [...Object.keys(FACTOR_LABEL), null] },
+    factor: { type: ['string', 'null'], enum: [...FACTORS, null] },
     quote: { type: ['string', 'null'] },
     reason: { type: 'string' },
   },
 };
 
 export type PrefilterOutcome =
-  | { kind: 'ok'; stop: boolean; factor: string | null; quote: string | null; reason: string; model: string; durationMs: number }
-  | { kind: 'limit'; resetAt: Date | null; message: string }
-  | { kind: 'error'; message: string };
+  | { kind: 'ok'; stop: boolean; factor: Factor | null; quote: string | null; reason: string; model: string; durationMs: number }
+  | CallFailure;
 
 export interface Prefilter {
   check(input: AnalysisInput, settings: Settings): Promise<PrefilterOutcome>;
@@ -68,7 +70,7 @@ export function createPrefilter(options: { sandboxDir: string; rulesPath: string
       if (read.kind !== 'ok') return read;
       const out = read.output;
       if (!isRecord(out)) return { kind: 'error', message: 'ответ отсева не по схеме' };
-      const factor = orNull(out.factor);
+      const factor = oneOf(FACTORS, out.factor);
       const quote = orNull(out.quote);
       const quoteFound = !!quote && quoteInVacancy(input, quote, 60);
       const stop = out.stop === true && !!factor && quoteFound;

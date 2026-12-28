@@ -26,7 +26,7 @@ export const MUTATIONS: Mutation[] = [
   {
     what: 'NFR-35: ключ hirify уходит модели',
     file: 'src/server/agent-setup.ts',
-    from: `hirify: \${connected.hirify ? 'ключ задан' : 'ключ не задан'}`,
+    from: `hirify: \${connected.hirify ? 'ключ задан' : hirify.hasKey ? 'ключ не подошёл' : 'ключ не задан'}`,
     to: 'hirify: ${await deps.hirifyKey()}',
     tests: ['claude-calls'],
   },
@@ -613,7 +613,7 @@ export function toVerdict(value: unknown): Verdict | null {
   {
     what: '25 UC-15: ключ hirify сохраняется без проверки',
     file: 'src/server/app.ts',
-    from: `await hirifyGet(key, '/api/agent/me');`,
+    from: 'await checkKey(key);',
     to: 'void key;',
     tests: ['data-safety'],
   },
@@ -678,28 +678,32 @@ export function toVerdict(value: unknown): Verdict | null {
   {
     what: 'NFR-10: отклонённый ключ hirify в журнале',
     file: 'src/server/app.ts',
-    from: '      return reply.code(400).send({ error: `hirify не принял ключ: ',
-    to: `      log('warn', \`hirify: ключ \${key} не принят\`);
-      return reply.code(400).send({ error: \`hirify не принял ключ: `,
+    from: `      await checkKey(key);
+    } catch (error) {`,
+    to: `      await checkKey(key);
+    } catch (error) {
+      log('warn', \`hirify: ключ \${key} не принят\`);`,
     tests: ['data-safety'],
   },
   {
     what: 'ER-HIR-01: hirify недоступен — ключ сохраняется непроверенным',
     file: 'src/server/app.ts',
-    from: `    } catch (error) {
-      return reply.code(400).send({ error: \`hirify не принял ключ: `,
-    to: `    } catch (error) {
-      if (error instanceof HirifyError && error.code === 'unauthorized') return reply.code(400).send({ error: \`hirify не принял ключ: `,
+    from: `      await checkKey(key);
+    } catch (error) {
+      return`,
+    to: `      await checkKey(key);
+    } catch (error) {
+      if (String(error).includes('не подошёл')) return`,
     tests: ['data-safety'],
   },
   {
     what: '25 UC-15: ключ сохраняется до проверки',
     file: 'src/server/app.ts',
     from: `    try {
-      await hirifyGet(key, '/api/agent/me');`,
+      await checkKey(key);`,
     to: `    try {
       await saveSecret(db, HIRIFY_SECRET, key);
-      await hirifyGet(key, '/api/agent/me');`,
+      await checkKey(key);`,
     tests: ['data-safety'],
   },
   {
@@ -1195,18 +1199,15 @@ export function toVerdict(value: unknown): Verdict | null {
   {
     what: '07 П-3: исчерпанный лимит hirify чтение не останавливает',
     file: 'src/server/sources/hirify.ts',
-    from: `['quota_exhausted', 'rate_limited', 'reasonable_rate_limit_exceeded',`,
-    to: `['reasonable_rate_limit_exceeded',`,
+    from: '{ login: true, limit: true,',
+    to: '{ login: true, limit: false,',
     tests: ['spend-hirify'],
   },
   {
     what: '07 П-3: отказ hirify по доступу чтение не останавливает',
     file: 'src/server/sources/hirify.ts',
-    from: `
-              'unauthenticated', 'access_restricted', 'action_required'].includes(error.code)) {
-              refusals`,
-    to: `].includes(error.code)) {
-              refusals`,
+    from: '{ login: true, limit: true,',
+    to: '{ login: false, limit: true,',
     tests: ['spend-hirify'],
   },
   {
@@ -1432,5 +1433,121 @@ export function toVerdict(value: unknown): Verdict | null {
     from: "log('warn', `LinkedIn: у вакансии ${card.id} не прочитан текст (${description.length} симв.)`);",
     to: 'continue;',
     tests: ['linkedin-collect'],
+  },
+  {
+    what: 'LM-01: истёкший вход в Claude — ошибка анализа, а не пауза',
+    file: 'src/server/worker.ts',
+    from: `      return { reason: 'login', resetAt: null };`,
+    to: '      return null;',
+    tests: ['failures'],
+  },
+  {
+    what: 'LM-01: истёкший вход узнаётся только по «run /login»',
+    file: 'src/server/analysis/claude.ts',
+    from: '/not logged in|run \\/login|log ?in again|failed to authenticate|API Error: 401/i',
+    to: '/run \\/login/i',
+    tests: ['failures'],
+  },
+  {
+    what: 'LM-01: лимит Sonnet не узнаётся',
+    file: 'src/server/analysis/claude.ts',
+    from: '(session|weekly|opus|sonnet)',
+    to: '(session|weekly|opus)',
+    tests: ['failures'],
+  },
+  {
+    what: 'LM-01: «нет сети» у Claude не отличается от поломки',
+    file: 'src/server/analysis/claude.ts',
+    from: `OFFLINE_PATTERN.test(text) ? { kind: 'offline', message: text } : null`,
+    to: `OFFLINE_PATTERN.test('') ? { kind: 'offline', message: text } : null`,
+    tests: ['failures'],
+  },
+  {
+    what: 'LM-01: чат пересказывает ошибку входа вместо «войдите в Claude»',
+    file: 'src/server/agent/talk.ts',
+    from: `Агент не ответил: \${failureText(read)}`,
+    to: `Агент не ответил: \${read.message} \${failureText.name}`,
+    tests: ['failures'],
+  },
+  {
+    what: '06 PF-03: неизвестная причина отсева считается языком',
+    file: 'src/server/analysis/prefilter.ts',
+    from: 'oneOf(FACTORS, out.factor);',
+    to: `oneOf(FACTORS, out.factor) ?? (out.factor ? 'language' : null);`,
+    tests: ['failures', 'claude-call'],
+  },
+  {
+    what: '25 ER-HIR-02: нет сети — человек видит ошибку программы',
+    file: 'src/server/sources/hirify.ts',
+    from: '}).catch(unreachable);',
+    to: '});',
+    tests: ['failures', 'data-safety'],
+  },
+  {
+    what: '25 ER-HIR-02: любой сбой hirify — «ключ не подошёл»',
+    file: 'src/server/sources/hirify.ts',
+    from: `return 'limit';
+  return 'error';`,
+    to: `return 'limit';
+  return 'login';`,
+    tests: ['failures'],
+  },
+  {
+    what: '25 ER-HIR-03: 401 без знакомого кода — не отказ ключа',
+    file: 'src/server/sources/hirify.ts',
+    from: `status === 401 || ['unauthenticated'`,
+    to: `['unauthenticated'`,
+    tests: ['failures'],
+  },
+  {
+    what: '25 ER-HIR-03: отклонённый ключ считается рабочим',
+    file: 'src/server/filters.ts',
+    from: ` && hirifyTrouble(db)?.kind !== 'login'`,
+    to: '',
+    tests: ['failures'],
+  },
+  {
+    what: '25 ER-HIR-03: без сети отклонённый ключ снова рабочий',
+    file: 'src/server/sources/hirify.ts',
+    from: `  if (error.kind !== 'login' && hirifyTrouble(db)?.kind === 'login') return;
+`,
+    to: '',
+    tests: ['failures'],
+  },
+  {
+    what: '25 ER-HIR-03: hirify снова принял ключ, а он всё ещё «не подошёл»',
+    file: 'src/server/sources/hirify.ts',
+    from: 'if (hirifyTrouble(db)) forgetTrouble(db);',
+    to: '',
+    tests: ['failures'],
+  },
+  {
+    what: '25 ER-HIR-03: новый ключ принят, а в силе отказ прежнего',
+    file: 'src/server/app.ts',
+    from: `    await saveSecret(db, HIRIFY_SECRET, key);
+    forgetTrouble(db);`,
+    to: `    await saveSecret(db, HIRIFY_SECRET, key);`,
+    tests: ['failures'],
+  },
+  {
+    what: '25 ER-HIR-02: неудачная сверка с hirify не видна',
+    file: 'src/server/filters.ts',
+    from: '    noteTrouble(db, error);\n    throw error;',
+    to: '    void noteTrouble;\n    throw error;',
+    tests: ['failures'],
+  },
+  {
+    what: '25 ER-HIR-02: связь пропала посреди чтения — «+0» без причины',
+    file: 'src/server/sources/hirify.ts',
+    from: 'offline: true, error: false }',
+    to: 'offline: false, error: false }',
+    tests: ['failures'],
+  },
+  {
+    what: '25 ER-MOD-08: после неудачного повторного отбора фильтр не проверить',
+    file: 'src/server/filter-check.ts',
+    from: 'results.get(f.id)?.stale !== false',
+    to: '!results.has(f.id)',
+    tests: ['failures'],
   },
 ];

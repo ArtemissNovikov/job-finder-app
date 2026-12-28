@@ -1,7 +1,7 @@
 import type { Db } from './db.ts';
 import * as repo from './repo.ts';
 import { hasSecret } from './secrets.ts';
-import { HIRIFY_SECRET, HirifyError, listFeedsFull, removeFeed, saveFeed } from './sources/hirify.ts';
+import { HIRIFY_SECRET, hirifyTrouble, listFeedsFull, noteTrouble, removeFeed, saveFeed } from './sources/hirify.ts';
 import { log } from './log.ts';
 import { LEVEL_LABEL, filterTitle, levelProblem, nextFilterId, parseLevel, parsePlace, placeLabel, resetByRoleChange, rolesOf, sameFilter, syncCountryFlags } from '../shared/filters.ts';
 import type { Filter, FilterPlace, FilterSetup, FilterSource } from '../shared/filters.ts';
@@ -11,7 +11,7 @@ import type { Settings } from '../shared/types.ts';
 import { isRecord } from '../shared/read.ts';
 
 export function connectedSources(db: Db): Record<FilterSource, boolean> {
-  return { linkedin: repo.getSettings(db).linkedinLoggedIn, hirify: hasSecret(db, HIRIFY_SECRET) };
+  return { linkedin: repo.getSettings(db).linkedinLoggedIn, hirify: hasSecret(db, HIRIFY_SECRET) && hirifyTrouble(db)?.kind !== 'login' };
 }
 
 export function saveFilters(db: Db, filters: Filter[]): { filters: Filter[]; unapproved: Filter[] } {
@@ -22,8 +22,11 @@ export function saveFilters(db: Db, filters: Filter[]): { filters: Filter[]; una
 
 const geoOf = (place: FilterPlace, current: string | null): string | null => (place.kind === 'other' ? current : linkedinGeoId(place));
 
-export async function syncHirify(db: Db, apiKey: string): Promise<Filter[]> {
-  const feeds = await listFeedsFull(apiKey);
+export async function syncHirify(db: Db, key: string): Promise<Filter[]> {
+  const feeds = await listFeedsFull({ db, key }).catch((error: unknown) => {
+    noteTrouble(db, error);
+    throw error;
+  });
   const settings = repo.getSettings(db);
   const legacy = settings.hirifyLegacyFeeds;
   const taken = new Set<number>();
@@ -171,34 +174,33 @@ export function describeOps(role: Role, ops: FilterOp[]): string[] {
   });
 }
 
-const hirifyMessage = (error: unknown) => (error instanceof HirifyError ? `${error.message} (${error.code})` : error instanceof Error ? error.message : String(error));
-
 export async function sendOps(db: Db, ops: FilterOp[], hirifyKey: () => Promise<string | null>): Promise<{ done: FilterOp[]; failed: string[] }> {
   const settings = repo.getSettings(db);
   const done: FilterOp[] = [];
   const failed: string[] = [];
   const key = ops.some((op) => op.kind !== 'skip' && (op.kind === 'change' ? op.after : op.filter).source === 'hirify') ? await hirifyKey() : null;
+  const access = key ? { db, key } : null;
   for (const op of ops) {
     if (op.kind === 'skip') continue;
     const target = op.kind === 'change' ? op.after : op.filter;
     try {
       if (target.source === 'hirify') {
-        if (!key) throw new Error('ключ hirify не задан');
+        if (!access) throw new Error('ключ hirify не задан');
         if (op.kind === 'delete') {
-          if (target.feed.name && op.filter.reset?.reason !== 'hirify_missing') await removeFeed(key, target.feed.name);
+          if (target.feed.name && op.filter.reset?.reason !== 'hirify_missing') await removeFeed(access, target.feed.name);
         } else {
           const name = filterTitle(settings.role, target);
-          await saveFeed(key, name, target.feed.criteria);
+          await saveFeed(access, name, target.feed.criteria);
           const old = op.kind === 'change' ? op.before.feed?.name : null;
-          if (old && old !== name && op.kind === 'change' && op.before.reset?.reason !== 'hirify_missing') await removeFeed(key, old).catch((error) => log('warn', `hirify: прежний поиск «${old}» не удалён`, String(error)));
-          const created = (await listFeedsFull(key)).find((f) => f.name === name);
+          if (old && old !== name && op.kind === 'change' && op.before.reset?.reason !== 'hirify_missing') await removeFeed(access, old).catch((error) => log('warn', `hirify: прежний поиск «${old}» не удалён`, String(error)));
+          const created = (await listFeedsFull(access)).find((f) => f.name === name);
           target.feed = { id: created?.id ?? null, name, criteria: target.feed.criteria };
         }
       }
       done.push(op);
     } catch (error) {
       const what = op.kind === 'delete' ? 'не удалён' : op.kind === 'change' ? 'не изменён' : 'не создан';
-      failed.push(`${filterTitle(settings.role, target)} — ${what}: ${hirifyMessage(error)}`);
+      failed.push(`${filterTitle(settings.role, target)} — ${what}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return { done, failed };
@@ -252,15 +254,16 @@ export async function returnFeeds(db: Db, edit: Undone, hirifyKey: () => Promise
   const target = withoutEdit(current, edit);
   const key = [...target, ...current].some((f) => f.source === 'hirify') ? await hirifyKey().catch(() => null) : null;
   if (!key) return;
+  const access = { db, key };
   for (const f of current) {
     if (f.source !== 'hirify' || !f.feed.name) continue;
     const { name } = f.feed;
-    if (target.find((t) => t.id === f.id)?.feed?.name !== name) await removeFeed(key, name).catch((error) => log('warn', 'hirify: отмена — поиск не удалён', String(error)));
+    if (target.find((t) => t.id === f.id)?.feed?.name !== name) await removeFeed(access, name).catch((error) => log('warn', 'hirify: отмена — поиск не удалён', String(error)));
   }
   for (const t of target) {
     if (t.source !== 'hirify' || !t.feed.name || t.reset?.reason === 'hirify_missing') continue;
     const now = current.find((f) => f.id === t.id);
-    if (JSON.stringify(now?.feed) !== JSON.stringify(t.feed)) await saveFeed(key, t.feed.name, t.feed.criteria).catch((error) => log('warn', 'hirify: отмена — поиск не возвращён', String(error)));
+    if (JSON.stringify(now?.feed) !== JSON.stringify(t.feed)) await saveFeed(access, t.feed.name, t.feed.criteria).catch((error) => log('warn', 'hirify: отмена — поиск не возвращён', String(error)));
   }
 }
 

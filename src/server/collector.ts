@@ -2,6 +2,7 @@ import type { Db } from './db.ts';
 import type { RawPublication, SourceModule, TitleCard } from './sources/types.ts';
 import { TITLE_BATCH } from './analysis/title-screen.ts';
 import type { TitleScreen } from './analysis/title-screen.ts';
+import { failureText } from './analysis/types.ts';
 import type { SourceResult } from '../shared/types.ts';
 import { NEAR_LITERAL_THRESHOLD, fingerprint, jaccard, matchKey, shingles } from './dedup.ts';
 import * as repo from './repo.ts';
@@ -34,7 +35,7 @@ export async function screenCards(
     if (ahead.filter((c) => kept.has(c.externalId)).length >= limit) break;
     const outcome = await screen.screen(batch.map((c) => c.title), settings);
     if (outcome.kind !== 'ok') {
-      throw new Error(`отбор по названию не прошёл: ${outcome.kind === 'limit' ? 'лимит подписки Claude — ' : ''}${outcome.message}`);
+      throw new Error(`отбор по названию не прошёл: ${failureText(outcome)}`);
     }
     repo.saveTitleDecisions(db, sourceId, batch.map((card, i) => ({ ...card, ...outcome.verdicts[i] })));
     const dropped = batch.filter((_, i) => outcome.verdicts[i].decision !== 'keep');

@@ -1,16 +1,29 @@
 import { languageStop } from './analysis/language.ts';
 import { LANGUAGE_PREP } from '../shared/conditions.ts';
 import type { Db } from './db.ts';
-import type { Analyzer, AnalysisOutcome } from './analysis/types.ts';
+import { failureText } from './analysis/types.ts';
+import type { Analyzer, AnalysisOutcome, CallFailure } from './analysis/types.ts';
 import { FACTOR_LABEL } from './analysis/prefilter.ts';
 import type { Prefilter } from './analysis/prefilter.ts';
-import type { Reason, Settings } from '../shared/types.ts';
+import type { Reason, Settings, WorkerPause } from '../shared/types.ts';
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 
 const WINDOW_MS = 5 * 60 * 60 * 1000;
 // Кеш промпта живёт 5 минут после вызова.
 const CACHE_WARM_MS = 4 * 60 * 1000;
+
+function pauseFor(failure: CallFailure): WorkerPause | null {
+  switch (failure.kind) {
+    case 'limit':
+      return { reason: 'limit', resetAt: failure.resetAt?.toISOString() ?? null };
+    case 'login':
+      return { reason: 'login', resetAt: null };
+    case 'offline':
+    case 'error':
+      return null;
+  }
+}
 
 export interface WorkerOptions {
   analyzer: Analyzer;
@@ -155,17 +168,16 @@ export class Worker {
       }
       const pre = flags.prefilter && this.options.prefilter ? await this.options.prefilter.check(input, settings) : null;
       if (pre && pre.kind !== 'ok') outcome = pre;
-      else if (pre?.stop) {
-        const factor = pre.factor ?? '';
+      else if (pre?.stop && pre.factor) {
         const reasons: Reason[] = [
-          { level: 'refusal', requirement: `${FACTOR_LABEL[factor] ?? factor}: ${pre.reason}`, quote: pre.quote ?? '', quoteFound: true, mandatory: true, kind: 'condition', assessment: 'condition' },
+          { level: 'refusal', requirement: `${FACTOR_LABEL[pre.factor]}: ${pre.reason}`, quote: pre.quote ?? '', quoteFound: true, mandatory: true, kind: 'condition', assessment: 'condition' },
         ];
         repo.saveAnalysis(this.db, job, { verdict: 'no', reasons, analyzer: 'prefilter', model: pre.model, durationMs: pre.durationMs, effort: settings.prefilterEffort });
         return;
       } else {
         this.countCall(job.id);
         outcome = await analyzer.analyze(input, settings);
-        if (outcome.kind === 'limit' || (outcome.kind === 'error' && outcome.unspent)) this.uncountCall();
+        if (outcome.kind === 'limit' || outcome.kind === 'login' || (outcome.kind !== 'ok' && outcome.unspent)) this.uncountCall();
       }
     } catch (error) {
       outcome = { kind: 'error' as const, message: error instanceof Error ? error.message : String(error) };
@@ -185,19 +197,19 @@ export class Worker {
       return;
     }
 
-    if (outcome.kind === 'limit') {
+    const pause = pauseFor(outcome);
+    if (pause) {
       repo.releaseJob(this.db, job.id);
       const state = repo.getWorkerState(this.db);
       if (!state.pause) {
-        const resetAt = outcome.resetAt ? outcome.resetAt.toISOString() : null;
-        repo.setWorkerState(this.db, { ...state, pause: { reason: 'limit', resetAt } });
-        log('warn', `воркер: лимит, сброс ${resetAt ?? 'неизвестен'}: ${outcome.message}`);
+        repo.setWorkerState(this.db, { ...state, pause });
+        log('warn', `воркер: пауза (${pause.reason}), сброс ${pause.resetAt ?? 'неизвестен'}: ${outcome.message}`);
       }
       return;
     }
 
     const delay = (this.options.retryDelayMs ?? ((attempt) => 30_000 * attempt))(job.attempts + 1);
-    const result = repo.failJob(this.db, job, outcome.message, delay);
+    const result = repo.failJob(this.db, job, failureText(outcome), delay);
     log(result === 'failed' ? 'error' : 'warn', `воркер: ошибка анализа вакансии ${job.vacancyId} (${result})`, outcome.message);
   }
 }

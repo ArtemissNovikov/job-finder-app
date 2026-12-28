@@ -146,8 +146,8 @@ test('25 UC-08: галочка грейда не стирает его усло�
 });
 
 for (const [why, reply] of [
-  ['hirify не принял ключ', () => new Response('{"ok":false,"error":{"code":"unauthorized","message":"нет такого ключа"}}', { status: 401 })],
-  ['hirify недоступен', () => { throw new TypeError('fetch failed'); }],
+  ['ключ hirify не подошёл', () => new Response('{"ok":false,"error":{"code":"unauthorized","message":"нет такого ключа"}}', { status: 401 })],
+  ['hirify не отвечает', () => { throw new TypeError('fetch failed'); }],
 ] as const) test(`25 UC-15, ER-HIR-01: ${why} — ключ не сохранён и не в журнале, прежний и источники на месте`, async (t) => {
   // Сломанная проверка записала бы ключ в настоящую Связку ключей: чужие программы здесь не запускаются, а попытка видна.
   const started: string[] = [];
@@ -181,7 +181,7 @@ for (const [why, reply] of [
   const before = stored();
   const response = await app.inject({ method: 'PUT', url: '/api/sources/hirify/key', headers: { host: '127.0.0.1:47821' }, payload: { key: 'demo-wrong-key' } });
   assert.equal(response.statusCode, 400);
-  assert.match(response.body, /hirify не принял ключ/);
+  assert.ok(response.body.includes(why), response.body);
   assert.equal(asked.length, 1);
   assert.deepEqual(started, [], 'хранилище ключей не тронуто');
   assert.deepEqual(stored(), before);

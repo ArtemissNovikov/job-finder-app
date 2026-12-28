@@ -11,6 +11,7 @@ import { connectedSources, deleteFilter, saveFilters } from './filters.ts';
 import type { FilterCheck } from './filter-check.ts';
 import { listProximityMap } from './profile.ts';
 import * as resumeUpload from './resume-upload.ts';
+import { hirifyTrouble } from './sources/hirify.ts';
 import { GRADES, GRADE_LABEL } from '../shared/role.ts';
 import type { Grade, Role } from '../shared/role.ts';
 import { countryName } from '../shared/countries.ts';
@@ -346,7 +347,7 @@ function nowLine(view: { running: boolean; rows: FilterRow[]; connected: boolean
       ? 'Фильтров пока нет. Агент предлагает фильтры ниже — ответьте ему: согласитесь или поправьте словами.'
       : 'Фильтров пока нет. Подключите источник: войдите в LinkedIn или введите ключ hirify — агент предложит фильтры.';
   }
-  const pending = rows.filter((r) => r.state === 'new' && !r.blocked).length;
+  const pending = rows.filter((r) => (r.state === 'new' || (r.state === 'checked' && r.numbers?.stale)) && !r.blocked).length;
   const waiting = rows.filter((r) => r.state === 'checked').length;
   if (pending) return `Не проверено: ${pending}. Нажмите «Проверить фильтры» — посмотрим, сколько вакансий по ним приходит.`;
   if (waiting) return `Посмотрите числа у фильтров без отметки (${waiting}). Устраивает — нажмите «Подходит». Не устраивает — скажите агенту, что поменять, или удалите фильтр.`;
@@ -404,6 +405,7 @@ export function viewOf(deps: SetupDeps): OnboardingView {
     check: { running: state.running, pending: check.pending().length },
     sources: connected,
     linkedinWindow: deps.linkedinState?.() === 'login_window',
+    hirifyTrouble: hirifyTrouble(db),
     filters,
     now: nowLine({ running: state.running, rows: filters, connected: connected.linkedin || connected.hirify, thinking: isThinking('sources') }),
   };

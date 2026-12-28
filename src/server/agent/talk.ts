@@ -1,6 +1,7 @@
 import type { Db } from '../db.ts';
 import { settingsForAgent } from '../agent-settings.ts';
 import { readStructured, runClaude } from '../analysis/claude.ts';
+import { failureText } from '../analysis/types.ts';
 import * as applications from '../applications.ts';
 import { connectedSources } from '../filters.ts';
 import * as review from '../interview-review.ts';
@@ -91,9 +92,9 @@ export async function sendMessage(deps: AgentDeps, vacancyId: number | null, tex
     repo.addMessage(db, convId, 'app', message);
     return { kind: 'limit', message, conversation: getConversation(db, vacancyId) };
   }
-  if (read.kind === 'error') {
+  if (read.kind !== 'ok') {
     log('warn', `агент настройки: ${read.message}`);
-    repo.addMessage(db, convId, 'app', `Агент не ответил: ${read.message}`);
+    repo.addMessage(db, convId, 'app', `Агент не ответил: ${failureText(read)}`);
     return { kind: 'ok', conversation: getConversation(db, vacancyId) };
   }
 

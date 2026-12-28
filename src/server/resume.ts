@@ -12,6 +12,7 @@ import * as repo from './repo.ts';
 import { getStoriesDoc, hashText, listProximityMap } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import { applyBank, bankMissing, experienceBlock, parseBank, placeDates } from './resume-bank.ts';
+import { failureText } from './analysis/types.ts';
 import type { AnalysisOutcome } from './analysis/types.ts';
 
 const building = new Set<number>();
@@ -244,7 +245,7 @@ export async function buildResume(
 }
 
 function fail(db: Db, vacancyId: number, lang: ResumeLang, outcome: Exclude<BuildOutcome, { kind: 'ok' }>): BuildOutcome {
-  const text = outcome.kind === 'limit' ? `лимит Claude${outcome.resetAt ? `, повторите после ${outcome.resetAt.toTimeString().slice(0, 5)}` : ''}` : outcome.message;
+  const text = outcome.kind === 'limit' ? `лимит Claude${outcome.resetAt ? `, повторите после ${outcome.resetAt.toTimeString().slice(0, 5)}` : ''}` : failureText(outcome);
   saveError(db, vacancyId, lang, text);
   return outcome;
 }

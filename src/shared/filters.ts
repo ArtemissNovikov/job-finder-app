@@ -181,7 +181,7 @@ export function filterBlocked(filter: Filter, connected: Record<FilterSource, bo
     return connected.linkedin ? null : 'нет входа в LinkedIn';
   }
   if (filter.reset?.reason === 'hirify_missing') return 'поиска нет в этом аккаунте hirify';
-  return connected.hirify ? null : 'не задан ключ hirify';
+  return connected.hirify ? null : 'нет рабочего ключа hirify';
 }
 
 export const noRoleNote = (filter: Filter): string | null => (filter.roleIds.length === 0 && !filter.reset ? 'не по вашим ролям' : null);

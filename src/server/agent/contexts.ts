@@ -6,7 +6,7 @@ import { syncHirify } from '../filters.ts';
 import * as interviews from '../interviews.ts';
 import { storyCodes } from '../profile.ts';
 import * as repo from '../repo.ts';
-import { HirifyError, filterGuide } from '../sources/hirify.ts';
+import { filterGuide } from '../sources/hirify.ts';
 import type { Conditions } from '../../shared/conditions.ts';
 import { COUNTRIES } from '../../shared/countries.ts';
 import { regionCountries, regionName } from '../../shared/country-lists.ts';
@@ -33,14 +33,14 @@ export async function hirifyContext(deps: AgentDeps, wantGuide: boolean): Promis
       if (guideCache && Date.now() - guideCache.at < 86_400_000) guide = guideCache.text;
       else if (existsSync(file) && Date.now() - statSync(file).mtimeMs < 86_400_000) guide = readFileSync(file, 'utf8');
       else {
-        guide = await filterGuide(key);
+        guide = await filterGuide({ db: deps.db, key });
         writeFileSync(file, guide, 'utf8');
       }
       guideCache = { text: guide, at: Date.now() };
     }
     return { guide, error: null, hasKey: true };
   } catch (error) {
-    return { guide: null, error: error instanceof HirifyError ? `${error.message} (${error.code})` : String(error), hasKey: true };
+    return { guide: null, error: error instanceof Error ? error.message : String(error), hasKey: true };
   }
 }
 

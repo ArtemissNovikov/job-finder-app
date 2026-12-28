@@ -33,7 +33,7 @@ for (const [why, { source = 'hirify', text, contact = null, shows }] of Object.e
     ingest(db, source, { externalId: '77', url: 'https://example.com/77', title: 'BA', company: 'Acme', description: `${text} ${'Нужен SQL. '.repeat(20)}`, publishedAt: null });
     const [job] = repo.claimJobs(db, 1);
     repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1, details: { facts: { contact } } });
-    const { calls } = await launches((sandboxDir) => searchForVacancy({ db, sandboxDir, reveal: () => hirifyReveal('demo-key', '77') }, job.vacancyId, repo.getSettings(db)), PEOPLE);
+    const { calls } = await launches((sandboxDir) => searchForVacancy({ db, sandboxDir, reveal: () => hirifyReveal({ db, key: 'demo-key' }, '77') }, job.vacancyId, repo.getSettings(db)), PEOPLE);
     assert.equal(calls.length, 1);
     assert.deepEqual(asked, Array(shows).fill('POST /api/agent/vacancies/77/reveal'));
     assert.deepEqual(repo.companyPeople(db, 'acme')?.people.map((p) => p.telegram), Array(shows).fill('@demo_recruiter'));
@@ -99,5 +99,5 @@ test('04 C-10, 07 П-3: hirify отказал по лимиту или дост�
   [code, ids] = ['quota_exhausted', []];
   hirify(t, (path) => (path === '/api/agent/feeds' ? [{ id: 7, name: 'BA 7' }] : path.endsWith('/vacancies') ? [card(9000)] : refusal(code)));
   const [failed] = await runCheck(db, [createHirifySource(db)]);
-  assert.deepEqual([failed.newCount, failed.error], [0, 'отказ']);
+  assert.deepEqual([failed.newCount, failed.error], [0, 'лимит hirify исчерпан: отказ (quota_exhausted)']);
 });

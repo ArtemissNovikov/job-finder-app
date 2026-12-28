@@ -154,7 +154,8 @@ export function SourcesSettings({ settings, linkedinState, onSaved, onAgent }: {
 
       <h2>hirify</h2>
       <p className="wide muted">Необязательно: платный сервис вакансий hirify.me, нужен план с доступом к API. Без ключа приложение собирает только LinkedIn.</p>
-      {hirify && !hirify.hasKey && (
+      {hirify?.error && <p className="wide warn-text">{hirify.error}</p>}
+      {hirify && (!hirify.hasKey || hirify.rejected) && (
         <form
           className="wide inline"
           onSubmit={(e) => {
@@ -183,9 +184,8 @@ export function SourcesSettings({ settings, linkedinState, onSaved, onAgent }: {
               осталось на сегодня: открытий {hirify.account.readsRemaining ?? '—'}, запросов {hirify.account.requestsRemaining ?? '—'}
             </p>
           )}
-          {hirify.error && <p className="warn-text">Ошибка hirify: {hirify.error}</p>}
           <p className="muted">Фильтры — сохранённые поиски вашего аккаунта hirify:</p>
-          <FilterList settings={settings} source="hirify" connected={!hirify.error} busy={busy} act={act} onAgent={onAgent} />
+          <FilterList settings={settings} source="hirify" connected={!hirify.rejected} busy={busy} act={act} onAgent={onAgent} />
           <label className="inline-number">
             Не больше новых вакансий за проверку
             <input

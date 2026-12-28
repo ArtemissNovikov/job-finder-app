@@ -1,4 +1,4 @@
-import type { Conversation, ProximityEntry } from './types.ts';
+import type { Conversation, HirifyTrouble, ProximityEntry } from './types.ts';
 import type { Filter, FilterSource } from './filters.ts';
 import type { Role } from './role.ts';
 import type { Conditions } from './conditions.ts';
@@ -236,6 +236,7 @@ export interface OnboardingView {
   check: { running: boolean; pending: number };
   sources: Record<FilterSource, boolean>;
   linkedinWindow: boolean;
+  hirifyTrouble: HirifyTrouble | null;
   filters: FilterRow[];
   now: string;
 }

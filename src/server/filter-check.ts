@@ -4,6 +4,7 @@ import { log } from './log.ts';
 import { connectedSources } from './filters.ts';
 import { TITLE_BATCH } from './analysis/title-screen.ts';
 import type { TitleDecision, TitleScreen } from './analysis/title-screen.ts';
+import { failureText } from './analysis/types.ts';
 import type { FilterPreview, SourceModule } from './sources/types.ts';
 import { filterBlocked, filterTitle } from '../shared/filters.ts';
 import type { Filter, FilterSource } from '../shared/filters.ts';
@@ -72,7 +73,7 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
     const out: TitleDecision[] = [];
     for (let from = 0; from < titles.length; from += TITLE_BATCH) {
       const outcome = await titleScreen.screen(titles.slice(from, from + TITLE_BATCH), { ...settings, role });
-      if (outcome.kind !== 'ok') throw new Error(`отбор по названию не прошёл: ${outcome.kind === 'limit' ? 'лимит подписки Claude — ' : ''}${outcome.message}`);
+      if (outcome.kind !== 'ok') throw new Error(`отбор по названию не прошёл: ${failureText(outcome)}`);
       out.push(...outcome.verdicts.map((v) => v.decision));
     }
     return out;
@@ -90,7 +91,7 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
   function pending(): Filter[] {
     sync();
     const connected = connectedSources(db);
-    return repo.getSettings(db).filters.filter((f) => !f.approved && !results.has(f.id) && f.roleIds.length > 0 && filterBlocked(f, connected) === null);
+    return repo.getSettings(db).filters.filter((f) => !f.approved && results.get(f.id)?.stale !== false && f.roleIds.length > 0 && filterBlocked(f, connected) === null);
   }
 
   async function run(todo: Filter[]): Promise<CheckSummary> {

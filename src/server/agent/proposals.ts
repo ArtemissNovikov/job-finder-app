@@ -4,7 +4,6 @@ import { approveAtOnce, approveShown, awaitingProposals, isYes } from '../approv
 import type { Approved, Shown } from '../approval.ts';
 import { log } from '../log.ts';
 import * as repo from '../repo.ts';
-import { HirifyError } from '../sources/hirify.ts';
 import { isRecord, oneOf } from '../../shared/read.ts';
 import { plural } from '../../shared/text.ts';
 import { RECHECK_STATUSES } from '../../shared/types.ts';
@@ -94,7 +93,7 @@ async function carryOut(ctx: Context, approved: Approved, results: Results): Pro
 function failureText(type: AgentActionType, error: unknown): string {
   if (error instanceof ActionFailure) return error.message;
   log('warn', `агент настройки: действие ${type} не выполнено`, error);
-  return error instanceof HirifyError ? `hirify: ${error.message}` : String(error);
+  return error instanceof Error ? error.message : String(error);
 }
 
 function messageData(db: Db, { vacancyId }: Talk, proposals: AgentProposal[], { applied, errors, mapSubjects }: Results): repo.MessageData {

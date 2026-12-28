@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AppState, LinkedinState, SourceProbe, SourceResult } from '../shared/types.ts';
+import type { AppState, LinkedinState, PauseReason, SourceProbe, SourceResult } from '../shared/types.ts';
 import { BLOCK_TEXT, linkedinNow } from '../shared/types.ts';
 import { Unanswered, api } from './api.ts';
 import { MOD, formatTime } from './common.tsx';
@@ -140,15 +140,20 @@ function Tasks({ state }: { state: AppState }) {
   );
 }
 
+const PAUSE_TEXT: Record<PauseReason, (reset: string) => string> = {
+  limit: (reset) => `лимит исчерпан, ${reset}`,
+  cap: (reset) => `потолок за окно, ${reset}`,
+  login: () => 'войдите в Claude: команда «claude auth login» в терминале, затем «Продолжить»',
+};
+
 function QueueStatus({ state }: { state: AppState }) {
   const { queue } = state;
   const waiting = queue.pending + queue.running;
   if (queue.pause) {
-    const what = queue.pause.reason === 'cap' ? 'потолок за окно' : 'лимит исчерпан';
-    const when = queue.pause.resetAt ? `сбросится в ${formatTime(queue.pause.resetAt)}` : 'время сброса неизвестно';
+    const reset = queue.pause.resetAt ? `сбросится в ${formatTime(queue.pause.resetAt)}` : 'время сброса неизвестно';
     return (
       <span className="status warn">
-        ожидают анализа: {waiting} · {what}, {when}
+        ожидают анализа: {waiting} · {PAUSE_TEXT[queue.pause.reason](reset)}
       </span>
     );
   }

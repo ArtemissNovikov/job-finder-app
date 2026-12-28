@@ -2,6 +2,7 @@ import type { Db } from './db.ts';
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
+import { failureText } from './analysis/types.ts';
 import type { AgentDeps } from './agent/action.ts';
 import { filterPlacesContext, filtersContext, hirifyContext, regionsContext } from './agent/contexts.ts';
 import { readAnswer, renderConversation, resetTime } from './agent/conversation.ts';
@@ -100,17 +101,17 @@ async function stepContext(deps: AgentDeps, step: AgentStep, settings: Settings)
         `<regions>\n${regionsContext(settings.conditions)}\n</regions>`,
       ];
     case 'sources': {
+      const hirify = await hirifyContext(deps, true);
       const connected = connectedSources(db);
-      const hirify = connected.hirify ? await hirifyContext(deps, true) : null;
       const fresh = repo.getSettings(db);
       return [
         role,
         `<conditions>\n${JSON.stringify(fresh.conditions)}\n</conditions>`,
-        `<sources>\nLinkedIn: ${connected.linkedin ? 'вход выполнен' : 'вход не выполнен'}; hirify: ${connected.hirify ? 'ключ задан' : 'ключ не задан'}\n</sources>`,
+        `<sources>\nLinkedIn: ${connected.linkedin ? 'вход выполнен' : 'вход не выполнен'}; hirify: ${connected.hirify ? 'ключ задан' : hirify.hasKey ? 'ключ не подошёл' : 'ключ не задан'}\n</sources>`,
         `<filters>\n${filtersContext(fresh, connected, deps.filterNumbers)}\n</filters>`,
         `<filter_places>\n${filterPlacesContext()}\n</filter_places>`,
-        hirify?.guide ? `<hirify_filter_guide>\n${hirify.guide}\n</hirify_filter_guide>` : '',
-        hirify?.error ? `<hirify_error>${hirify.error}</hirify_error>` : '',
+        hirify.guide ? `<hirify_filter_guide>\n${hirify.guide}\n</hirify_filter_guide>` : '',
+        hirify.hasKey && hirify.error ? `<hirify_error>${hirify.error}</hirify_error>` : '',
       ];
     }
   }
@@ -165,7 +166,7 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
       const text =
         read.kind === 'limit'
           ? `Лимит подписки исчерпан${read.resetAt ? `, сбросится в ${resetTime(read.resetAt)}` : ''}. Всё сделанное сохранено — после сброса нажмите «Повторить». Править щелчком можно и сейчас.`
-          : `Агент не ответил: ${read.message}. Ничего не изменилось — нажмите «Повторить». Править щелчком можно и без агента.`;
+          : `Агент не ответил: ${failureText(read)}. Ничего не изменилось — нажмите «Повторить». Править щелчком можно и без агента.`;
       log('warn', `агент шага «${STEP_TITLE[step]}»: ${read.kind === 'limit' ? 'лимит подписки' : read.message}`);
       repo.addMessage(db, convId, 'app', text);
       failed.set(step, reason);
