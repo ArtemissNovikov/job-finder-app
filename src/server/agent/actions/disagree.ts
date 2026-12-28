@@ -27,7 +27,7 @@ export const disagree = defineAction<{ verdict: Verdict; comment: string | null 
     places: () => [],
     revert({ db }, { before }, edit) {
       undoStatus(db, edit, before.statusEvent);
-      repo.deleteDisagreement(db, before.disagreementId);
+      repo.deleteDisagreement(db, before.disagreementId, edit.createdAt);
       return [];
     },
   },

@@ -23,7 +23,7 @@ import {
 } from '../shared/types.ts';
 import { daysSince } from '../shared/time.ts';
 import { oneOf, record } from '../shared/read.ts';
-import type { ContactInput } from './api.ts';
+import type { ContactInput, Done } from './api.ts';
 import { api } from './api.ts';
 import { highlight } from './highlight.ts';
 import { linkedinSearchLinks } from './linkedin.ts';
@@ -99,23 +99,21 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
   };
 
   const [, once] = useOnce();
-  const act = (action: () => Promise<unknown>, text: string, undoable = true) => once(() => decide(action, text, undoable));
-  const decide = async (action: () => Promise<unknown>, text: string, undoable: boolean) => {
+  const act = (action: () => Promise<Done>, text: string) => once(() => decide(action, text));
+  const decide = async (action: () => Promise<Done>, text: string) => {
     if (performance.now() - decidedAt < SECOND_CLICK_MS) return;
     setError(null);
     try {
-      await action();
+      const { event } = await action();
       onChanged();
       onToast({
         text,
-        undo: undoable
-          ? async () => {
-              const still = onStay();
-              await api.undo(id);
-              onChanged();
-              if (still()) onOpen(id);
-            }
-          : undefined,
+        undo: async () => {
+          const still = onStay();
+          await api.undo(id, event);
+          onChanged();
+          if (still()) onOpen(id);
+        },
       });
       if (!alive.current) return;
       decidedAt = performance.now();
@@ -217,7 +215,7 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
             picked={picked}
             onReload={() => load()}
             onChat={onChat}
-            onApplied={() => act(() => Promise.resolve(), 'Отклик отмечен')}
+            onApplied={(done) => act(() => Promise.resolve(done), 'Отклик отмечен')}
           />
         )}
 
@@ -287,7 +285,7 @@ function ApplyFlow(props: {
   picked: ContactInput[];
   onReload: () => Promise<void>;
   onChat: (prefill: string) => void;
-  onApplied: () => void;
+  onApplied: (done: Done) => void;
 }) {
   const { card } = props;
   const factsContact = card.details?.facts?.contact ?? null;
@@ -353,8 +351,7 @@ function ApplyFlow(props: {
           setBusy(true);
           setError(null);
           try {
-            await api.apply(card.row.id, contacts.filter((c) => c.value.trim()));
-            props.onApplied();
+            props.onApplied(await api.apply(card.row.id, contacts.filter((c) => c.value.trim())));
           } catch (e) {
             fail(e);
           } finally {

@@ -62,8 +62,14 @@ export function undoneEdits(db: Db): Set<number> {
 
 export function sharesStatusEvent(db: Db, edit: Edit, event: number): boolean {
   return (
-    one(db, "SELECT 1 FROM edits WHERE id <> ? AND undone_at IS NULL AND vacancy_id = ? AND json_extract(before_json, '$.statusEvent') = ?", edit.id, edit.vacancyId, event) !==
-    undefined
+    one(
+      db,
+      `SELECT 1 FROM edits e JOIN status_events s ON s.id = json_extract(e.before_json, '$.statusEvent') AND s.at <= e.created_at
+         WHERE e.id <> ? AND e.undone_at IS NULL AND e.vacancy_id = ? AND s.id = ?`,
+      edit.id,
+      edit.vacancyId,
+      event,
+    ) !== undefined
   );
 }
 

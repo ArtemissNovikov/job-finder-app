@@ -12,9 +12,9 @@ const undo = { none: 'черновик шага настройки: отметк
 export const requirementsSet = defineAction({
   help: '- requirements_set {"items": ["требование", …]} — список из 20–30 требований, частых для ролей таблицы, включая смежные, — тех, которых нет среди записей «есть». Составляется один раз.',
   mode: 'setup',
-  parse(_ctx, params) {
-    const items = [...new Set(strings(params.items).map((item) => item.trim()).filter(Boolean))];
-    if (items.length < 5) throw new ActionFailure('items — список частых требований, 20–30 пунктов');
+  parse({ db }, params) {
+    const items = [...new Set(strings(params.items).map((item) => item.trim()).filter(Boolean))].filter((item) => findMapEntry(db, item)?.level !== 'have');
+    if (items.length < 5) throw new ActionFailure('items — список частых требований, которых нет среди записей «есть», 20–30 пунктов');
     return items.slice(0, 40);
   },
   describe: (_ctx, items) => `Частые требования · ${items.length}: ${items.join('; ')}`,
@@ -56,8 +56,10 @@ export const requirementsMark = defineAction({
   apply({ db }, { next, changed }) {
     repo.updateSettings(db, { onboarding: { ...repo.getSettings(db).onboarding, requirements: next } });
     for (const { text: subject, mark } of changed) {
+      const known = findMapEntry(db, subject);
+      if (known && known.section !== REQUIREMENTS_SECTION) continue;
       if (mark) upsertMapEntry(db, { subject, kind: 'skill', level: MARK_LEVEL[mark], evidence: 'отмечено при настройке', aliases: null, source: 'seeker', section: REQUIREMENTS_SECTION });
-      else if (findMapEntry(db, subject)?.section === REQUIREMENTS_SECTION) deleteMapEntry(db, subject);
+      else if (known) deleteMapEntry(db, subject);
     }
     return { mapSubjects: changed.map((r) => r.text), file: 'map' };
   },

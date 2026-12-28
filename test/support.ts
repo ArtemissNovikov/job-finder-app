@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { undoStatus } from '../src/server/applications.ts';
 import type { Db } from '../src/server/db.ts';
+import * as repo from '../src/server/repo.ts';
 import { Worker } from '../src/server/worker.ts';
 import type { AgentApplied } from '../src/shared/types.ts';
 
@@ -13,6 +15,11 @@ export const idleWorker = (db: Db): Worker =>
     resume: () => undefined,
     onCheck: () => undefined,
   });
+
+/** «Отменить» в окошке последнего действия с вакансией. */
+export function undoLast(db: Db, vacancyId: number): void {
+  undoStatus(db, vacancyId, repo.lastStatusEvent(db, vacancyId) ?? 0);
+}
 
 /** Номер правки в журнале: без него правку не отменить. */
 export function editIdOf(applied: AgentApplied): number {

@@ -279,12 +279,13 @@ export function buildApp(deps: AppDeps) {
   });
 
   app.post('/api/vacancies/:id/skip', async (request) => {
-    applications.skip(db, id(request));
-    return { ok: true };
+    return { event: applications.skip(db, id(request)) };
   });
 
   app.post('/api/vacancies/:id/undo', async (request) => {
-    applications.undoLastStatus(db, id(request));
+    const event = integer(bodyOf(request).event);
+    if (event === null) throw new applications.ActionError('не указано, что отменять');
+    applications.undoStatus(db, id(request), event);
     return { ok: true };
   });
 
@@ -329,8 +330,7 @@ export function buildApp(deps: AppDeps) {
   );
 
   app.post('/api/vacancies/:id/apply', async (request) => {
-    applications.apply(db, id(request), contactsFrom(bodyOf(request).contacts));
-    return { ok: true };
+    return { event: applications.apply(db, id(request), contactsFrom(bodyOf(request).contacts)) };
   });
 
   app.get('/api/vacancies/:id/resume', async (request) => resume.getView(db, id(request)));
@@ -373,8 +373,7 @@ export function buildApp(deps: AppDeps) {
   app.post('/api/vacancies/:id/contacts', async (request) => {
     const contact = readContact(request.body);
     if (!contact) throw new applications.ActionError('пустой контакт');
-    applications.addContact(db, id(request), contact);
-    return { ok: true };
+    return { event: applications.addContact(db, id(request), contact) };
   });
 
   app.put('/api/vacancies/:id/status', async (request) => {
@@ -382,8 +381,7 @@ export function buildApp(deps: AppDeps) {
     if (!body.status) throw new applications.ActionError('укажите статус');
     const status = oneOf(STATUSES, body.status);
     if (!status) throw new applications.ActionError(repo.vacancyHead(db, id(request)) ? 'такой статус вручную не ставится' : 'вакансия не найдена');
-    applications.setStatus(db, id(request), status);
-    return { ok: true };
+    return { event: applications.setStatus(db, id(request), status) };
   });
 
   app.get('/api/vacancies/:id/people', async (request) => {

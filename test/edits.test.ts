@@ -15,6 +15,7 @@ import { findMapEntry, getStoriesDoc, setStoriesDoc, upsertMapEntry } from '../s
 import * as repo from '../src/server/repo.ts';
 import type { FilterBase } from '../src/shared/filters.ts';
 import type { AgentActionType } from '../src/shared/types.ts';
+import { undoLast } from './support.ts';
 
 const grades = { intern: false, junior: false, middle: true, senior: true, lead: false };
 const cook = { name: 'Line cook', aliases: ['cook'], grades };
@@ -288,7 +289,7 @@ test('BR-09: отмена переезда убирает своё несогл�
   app.disagree(db, id, 'no', 'первое');
   await new Promise((resolve) => setTimeout(resolve, 5));
   app.disagree(db, id, 'caveats', 'второе');
-  app.undoLastStatus(db, id);
+  undoLast(db, id);
   assert.deepEqual([statusOf(db, id), comments()], ['to_decide', ['второе']]);
 
   const other = vacancy(db, 2);
@@ -300,8 +301,76 @@ test('BR-09: отмена переезда убирает своё несогл�
   const older = vacancy(db, 3);
   app.disagree(db, older, 'no', 'пятое');
   db.prepare("UPDATE disagreements SET created_at = '2026-01-01T00:00:00.000Z' WHERE vacancy_id = ?").run(older);
-  app.undoLastStatus(db, older);
+  undoLast(db, older);
   assert.deepEqual(comments(), ['второе', 'четвёртое'], 'прежние версии записывали несогласие чуть раньше события');
+});
+
+test('ADR 0012, «Отмена»: номер удалённого события достался новому — правка агента чужое событие и контакт не трогает', async () => {
+  const { db, edit, undo } = setup();
+  const id = vacancy(db, 1);
+  app.apply(db, id, []);
+  const recorded = await edit('interview_set', interview(id, 'screen', '2026-11-12T10:00'));
+  const event = repo.lastStatusEvent(db, id);
+  undoLast(db, id);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  app.addContact(db, id, { type: 'telegram', value: '@demo_recruiter' });
+  assert.equal(repo.lastStatusEvent(db, id), event, 'новое событие получило номер удалённого');
+  await undo(recorded);
+  assert.deepEqual([interviews.interviewsOf(db, id).length, statusOf(db, id)], [0, 'applied']);
+  assert.deepEqual(app.getCard(db, id).contacts.map((c) => c.value), ['@demo_recruiter']);
+  assert.deepEqual(app.getCard(db, id).history.at(-1)?.note, 'написали @demo_recruiter');
+
+  await edit('interview_set', interview(id, 'screen', '2026-11-13T10:00'));
+  const later = repo.lastStatusEvent(db, id);
+  db.prepare("UPDATE edits SET undone_at = NULL, before_json = json_set(before_json, '$.statusEvent', ?), created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(later, recorded);
+  await undo(agent.listEdits(db)[0].id);
+  assert.equal(statusOf(db, id), 'applied', 'старая правка с тем же номером событие не держит');
+});
+
+test('BR-09: номер удалённого несогласия достался новому — отмена правки агента новое не стирает', async () => {
+  const { db, edit, undo } = setup();
+  const id = vacancy(db, 1);
+  const recorded = await edit('disagree', { verdict: 'no', comment: 'агенту' }, id);
+  undoLast(db, id);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  app.disagree(db, id, 'caveats', 'моё');
+  await undo(recorded);
+  assert.deepEqual(db.prepare('SELECT comment FROM disagreements').all().map((r) => r.comment), ['моё']);
+});
+
+test('08 IV-05: отмена интервью возвращает статус, даже если потом «написали» ещё одному', async () => {
+  const { db, edit, undo } = setup();
+  const id = vacancy(db, 1);
+  app.apply(db, id, []);
+  const recorded = await edit('interview_set', interview(id, 'screen', '2026-11-12T10:00'));
+  app.addContact(db, id, { type: 'telegram', value: '@demo_recruiter' });
+  await undo(recorded);
+  assert.deepEqual([statusOf(db, id), historyOf(db, id).slice(-2)], ['applied', ['applied', 'applied']]);
+  assert.deepEqual(app.getCard(db, id).contacts.map((c) => c.value), ['@demo_recruiter']);
+  undoLast(db, id);
+  assert.deepEqual([statusOf(db, id), app.getCard(db, id).contacts.length], ['applied', 0], '«написали» отменяется и после этого');
+
+  const moved = vacancy(db, 2);
+  app.apply(db, moved, []);
+  const other = await edit('interview_set', interview(moved, 'screen', '2026-11-12T10:00'));
+  app.addContact(db, moved, { type: 'telegram', value: '@demo_second' });
+  app.setStatus(db, moved, 'offer');
+  await undo(other);
+  assert.deepEqual([statusOf(db, moved), historyOf(db, moved).slice(-3)], ['offer', ['applied', 'applied', 'offer']]);
+});
+
+test('08 ST-02, IV-05: отклик был в «Игноре», записали интервью, написали ещё одному, интервью отменили — «Отклик», а не «Игнор»', async () => {
+  const { db, edit, undo } = setup();
+  const id = vacancy(db, 1);
+  app.apply(db, id, []);
+  db.prepare("UPDATE vacancies SET last_contact_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(id);
+  assert.equal(app.sweepIgnored(db), 1);
+  const recorded = await edit('interview_set', interview(id, 'tech', '2026-11-12T10:00'));
+  app.addContact(db, id, { type: 'telegram', value: '@demo_second' });
+  await undo(recorded);
+  assert.deepEqual([statusOf(db, id), historyOf(db, id).slice(-2)], ['applied', ['ignored', 'applied']]);
+  undoLast(db, id);
+  assert.equal(statusOf(db, id), 'ignored', '«написали» отменили тоже');
 });
 
 test('08 ST-02, CR-07: отмена «написали» убирает контакт и время; после «Игнора» вакансия остаётся соискателя', () => {
@@ -313,7 +382,7 @@ test('08 ST-02, CR-07: отмена «написали» убирает конт
   db.prepare("UPDATE status_events SET at = '2026-01-01T00:00:00.000Z'").run();
   assert.equal(app.sweepIgnored(db), 1);
   app.addContact(db, id, { type: 'telegram', value: '@second' });
-  app.undoLastStatus(db, id);
+  undoLast(db, id);
   assert.deepEqual(app.getCard(db, id).contacts.map((c) => c.value), ['@first']);
   assert.equal(app.getCard(db, id).row.lastContactAt, '2026-01-01T00:00:00.000Z');
   assert.deepEqual({ ...db.prepare('SELECT status, status_owner FROM vacancies WHERE id = ?').get(id) }, { status: 'ignored', status_owner: 'user' });

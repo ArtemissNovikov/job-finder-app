@@ -212,15 +212,33 @@ test('UX-26: неудача действия остаётся на экране,
   await expect(error).toContainText('приложение не отвечает');
   await back;
   const other = await idOf(page, EPSILON);
+  let event = 0;
   for (const act of ['skip', 'undo']) {
     const reread = page.waitForResponse((r) => /\/api\/vacancies\/\d+$/.test(r.url()));
-    await page.request.post(`/api/vacancies/${other}/${act}`);
+    ({ event } = await (await page.request.post(`/api/vacancies/${other}/${act}`, { data: { event } })).json());
     await reread;
   }
   await expect(error).toContainText('приложение не отвечает');
   cut = false;
   await action(page, 'Пропустить').click();
   await expect(error).toContainText('диск занят');
+});
+
+test('ST-02: после отклика сделали другое — «Отменить» в окошке ничего не стирает и говорит почему', async ({ page }) => {
+  const id = await idOf(page, ALPHA);
+  const now = async (): Promise<VacancyCard> => (await page.request.get(`/api/vacancies/${id}`)).json();
+  await open(page, ALPHA);
+  await action(page, 'Откликаться').click();
+  await card(page).getByRole('button', { name: 'Я откликнулся' }).click();
+  await expect(toast(page)).toContainText('Отклик отмечен');
+  const wrote = await (await page.request.post(`/api/vacancies/${id}/contacts`, { data: { type: 'telegram', value: '@demo_recruiter' } })).json();
+  await toast(page).getByRole('button', { name: 'Отменить' }).click();
+  await expect(toast(page)).toContainText('уже сделали другое');
+  const { contacts, history } = await now();
+  expect(contacts.map((c) => c.value)).toContain('@demo_recruiter');
+  expect(history.map((h) => h.status).slice(-2)).toEqual(['applied', 'applied']);
+  await page.request.post(`/api/vacancies/${id}/undo`, { data: wrote });
+  await page.request.post(`/api/vacancies/${id}/undo`, { data: { event: wrote.event - 1 } });
 });
 
 test('UX-26: «Отменить» ответило поздно — открытая карточка и чужое сообщение на месте', async ({ page }) => {

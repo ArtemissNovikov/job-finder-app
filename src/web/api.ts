@@ -58,6 +58,10 @@ async function request<T>(method: string, path: string, body?: unknown, okStatus
 
 const shown = (agreed: AgentProposal[]) => agreed.map(({ id, detail }) => ({ id, detail }));
 
+export interface Done {
+  event: number;
+}
+
 export const api = {
   state: () => request<AppState>('GET', '/api/state'),
   vacancies: (list: 'inbox' | 'rejected') => request<VacancyRow[]>('GET', `/api/vacancies?list=${list}`),
@@ -85,16 +89,16 @@ export const api = {
   rejectedSeen: (ids: number[], seen = true) => request<{ ok: boolean }>('POST', '/api/rejected/seen', { ids, seen }),
   titleDropped: () => request<TitleDroppedRow[]>('GET', '/api/title-dropped'),
   restoreTitleDropped: (sourceId: string, externalId: string) => request<{ ok: boolean }>('POST', '/api/title-dropped/restore', { sourceId, externalId }),
-  skip: (id: number) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/skip`),
-  undo: (id: number) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/undo`),
+  skip: (id: number) => request<Done>('POST', `/api/vacancies/${id}/skip`),
+  undo: (id: number, event: number) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/undo`, { event }),
   generateMessage: (id: number, format: MessageFormat, maxChars: number | null, wishes: string) =>
     request<ApplicationMessage>('POST', `/api/vacancies/${id}/messages`, { format, maxChars, wishes }),
   saveMessage: (id: number, format: MessageFormat, text: string, subject: string | null) =>
     request<ApplicationMessage>('PUT', `/api/vacancies/${id}/messages/${format}`, { text, subject }),
   applyCheck: (id: number, contacts: ContactInput[]) => request<ApplyWarning[]>('POST', `/api/vacancies/${id}/apply-check`, { contacts }),
-  apply: (id: number, contacts: ContactInput[]) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/apply`, { contacts }),
-  addContact: (id: number, contact: ContactInput) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/contacts`, contact),
-  setStatus: (id: number, status: VacancyStatus) => request<{ ok: boolean }>('PUT', `/api/vacancies/${id}/status`, { status }),
+  apply: (id: number, contacts: ContactInput[]) => request<Done>('POST', `/api/vacancies/${id}/apply`, { contacts }),
+  addContact: (id: number, contact: ContactInput) => request<Done>('POST', `/api/vacancies/${id}/contacts`, contact),
+  setStatus: (id: number, status: VacancyStatus) => request<Done>('PUT', `/api/vacancies/${id}/status`, { status }),
   usage: () => request<UsageSummary[]>('GET', '/api/usage'),
   people: (id: number) => request<CompanyPeople | null>('GET', `/api/vacancies/${id}/people`),
   searchPeople: (id: number) => request<CompanyPeople & { dropped: number }>('POST', `/api/vacancies/${id}/people/search`),

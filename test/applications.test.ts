@@ -6,6 +6,7 @@ import * as repo from '../src/server/repo.ts';
 import * as app from '../src/server/applications.ts';
 import { highlight } from '../src/web/highlight.ts';
 import type { Reason, Verdict } from '../src/shared/types.ts';
+import { undoLast } from './support.ts';
 
 function freshDb() {
   const db = openDb(':memory:');
@@ -36,9 +37,33 @@ test('пропуск и отмена: статус соискателя, зат�
   const id = analyzed(db, 1, 'ok');
   app.skip(db, id);
   assert.deepEqual(status(db, id), { status: 'skipped', status_owner: 'user' });
-  app.undoLastStatus(db, id);
+  undoLast(db, id);
   assert.deepEqual(status(db, id), { status: 'to_decide', status_owner: 'system' });
-  assert.throws(() => app.undoLastStatus(db, id), app.ActionError);
+  assert.throws(() => undoLast(db, id), app.ActionError);
+});
+
+test('08 ST-02: «Отменить» касается своего действия: после него сделали другое — отказ, ничего не меняется', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'ok');
+  const applied = app.apply(db, id, [{ type: 'telegram', value: '@first' }]);
+  const wrote = app.addContact(db, id, { type: 'telegram', value: '@second' });
+  const kept = () => [status(db, id).status, app.getCard(db, id).contacts.map((c) => c.value), app.getCard(db, id).history.length];
+  const before = kept();
+  assert.throws(() => app.undoStatus(db, id, applied), (e) => e instanceof app.ActionError && /уже/.test(e.message));
+  assert.throws(() => app.undoStatus(db, analyzed(db, 2, 'ok'), wrote), app.ActionError, 'событие чужой вакансии');
+  assert.deepEqual(kept(), before);
+  app.undoStatus(db, id, wrote);
+  app.undoStatus(db, id, applied);
+  assert.deepEqual(kept().slice(0, 2), ['to_decide', []]);
+});
+
+test('08 IV-05: отклик с записанным интервью не отменяется — интервью осталось бы без отклика', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'ok');
+  const applied = app.apply(db, id, []);
+  repo.insertInterview(db, id, { stage: 'other', stageName: 'Знакомство', startsAt: '2026-11-12T06:00:00.000Z', durationMin: 30, employerTz: 'UTC', link: null, inCalendar: false });
+  assert.throws(() => app.undoStatus(db, id, applied), (e) => e instanceof app.ActionError && /интервью/.test(e.message));
+  assert.equal(status(db, id).status, 'applied');
 });
 
 test('BR-09: несогласие переносит системную вакансию и пишет журнал; отмена убирает запись', () => {
@@ -53,7 +78,7 @@ test('BR-09: несогласие переносит системную вака
   assert.equal(app.disagree(db, id, 'no', null).statusEvent, null);
   assert.equal(journal().length, 2);
 
-  app.undoLastStatus(db, id); // отменяет перенос из первого несогласия
+  undoLast(db, id); // отменяет перенос из первого несогласия
   assert.deepEqual(status(db, id), { status: 'to_decide', status_owner: 'system' });
   assert.equal(journal().length, 1);
 });
@@ -84,7 +109,7 @@ test('отмена отклика убирает контакты и канал;
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   app.apply(db, id, [{ type: 'email', value: 'hr@acme.example' }]);
-  app.undoLastStatus(db, id);
+  undoLast(db, id);
   assert.equal(status(db, id).status, 'to_decide');
   assert.equal(app.getCard(db, id).contacts.length, 0);
   assert.equal(app.getCard(db, id).row.channel, null);
@@ -224,7 +249,7 @@ test('08 ST-03: ручной перевод в «Отклик» ставит в�
   const other = analyzed(db, 2, 'ok');
   app.setStatus(db, other, 'screen');
   assert.ok(app.getCard(db, other).row.lastContactAt, 'и сразу в этап интервью');
-  app.undoLastStatus(db, other);
+  undoLast(db, other);
   assert.deepEqual([app.getCard(db, other).row.status, app.getCard(db, other).row.lastContactAt], ['to_decide', null]);
 });
 
@@ -244,7 +269,7 @@ test('08 ST-02: у вакансии с первого дня есть истор
   const events = (id: number) => db.prepare('SELECT status, actor FROM status_events WHERE vacancy_id = ? ORDER BY id').all(id).map((e) => [e.status, e.actor].join('/'));
   const id = analyzed(db, 1, 'ok');
   assert.deepEqual(events(id), ['new/system', 'to_decide/system']);
-  const steps: (() => unknown)[] = [() => app.disagree(db, id, 'no', null), () => app.undoLastStatus(db, id), () => app.apply(db, id, []), () => app.setStatus(db, id, 'reply'), () => app.undoLastStatus(db, id)];
+  const steps: (() => unknown)[] = [() => app.disagree(db, id, 'no', null), () => undoLast(db, id), () => app.apply(db, id, []), () => app.setStatus(db, id, 'reply'), () => undoLast(db, id)];
   for (const step of steps) {
     step();
     assert.equal(events(id).at(-1)?.split('/')[0], status(db, id).status, String(step));

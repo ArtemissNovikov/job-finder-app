@@ -210,8 +210,8 @@ export function addDisagreement(db: Db, vacancyId: number, verdicts: { system: V
   ).id;
 }
 
-export function deleteDisagreement(db: Db, id: number): void {
-  run(db, 'DELETE FROM disagreements WHERE id = ?', id);
+export function deleteDisagreement(db: Db, id: number, recordedBy: string): void {
+  run(db, 'DELETE FROM disagreements WHERE id = ? AND created_at <= ?', id, recordedBy);
 }
 
 export function deleteDisagreementAt(db: Db, vacancyId: number, at: string): void {

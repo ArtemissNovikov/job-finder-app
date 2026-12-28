@@ -44,6 +44,10 @@ export function removeEvent(db: Db, vacancyId: number, eventId: number): void {
   run(db, 'DELETE FROM status_events WHERE id = ? AND vacancy_id = ?', eventId, vacancyId);
 }
 
+export function setEventStatus(db: Db, eventId: number, status: VacancyStatus): void {
+  run(db, 'UPDATE status_events SET status = ? WHERE id = ?', status, eventId);
+}
+
 export function returnStatus(db: Db, vacancyId: number, eventId: number, before: { status: VacancyStatus; owner: 'system' | 'user' }): void {
   transaction(db, () => {
     removeEvent(db, vacancyId, eventId);

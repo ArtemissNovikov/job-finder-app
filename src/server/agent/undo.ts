@@ -35,5 +35,6 @@ function unnumberedEvent(db: Db, edit: Edit): number | null {
 export function undoStatus(db: Db, edit: Edit, statusEvent: number | null): void {
   const event = statusEvent ?? unnumberedEvent(db, edit);
   if (event === null || edit.vacancyId === null) return;
-  if (!repo.sharesStatusEvent(db, edit, event)) undoStatusEvent(db, edit.vacancyId, event);
+  const own = repo.statusHistory(db, edit.vacancyId).some((e) => e.id === event && e.at <= edit.createdAt);
+  if (own && !repo.sharesStatusEvent(db, edit, event)) undoStatusEvent(db, edit.vacancyId, event);
 }

@@ -21,10 +21,10 @@ function vacancy(db: Db, id: number): repo.VacancyState {
   return state;
 }
 
-export function skip(db: Db, id: number): void {
+export function skip(db: Db, id: number): number {
   const v = vacancy(db, id);
   if (v.status !== 'to_decide') throw new ActionError('пропустить можно только вакансию «К решению»');
-  repo.moveStatus(db, id, { actor: 'user', status: 'skipped', note: null, at: now() });
+  return repo.moveStatus(db, id, { actor: 'user', status: 'skipped', note: null, at: now() });
 }
 
 const DISAGREED = 'не согласен';
@@ -49,19 +49,36 @@ export function disagree(db: Db, id: number, correct: Verdict, comment: string |
   });
 }
 
+const stateBefore = ({ status, actor }: StatusEvent) => ({ status, owner: actor === 'user' || AFTER_APPLY_STATUSES.includes(status) ? ('user' as const) : ('system' as const) });
+
 export function undoStatusEvent(db: Db, id: number, eventId: number): void {
-  if (repo.lastStatusEvent(db, id) === eventId) undoLastStatus(db, id);
-  else repo.removeEvent(db, id, eventId);
+  const events = repo.statusHistory(db, id);
+  const index = events.findIndex((e) => e.id === eventId);
+  const later = events.slice(index + 1);
+  if (index < 1) return;
+  if (!later.length) return undoStatus(db, id, eventId);
+  const silent = events[index - 1].status === 'ignored';
+  const before = silent && later[0].note?.startsWith(WROTE) ? { status: 'applied' as const, owner: 'user' as const } : stateBefore(events[index - 1]);
+  const moved = later.findIndex((e) => e.status !== events[index].status || !e.note?.startsWith(WROTE));
+  transaction(db, () => {
+    if (moved === -1) repo.returnStatus(db, id, eventId, before);
+    else repo.removeEvent(db, id, eventId);
+    for (const wrote of moved === -1 ? later : later.slice(0, moved)) repo.setEventStatus(db, wrote.id, before.status);
+  });
 }
 
-export function undoLastStatus(db: Db, id: number): void {
+export function undoStatus(db: Db, id: number, eventId: number): void {
   const events = repo.statusHistory(db, id);
   const last = events.pop();
   const previous = events.at(-1);
   if (!last || !previous || last.actor !== 'user') throw new ActionError('нечего отменять');
+  if (last.id !== eventId) throw new ActionError('после этого с вакансией уже сделали другое — отменить можно только последнее действие');
   const wasApplication = AFTER_APPLY_STATUSES.includes(previous.status);
+  if (AFTER_APPLY_STATUSES.includes(last.status) && !wasApplication && repo.interviewsOf(db, id).length) {
+    throw new ActionError('по отклику записано интервью — сначала отмените его');
+  }
   transaction(db, () => {
-    repo.returnStatus(db, id, last.id, { status: previous.status, owner: previous.actor === 'user' || wasApplication ? 'user' : 'system' });
+    repo.returnStatus(db, id, last.id, stateBefore(previous));
     if (last.note?.startsWith(DISAGREED)) repo.deleteDisagreementAt(db, id, last.at);
     if (AFTER_APPLY_STATUSES.includes(last.status) && !wasApplication) {
       repo.deleteContactsSince(db, id, last.at);
@@ -116,27 +133,27 @@ function startApplication(db: Db, id: number, at: string): void {
   repo.setApplication(db, id, channelOf(repo.getAnalysisDetails(db, id)?.facts?.publisher), at);
 }
 
-export function apply(db: Db, id: number, contacts: NewContact[]): void {
+export function apply(db: Db, id: number, contacts: NewContact[]): number {
   const v = vacancy(db, id);
   if (v.status !== 'to_decide' && v.status !== 'skipped') throw new ActionError('отклик возможен из «К решению» или «Пропущена»');
-  transaction(db, () => {
+  return transaction(db, () => {
     const at = now();
     insertContacts(db, id, contacts, at);
     startApplication(db, id, at);
-    repo.moveStatus(db, id, { actor: 'user', status: 'applied', note: null, at });
+    return repo.moveStatus(db, id, { actor: 'user', status: 'applied', note: null, at });
   });
 }
 
-export function addContact(db: Db, id: number, contact: NewContact): void {
+export function addContact(db: Db, id: number, contact: NewContact): number {
   const v = vacancy(db, id);
   if (!ACTIVE_STATUSES.includes(v.status)) throw new ActionError('контакт добавляется к активному отклику');
-  transaction(db, () => {
+  return transaction(db, () => {
     const at = now();
     insertContacts(db, id, [contact], at);
     repo.setLastContact(db, id, at, at);
     const note = `${WROTE}${contact.value.trim()}`;
-    if (v.status === 'ignored') repo.moveStatus(db, id, { actor: 'user', status: 'applied', note, at });
-    else repo.noteEvent(db, id, v.status, note, at);
+    if (v.status === 'ignored') return repo.moveStatus(db, id, { actor: 'user', status: 'applied', note, at });
+    return repo.noteEvent(db, id, v.status, note, at);
   });
 }
 

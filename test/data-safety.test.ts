@@ -109,15 +109,17 @@ const ask = (db: Db, type: string, params: unknown) => launches((dir) => stepTur
 test('25 UC-10: частые требования — список один раз; неотмеченное в карту не попадает; «остальное не делал» не меняет отмеченного; снятая отметка убирает только запись из этого списка', async () => {
   resetTurns();
   const db = memory();
-  upsertMapEntry(db, { subject: 'SQL', kind: 'tool', level: 'have', evidence: 'пять лет', aliases: null, source: 'seeker', section: 'Навыки' });
+  const own = (subject: string) => upsertMapEntry(db, { subject, kind: 'tool', level: 'have', evidence: 'пять лет', aliases: null, source: 'seeker', section: 'Навыки' });
+  own('Jira');
   const items = ['SQL', 'Kafka', 'BPMN', 'Scrum', 'Figma'];
-  await ask(db, 'requirements_set', { items });
-  assert.deepEqual(marks(db), items.map((text) => [text, null]));
-  assert.deepEqual(levels(db), { SQL: 'have · пять лет' });
+  await ask(db, 'requirements_set', { items: ['jira', ...items] });
+  assert.deepEqual(marks(db), items.map((text) => [text, null]), 'то, что уже «есть» в карте, в список не попадает');
+  assert.deepEqual(levels(db), { Jira: 'have · пять лет' });
+  own('SQL');
 
   await ask(db, 'requirements_mark', { did: [2], similar: [3] });
   assert.deepEqual(marks(db), [['SQL', null], ['Kafka', 'did'], ['BPMN', 'similar'], ['Scrum', null], ['Figma', null]]);
-  assert.deepEqual(Object.keys(levels(db)).sort(), ['BPMN', 'Kafka', 'SQL']);
+  assert.deepEqual(Object.keys(levels(db)).sort(), ['BPMN', 'Jira', 'Kafka', 'SQL']);
 
   await ask(db, 'requirements_set', { items: ['Другое', 'Совсем', 'Новый', 'Длинный', 'Список'] });
   assert.equal(marks(db)[1][1], 'did', 'второй список не стирает первый и отметки в нём');
@@ -125,9 +127,10 @@ test('25 UC-10: частые требования — список один ра
   await ask(db, 'requirements_mark', { rest: 'didnt', clear: [1] });
   assert.deepEqual(marks(db).map(([, mark]) => mark), [null, 'did', 'similar', 'didnt', 'didnt']);
 
-  repo.updateSettings(db, { onboarding: { ...repo.getSettings(db).onboarding, requirements: repo.getSettings(db).onboarding.requirements.map((r) => (r.text === 'SQL' ? { ...r, mark: 'didnt' } : r)) } });
+  await ask(db, 'requirements_mark', { didnt: [1] });
+  assert.equal(levels(db).SQL, 'have · пять лет', 'отметка не меняет запись человека');
   await ask(db, 'requirements_mark', { clear: [1, 2] });
-  assert.deepEqual(levels(db), { SQL: 'have · пять лет', BPMN: 'near · отмечено при настройке', Figma: 'far · отмечено при настройке', Scrum: 'far · отмечено при настройке' });
+  assert.deepEqual(levels(db), { Jira: 'have · пять лет', SQL: 'have · пять лет', BPMN: 'near · отмечено при настройке', Figma: 'far · отмечено при настройке', Scrum: 'far · отмечено при настройке' });
 });
 
 test('25 UC-08: галочка грейда не стирает его условие', () => {
