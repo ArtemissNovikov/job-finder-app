@@ -1648,4 +1648,32 @@ export function toVerdict(value: unknown): Verdict | null {
     to: '',
     tests: ['pipeline'],
   },
+  {
+    what: 'NFR-09: копия до обновления вытесняется обычными',
+    file: 'src/server/db.ts',
+    from: ', ...formerVersion.slice(0, keepBeforeUpdate)]',
+    to: ']',
+    tests: ['data-safety'],
+  },
+  {
+    what: 'NFR-09: копии до обновления копятся без предела',
+    file: 'src/server/db.ts',
+    from: 'keepBeforeUpdate = 3',
+    to: 'keepBeforeUpdate = 99',
+    tests: ['data-safety'],
+  },
+  {
+    what: 'NFR-09: недописанная копия выглядит готовой',
+    file: 'src/server/db.ts',
+    from: 'for (const name of files) if (!kept',
+    to: 'for (const name of copies) if (!kept',
+    tests: ['data-safety'],
+  },
+  {
+    what: 'ADR 0017: карточка с незнакомым статусом роняет сервер',
+    file: 'src/server/data/vacancies.ts',
+    from: '  return readAll(all(db, `${VACANCY_SELECT} WHERE v.id = ?`, id), toVacancy)[0] ?? null;',
+    to: '  return all(db, `${VACANCY_SELECT} WHERE v.id = ?`, id).map(toVacancy)[0] ?? null;',
+    tests: ['app-access'],
+  },
 ];

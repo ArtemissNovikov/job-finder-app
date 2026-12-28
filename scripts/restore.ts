@@ -2,10 +2,12 @@ import { configPaths } from '../src/server/config.ts';
 import { NewerDatabaseError } from '../src/server/db.ts';
 import { isAppRunning } from '../src/server/health.ts';
 import { RestoreError, listBackups, restoreBackup } from '../src/server/restore.ts';
+import type { BackupKind } from '../src/server/restore.ts';
 
 const { dbPath, backupDir, port } = configPaths();
 const copies = listBackups(backupDir);
-const describe = (copy: (typeof copies)[number]) => `${copy.at.toLocaleString('ru-RU')}${copy.beforeRestore ? ' — то, что было перед восстановлением' : ''}`;
+const KIND_LABEL: Record<BackupKind, string> = { start: '', 'before-update': ' — до обновления приложения', 'before-restore': ' — то, что было перед восстановлением' };
+const describe = (copy: (typeof copies)[number]) => copy.at.toLocaleString('ru-RU') + KIND_LABEL[copy.kind];
 
 async function restore(choice: string): Promise<void> {
   const copy = copies[Number(choice) - 1];

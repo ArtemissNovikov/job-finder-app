@@ -124,8 +124,7 @@ export function listVacancies(db: Db, status: VacancyStatus | readonly VacancySt
 }
 
 export function findVacancy(db: Db, id: number): StoredVacancy | null {
-  const row = one(db, `${VACANCY_SELECT} WHERE v.id = ?`, id);
-  return row ? toVacancy(row) : null;
+  return readAll(all(db, `${VACANCY_SELECT} WHERE v.id = ?`, id), toVacancy)[0] ?? null;
 }
 
 export interface VacancyHead {

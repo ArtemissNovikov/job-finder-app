@@ -1,6 +1,6 @@
 import { DatabaseSync, backup } from 'node:sqlite';
 import type { SQLInputValue, SQLOutputValue } from 'node:sqlite';
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -516,21 +516,34 @@ export function transaction<T>(sealedDb: Db, fn: () => Sync<T>): Sync<T> {
 
 export const backupStamp = (at = new Date()): string => at.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 
-export async function backupOnStart(dbPath: string, backupDir: string, keep = 10): Promise<string | null> {
+const BACKUPS = /^jobfinder-\d{8}-\d{6}\.db(\.part(-journal)?)?$/;
+
+export function madeBeforeUpdate(copy: string): boolean {
+  const file = openSync(copy, 'r');
+  try {
+    const version = Buffer.alloc(4);
+    readSync(file, version, 0, 4, 60);
+    return version.readUInt32BE() > 0 && version.readUInt32BE() < MIGRATIONS.length;
+  } finally {
+    closeSync(file);
+  }
+}
+
+export async function backupOnStart(dbPath: string, backupDir: string, keep = 10, keepBeforeUpdate = 3): Promise<string | null> {
   if (!existsSync(dbPath)) return null;
-  const target = join(backupDir, `jobfinder-${backupStamp()}.db`);
   const source = new OpenDb(dbPath, { readOnly: true });
+  const target = join(backupDir, `jobfinder-${backupStamp()}.db`);
   try {
     knownVersion(source);
-    await backup(source, target);
+    await backup(source, `${target}.part`);
+    renameSync(`${target}.part`, target);
   } finally {
     source.close();
   }
-  const old = readdirSync(backupDir)
-    .filter((name) => /^jobfinder-\d{8}-\d{6}\.db$/.test(name))
-    .sort()
-    .reverse()
-    .slice(keep);
-  for (const name of old) rmSync(join(backupDir, name), { force: true });
+  const files = readdirSync(backupDir).filter((name) => BACKUPS.test(name)).sort().reverse();
+  const copies = files.filter((name) => name.endsWith('.db'));
+  const formerVersion = copies.filter((name) => madeBeforeUpdate(join(backupDir, name)));
+  const kept = new Set([...copies.slice(0, keep), ...formerVersion.slice(0, keepBeforeUpdate)]);
+  for (const name of files) if (!kept.has(name)) rmSync(join(backupDir, name), { force: true });
   return target;
 }

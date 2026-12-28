@@ -47,16 +47,16 @@ const files = (dir: string) => readdirSync(dir).filter((name) => name.startsWith
 test('NFR-37: восстановление возвращает копию, даже если рядом остался -wal, и само обратимо', async (t) => {
   const { root, dbPath, backupDir } = await crashed(t);
   const [first] = listBackups(backupDir);
-  assert.equal(first.beforeRestore, false);
+  assert.equal(first.kind, 'start');
   restoreBackup(dbPath, backupDir, first.name);
   assert.deepEqual(files(root), ['jobfinder.db'], 'прежнего -wal рядом нет');
   assert.deepEqual(notes(dbPath), ['старое']);
 
-  const aside = listBackups(backupDir).find((copy) => copy.beforeRestore);
+  const aside = listBackups(backupDir).find((copy) => copy.kind === 'before-restore');
   assert.ok(aside, 'то, что было до восстановления, есть в списке');
   restoreBackup(dbPath, backupDir, aside.name);
   assert.deepEqual(notes(dbPath), ['новое'], 'вместе с записями из -wal');
-  assert.equal(listBackups(backupDir).filter((copy) => copy.beforeRestore).length, 2, 'второе восстановление не заменило отложенное первым');
+  assert.equal(listBackups(backupDir).filter((copy) => copy.kind === 'before-restore').length, 2, 'второе восстановление не заменило отложенное первым');
 });
 
 test('NFR-37: негодная копия — отказ, база не тронута', async (t) => {
@@ -104,9 +104,7 @@ test('NFR-09, NFR-37: «до восстановления» чистка пос�
   const { dbPath, backupDir } = await crashed(t);
   restoreBackup(dbPath, backupDir, listBackups(backupDir)[0].name);
   await backupOnStart(dbPath, backupDir, 1);
-  const kinds = listBackups(backupDir).map((copy) => copy.beforeRestore);
-  assert.equal(kinds.length, 2);
-  assert.ok(kinds.includes(true) && kinds.includes(false));
+  assert.deepEqual(listBackups(backupDir).map((copy) => copy.kind).sort(), ['before-restore', 'start']);
 });
 
 test('npm run restore: без номера — список, с номером — восстановление, при запущенном приложении — отказ', async (t) => {

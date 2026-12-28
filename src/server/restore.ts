@@ -1,12 +1,14 @@
 import { copyFileSync, existsSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { NewerDatabaseError, backupStamp, knownVersion, openDb } from './db.ts';
+import { NewerDatabaseError, backupStamp, knownVersion, madeBeforeUpdate, openDb } from './db.ts';
 import type { OpenDb } from './db.ts';
+
+export type BackupKind = 'start' | 'before-update' | 'before-restore';
 
 export interface BackupCopy {
   name: string;
   at: Date;
-  beforeRestore: boolean;
+  kind: BackupKind;
 }
 
 export class RestoreError extends Error {}
@@ -21,7 +23,8 @@ export function listBackups(backupDir: string): BackupCopy[] {
       const match = NAME.exec(name);
       if (!match) return [];
       const [, kind, year, month, day, hour, minute, second] = match;
-      return [{ name, at: new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`), beforeRestore: kind === 'before-restore' }];
+      const made: BackupKind = kind === 'before-restore' ? kind : madeBeforeUpdate(join(backupDir, name)) ? 'before-update' : 'start';
+      return [{ name, at: new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`), kind: made }];
     })
     .sort((a, b) => b.at.getTime() - a.at.getTime());
 }

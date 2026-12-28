@@ -2,22 +2,23 @@
 import assert from 'node:assert/strict';
 import child from 'node:child_process';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { TestContext } from 'node:test';
 import * as agent from '../src/server/agent.ts';
 import { resetTurns, stepTurn } from '../src/server/agent-setup.ts';
 import { buildApp } from '../src/server/app.ts';
 import * as applications from '../src/server/applications.ts';
 import { ingest } from '../src/server/collector.ts';
-import { MIGRATIONS, backupOnStart, backupStamp, migrate, openDb } from '../src/server/db.ts';
+import { MIGRATIONS, backupOnStart, backupStamp, migrate, openDb, openReadOnly } from '../src/server/db.ts';
 import type { Db } from '../src/server/db.ts';
 import { initLog } from '../src/server/log.ts';
 import { createFilterCheck } from '../src/server/filter-check.ts';
 import { listProximityMap, upsertMapEntry } from '../src/server/profile.ts';
 import * as repo from '../src/server/repo.ts';
+import { listBackups } from '../src/server/restore.ts';
 import * as setup from '../src/server/setup.ts';
 import { Worker } from '../src/server/worker.ts';
 import { DEFAULT_ROLE } from '../src/shared/role.ts';
@@ -67,6 +68,36 @@ test('NFR-05: база пишет с журналом и дожидается д
   const mode = [db.prepare('PRAGMA journal_mode').get()?.journal_mode, Number(db.prepare('PRAGMA synchronous').get()?.synchronous) >= 1];
   db.close();
   assert.deepEqual(mode, ['wal', true], 'synchronous — не OFF');
+});
+
+test('NFR-09: копия до обновления остаётся, сколько ни запускай новую версию, и старая версия её найдёт; недописанной в списке нет', async (t) => {
+  const dir = folder(t);
+  const path = join(dir, 'jobfinder.db');
+  const backups = join(dir, 'backups');
+  mkdirSync(backups);
+  const former = openDb(path);
+  migrate(former, 20);
+  former.close();
+  const day = (n: number) => backupStamp(new Date(Date.UTC(2026, 0, n)));
+  const copyOf = (version: number, at: string) => writeFileSync(join(backups, `jobfinder-${at}.db`), Buffer.concat([Buffer.alloc(60), Buffer.from([0, 0, 0, version])]));
+  for (let n = 1; n <= 12; n++) copyOf(20, day(n));
+  for (const tail of ['.part', '.part-journal']) writeFileSync(join(backups, `jobfinder-${day(20)}.db${tail}`), '');
+  const copy = await backupOnStart(path, backups);
+  assert.match(copy ?? '', /[\\/]jobfinder-\d{8}-\d{6}\.db$/, 'имя, которое знает прежняя версия');
+  const copied = openReadOnly(copy ?? '');
+  assert.equal(copied.prepare('PRAGMA user_version').get()?.user_version, 20);
+  copied.close();
+  assert.deepEqual([readdirSync(backups).length, readdirSync(backups).includes(basename(copy ?? ''))], [10, true], 'десять последних, недописанной нет');
+
+  const db = openDb(path);
+  migrate(db);
+  db.close();
+  for (let n = 1; n <= 12; n++) copyOf(MIGRATIONS.length, backupStamp(new Date(Date.UTC(2030, 0, n))));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 5000 });
+  await backupOnStart(path, backups);
+  assert.ok(existsSync(copy ?? ''), 'двенадцать новых копий её не вытеснили');
+  assert.deepEqual(listBackups(backups).map((c) => c.kind), [...Array(10).fill('start'), ...Array(3).fill('before-update')], 'десять новых и три последние прежней версии');
+  assert.equal(listBackups(backups)[10].name, basename(copy ?? ''));
 });
 
 test('NFR-09: при запуске остаются десять последних копий, чужие файлы целы', async (t) => {

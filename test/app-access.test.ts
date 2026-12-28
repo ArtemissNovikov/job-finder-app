@@ -113,6 +113,20 @@ test('08 RV-08: строка вместо содержимого резюме н
   }
 });
 
+test('ADR 0017: вакансия с незнакомым статусом — отказ с текстом, а не сбой; остальные на месте', async () => {
+  const { app, db } = localApp();
+  try {
+    for (const n of [1, 2]) ingest(db, 'demo', { externalId: String(n), url: `https://example.com/${n}`, title: `Повар ${n}`, company: `Кафе ${n}`, description: `Кухня и смены номер ${n}.`, publishedAt: null });
+    db.exec("DROP TRIGGER vacancies_update; UPDATE vacancies SET status = 'из будущего' WHERE id = 1");
+    const get = (id: number) => app.inject({ method: 'GET', url: `/api/vacancies/${id}`, headers: { host: '127.0.0.1:47821' } });
+    const broken = await get(1);
+    assert.deepEqual([broken.statusCode, broken.json().error], [400, 'вакансия не найдена']);
+    assert.equal((await get(2)).statusCode, 200);
+  } finally {
+    await app.close();
+  }
+});
+
 test('ADR 0017: запрос не того вида — понятный отказ, а не сбой', async () => {
   const { app, db } = localApp();
   try {
