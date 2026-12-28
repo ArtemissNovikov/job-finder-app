@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { conditionValue } from '../../shared/conditions.ts';
 import { styleName } from '../../shared/resume-style.ts';
 import { plural } from '../../shared/text.ts';
-import type { ProximityEntry, Settings, StoriesView } from '../../shared/types.ts';
+import type { Settings } from '../../shared/types.ts';
 import { api } from '../api.ts';
 import { AgentChat } from '../Chat.tsx';
-import { useBack } from '../common.tsx';
+import { useLoaded } from '../common.tsx';
 import type { ChatPrefill } from '../Chat.tsx';
 import { ConditionsView } from './ConditionsView.tsx';
 import { MapView } from './MapView.tsx';
@@ -15,25 +15,10 @@ import { StoriesList } from './StoriesList.tsx';
 import { StyleView } from './StyleView.tsx';
 
 export function ProfileSettings({ settings, onChanged, ask }: { settings: Settings; onChanged: () => void; ask: ChatPrefill | null }) {
-  const [entries, setEntries] = useState<ProximityEntry[] | null>(null);
-  const [stories, setStories] = useState<StoriesView | null>(null);
+  const { data: entries, failed: noMap, reload: reloadMap } = useLoaded('Карта близости', api.proximityMap, 0);
+  const { data: stories, failed: noStories, reload: reloadStories } = useLoaded('Список историй', api.stories, 0);
   const [view, setView] = useState<'map' | 'stories' | 'conditions' | 'role' | 'rules' | 'messages' | 'style' | null>(null);
   const [chat, setChat] = useState<ChatPrefill | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    try {
-      const [map, list] = await Promise.all([api.proximityMap(), api.stories()]);
-      setEntries(map);
-      setStories(list);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
-  useBack(load);
 
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -53,7 +38,8 @@ export function ProfileSettings({ settings, onChanged, ask }: { settings: Settin
       <div className="wide profile-tiles">
         <div className="profile-tile">
           <strong>Карта близости</strong>
-          {entries && entries.length > 0 ? (
+          {noMap}
+          {entries === null ? null : entries.length > 0 ? (
             <span className="muted">
               {entries.length} {plural(entries.length, 'запись', 'записи', 'записей')} · есть {count('have')} · близко {count('near')} · далеко {count('far')}
             </span>
@@ -63,7 +49,8 @@ export function ProfileSettings({ settings, onChanged, ask }: { settings: Settin
         </div>
         <div className="profile-tile">
           <strong>Список историй</strong>
-          {stories && storyCount > 0 ? (
+          {noStories}
+          {stories === null ? null : storyCount > 0 ? (
             <span className="muted">
               {storyCount} {plural(storyCount, 'история', 'истории', 'историй')} · {stories.places.length}{' '}
               {plural(stories.places.length, 'место', 'места', 'мест')} работы
@@ -112,7 +99,6 @@ export function ProfileSettings({ settings, onChanged, ask }: { settings: Settin
           </span>
         </div>
       </div>
-      {error && <p className="wide warn-text">{error}</p>}
       <div className="actions">
         {!chat && (
           <button className="primary" type="button" onClick={() => setChat({ text: '', nonce: Date.now() })}>
@@ -151,7 +137,8 @@ export function ProfileSettings({ settings, onChanged, ask }: { settings: Settin
             prefill={chat}
             onClose={closeChat}
             onChanged={() => {
-              void load();
+              reloadMap();
+              reloadStories();
               onChanged();
             }}
           />

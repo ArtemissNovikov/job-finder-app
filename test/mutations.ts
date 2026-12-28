@@ -3028,4 +3028,25 @@ export function toVerdict(value: unknown): Verdict | null {
     to: '{ version: versionOf(f), role: now, truncated',
     tests: ['filter-check'],
   },
+  {
+    what: '08 UX-23: вошли во время проверки — сбор LinkedIn не начинается',
+    file: 'src/server/app.ts',
+    from: '        startCheck([linkedin]);',
+    to: '        if (!checksRunning) startCheck([linkedin]);',
+    tests: ['linkedin-collect'],
+  },
+  {
+    what: '08 UX-23: сбор LinkedIn кончился — проверка считается оконченной, хотя hirify ещё собирает',
+    file: 'src/server/app.ts',
+    from: 'checksRunning--;',
+    to: 'checksRunning = 0;',
+    tests: ['linkedin-collect'],
+  },
+  {
+    what: '08 UX-23: итог сбора до входа заменяет итог после входа',
+    file: 'src/server/data/publications.ts',
+    from: 'WHERE finished_at IS NOT NULL ORDER BY id DESC',
+    to: 'WHERE finished_at IS NOT NULL ORDER BY finished_at DESC, id',
+    tests: ['linkedin-collect'],
+  },
 ];

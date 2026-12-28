@@ -30,7 +30,7 @@ import { api } from './api.ts';
 import { highlight } from './highlight.ts';
 import { linkedinSearchLinks } from './linkedin.ts';
 import type { ToastData } from './common.tsx';
-import { Interrupted, StatusBadge, VerdictBadge, formatTime, keysOf, SECOND_CLICK_MS, levelToAssessment, sourceLabel, statusSet, useFailure, useLoaded, useOnce } from './common.tsx';
+import { Interrupted, StatusBadge, VerdictBadge, formatTime, keysOf, levelToAssessment, sourceLabel, statusSet, useBack, useFailure, useLoaded, useOnce } from './common.tsx';
 import { useMessageEdit } from './drafts.ts';
 import { CardInterviews, InterviewReview } from './Interviews.tsx';
 import { ResumeBlock } from './Resume.tsx';
@@ -48,8 +48,6 @@ interface CardProps {
   settings: Settings;
   onChat: (prefill: string) => void;
 }
-
-let decidedAt = -SECOND_CLICK_MS;
 
 export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, chatOpen, settings, onChat }: CardProps) {
   const [card, setCard] = useState<VacancyCard | null>(null);
@@ -101,29 +99,26 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
   };
 
   const [, once] = useOnce();
-  const act = (action: () => Promise<Done>, text: string) => once(() => decide(action, text));
-  const decide = async (action: () => Promise<Done>, text: string) => {
-    if (performance.now() - decidedAt < SECOND_CLICK_MS) return;
-    setError(null);
-    try {
-      const { event } = await action();
-      onChanged();
-      onToast({
-        text,
-        undo: async () => {
-          const still = onStay();
-          await api.undo(id, event);
-          onChanged();
-          if (still()) onOpen(id);
-        },
-      });
-      if (!alive.current) return;
-      decidedAt = performance.now();
-      goNext();
-    } catch (e) {
-      fail(e);
-    }
-  };
+  const act = (action: () => Promise<Done>, text: string) =>
+    once(async () => {
+      setError(null);
+      try {
+        const { event } = await action();
+        onChanged();
+        onToast({
+          text,
+          undo: async () => {
+            const still = onStay();
+            await api.undo(id, event);
+            onChanged();
+            if (still()) onOpen(id);
+          },
+        });
+        if (alive.current) goNext();
+      } catch (e) {
+        fail(e);
+      }
+    });
 
   const undoable = (text: string, { event }: Done) => onToast({ text, undo: () => api.undo(id, event).then(onChanged) });
 
@@ -248,11 +243,14 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
             onPick={async (contact) => {
               if (applied) {
                 await once(async () => {
-                  const repeated = (await api.applyCheck(id, [contact])).filter((w) => w.kind === 'contact');
+                  const warnings = await api.applyCheck(id, [contact]).then(
+                    (list) => list.filter((w) => w.kind === 'contact').map((w) => w.text),
+                    (e: unknown) => [notChecked(e)],
+                  );
                   const done = await api.addContact(id, contact);
                   await load();
                   onChanged();
-                  undoable([`Добавлен контакт: ${contact.value}.`, ...repeated.map((w) => `⚠ ${w.text}`)].join(' '), done);
+                  undoable([`Добавлен контакт: ${contact.value}.`, ...warnings.map((text) => `⚠ ${text}`)].join(' '), done);
                 });
               } else {
                 setPicked((list) => [...list, contact]);
@@ -285,22 +283,35 @@ function guessContactType(value: string): ContactType {
   return 'other';
 }
 
+const notChecked = (e: unknown) => `Не проверено, писали ли вы этому контакту и в эту компанию раньше: ${e instanceof Error ? e.message : String(e)}`;
+
 function useApplyCheck(id: number, contacts: ContactInput[], known: ApplyWarning[]) {
   const [warnings, setWarnings] = useState(known);
-  const [unchecked, setUnchecked] = useState<string | null>(null);
+  const [why, setWhy] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
+  const recheck = () => setAgain((n) => n + 1);
+  useBack(recheck);
   useEffect(() => {
     let latest = true;
     const timer = setTimeout(() => {
       api.applyCheck(id, contacts).then(
-        (next) => latest && (setWarnings(next), setUnchecked(null)),
-        (e: unknown) => latest && setUnchecked(`Не проверено, писали ли вы этому контакту и в эту компанию раньше: ${e instanceof Error ? e.message : String(e)}`),
+        (next) => latest && (setWarnings(next), setWhy(null)),
+        (e: unknown) => latest && setWhy(notChecked(e)),
       );
     }, 400);
     return () => {
       latest = false;
       clearTimeout(timer);
     };
-  }, [contacts, id]);
+  }, [contacts, id, again]);
+  const unchecked = why !== null && (
+    <p className="warn-text small">
+      {why}.{' '}
+      <button className="link" onClick={recheck}>
+        Повторить
+      </button>
+    </p>
+  );
   return { warnings, unchecked };
 }
 
@@ -359,7 +370,7 @@ function ApplyFlow(props: {
               ⚠ {w.text}
             </p>
           ))}
-          {unchecked && <p className="warn-text small">{unchecked}</p>}
+          {unchecked}
         </li>
       </ol>
       {error && <p className="warn-text">{error}</p>}
@@ -810,7 +821,7 @@ function YourApplication({ card, onReload, onChanged, onDone, onChat }: { card: 
               ⚠ {w.text}
             </p>
           ))}
-          {unchecked && <p className="warn-text small">{unchecked}</p>}
+          {unchecked}
           <div className="row-gap">
             <button
               className="primary"

@@ -2,14 +2,14 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, ReactNode } from 'react';
 import type { Interview, InterviewStage, Settings, VacancyCard } from '../shared/types.ts';
 import { INTERVIEW_STAGES, INTERVIEW_STAGE_LABEL, interviewTitle } from '../shared/types.ts';
-import type { ReviewBrief, ReviewNote, ReviewView, Turn } from '../shared/review.ts';
+import type { ReviewBrief, ReviewNote, Turn } from '../shared/review.ts';
 import { GRADE_LABEL, dateFromName, decodeText } from '../shared/review.ts';
 import { zonedParts } from '../shared/time.ts';
 import { countOf } from '../shared/text.ts';
 import { oneOf } from '../shared/read.ts';
 import { api } from './api.ts';
 import { CalendarActions, when } from './Calendar.tsx';
-import { useLoaded } from './common.tsx';
+import { useLoaded, useOnce } from './common.tsx';
 
 const MAX_FILE = 3 * 1024 * 1024;
 
@@ -19,7 +19,7 @@ async function readFile(file: File): Promise<{ fileName: string; text: string }>
   return { fileName: file.name, text: decodeText(new Uint8Array(await file.arrayBuffer())) };
 }
 
-function TranscriptInput({ label, busy, onText }: { label: string; busy: boolean; onText: (fileName: string, text: string) => void }) {
+function TranscriptInput({ label, busy, onText }: { label: string; busy: boolean; onText: (fileName: string, text: string) => boolean | Promise<boolean> }) {
   const input = useRef<HTMLInputElement>(null);
   const [paste, setPaste] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +28,7 @@ function TranscriptInput({ label, busy, onText }: { label: string; busy: boolean
     try {
       const read = await readFile(file);
       setError(null);
-      onText(read.fileName, read.text);
+      await onText(read.fileName, read.text);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -48,7 +48,7 @@ function TranscriptInput({ label, busy, onText }: { label: string; busy: boolean
       {paste !== null && (
         <div className="transcript-paste">
           <textarea rows={5} value={paste} placeholder="Текст транскрипта: «Имя: реплика» или сплошной текст" onChange={(e) => setPaste(e.target.value)} />
-          <button disabled={busy || !paste.trim()} onClick={() => (onText('вставленный текст', paste), setPaste(null))}>
+          <button disabled={busy || !paste.trim()} onClick={async () => (await onText('вставленный текст', paste)) && setPaste(null)}>
             Загрузить
           </button>
         </div>
@@ -59,12 +59,11 @@ function TranscriptInput({ label, busy, onText }: { label: string; busy: boolean
 }
 
 const NO_REVIEW = { state: 'none', message: null, fileName: null, diarized: false, speakers: [], me: null, hasAnalysis: false, questions: 0, weak: 0 } as const;
-type RowReview = ReviewBrief | typeof NO_REVIEW;
 
 interface RowProps {
   interview: Interview;
   /** null — разборы ещё не загрузились: «транскрипта нет» было бы неправдой. */
-  brief: RowReview | null;
+  brief: ReviewBrief | null;
   tz: string;
   onChanged: () => void;
   onOpenReview: (interviewId: number) => void;
@@ -85,8 +84,10 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
     try {
       await action();
       setReplace(false);
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setBusy(false);
       onChanged();
@@ -239,7 +240,12 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
   );
 }
 
-function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number; tz: string; onDone: (problem: string | null) => void; onCancel: () => void }) {
+interface Unsent {
+  why: string;
+  send: () => Promise<unknown>;
+}
+
+function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number; tz: string; onDone: (unsent: Unsent | null) => void; onCancel: () => void }) {
   const today = useMemo(() => {
     const p = zonedParts(new Date(), tz);
     return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
@@ -256,6 +262,7 @@ function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number
     setSource({ fileName, text });
     const found = dateFromName(fileName);
     if (found && !date) setDate(found);
+    return true;
   };
   const ready = !!source && !!date && (stage !== 'other' || !!stageName.trim());
   const submit = async () => {
@@ -264,11 +271,8 @@ function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number
     setError(null);
     try {
       const { interviewId } = await api.addPastInterview(vacancyId, { stage, stageName: stage === 'other' ? stageName.trim() : null, date, time: time || null });
-      const failed = await api.uploadTranscript(interviewId, source.fileName, source.text).then(
-        () => null,
-        (e) => (e instanceof Error ? e.message : String(e)),
-      );
-      onDone(failed && `Интервью записано, но транскрипт не загружен: ${failed}. Загрузите его в строке интервью.`);
+      const send = () => api.uploadTranscript(interviewId, source.fileName, source.text);
+      onDone(await send().then(() => null, (e: unknown) => ({ why: e instanceof Error ? e.message : String(e), send })));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
@@ -338,20 +342,26 @@ interface CardInterviewsProps {
 
 export function CardInterviews({ card, settings, version, onChanged, onOpenReview }: CardInterviewsProps) {
   const [adding, setAdding] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [unsent, setUnsent] = useState<Unsent | null>(null);
+  const [, once] = useOnce();
   const vacancyId = card.row.id;
   const { data: briefs, failed, reload } = useLoaded('Разборы интервью', () => api.reviews(vacancyId), `${vacancyId}-${version}-${card.interviews.length}`);
-  useEffect(() => setProblem(null), [vacancyId]);
+  useEffect(() => setUnsent(null), [vacancyId]);
 
   const now = Date.now();
   const list = [...card.interviews].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   const changed = () => (reload(), onChanged());
+  const resend = ({ send }: Unsent) =>
+    send().then(
+      () => (setUnsent(null), changed()),
+      (e: unknown) => setUnsent({ why: e instanceof Error ? e.message : String(e), send }),
+    );
   return (
     <section className="card-interviews">
       {list.length > 0 && <h3>Интервью</h3>}
       {list.length > 0 && failed}
       {list.map((i) => {
-        if (Date.parse(i.startsAt) <= now) return <PastRow key={i.id} interview={i} brief={briefs && (briefs.find((b) => b.interviewId === i.id) ?? NO_REVIEW)} tz={settings.timeZone} onChanged={changed} onOpenReview={onOpenReview} />;
+        if (Date.parse(i.startsAt) <= now) return <PastRow key={i.id} interview={i} brief={briefs?.find((b) => b.interviewId === i.id) ?? null} tz={settings.timeZone} onChanged={changed} onOpenReview={onOpenReview} />;
         const w = when(i, settings.timeZone);
         return (
           <div key={i.id} className={`interview-box ${i.stage}`}>
@@ -373,7 +383,7 @@ export function CardInterviews({ card, settings, version, onChanged, onOpenRevie
         );
       })}
       {adding ? (
-        <UnrecordedForm vacancyId={vacancyId} tz={settings.timeZone} onCancel={() => setAdding(false)} onDone={(failed) => (setAdding(false), setProblem(failed), changed())} />
+        <UnrecordedForm vacancyId={vacancyId} tz={settings.timeZone} onCancel={() => setAdding(false)} onDone={(left) => (setAdding(false), setUnsent(left), changed())} />
       ) : (
         <div>
           <button className="link small" onClick={() => setAdding(true)}>
@@ -381,7 +391,14 @@ export function CardInterviews({ card, settings, version, onChanged, onOpenRevie
           </button>
         </div>
       )}
-      {problem && <p className="warn-text small">{problem}</p>}
+      {unsent && (
+        <p className="warn-text small">
+          Интервью записано, но транскрипт не загружен: {unsent.why}.{' '}
+          <button className="link" onClick={() => once(() => resend(unsent))}>
+            Загрузить ещё раз
+          </button>
+        </p>
+      )}
     </section>
   );
 }
@@ -413,21 +430,10 @@ interface ReviewProps {
 }
 
 export function InterviewReview({ interview: i, settings, version, onBack, onChanged, onChat }: ReviewProps) {
-  const [view, setView] = useState<ReviewView | null>(null);
+  const { data: view, failed, reload } = useLoaded('Разбор интервью', () => api.review(i.id), `${i.id}-${version}`);
   const [error, setError] = useState<string | null>(null);
   const [only, setOnly] = useState(false);
   const [opened, setOpened] = useState<Set<number>>(new Set());
-  // Ответ по прежнему интервью может прийти позже ответа по новому.
-  const shown = useRef(i.id);
-  shown.current = i.id;
-  const load = () =>
-    api.review(i.id).then(
-      (v) => shown.current === i.id && (setView(v), setError(null)),
-      (e) => shown.current === i.id && setError(e instanceof Error ? e.message : String(e)),
-    );
-  useEffect(() => {
-    void load();
-  }, [i.id, version]);
 
   const title = interviewTitle(i);
   const analysis = view?.analysis ?? null;
@@ -447,13 +453,13 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
   };
 
   const act = async (action: () => Promise<unknown>) => {
+    setError(null);
     try {
       await action();
-      setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-    void load();
+    reload();
     onChanged();
   };
 
@@ -611,11 +617,12 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
             </select>
           </p>
         )}
+        {failed}
         {error && <p className="warn-text">{error}</p>}
       </header>
 
       <div className="card-body">
-        {!view && !error && <p className="muted">Загрузка…</p>}
+        {!view && !failed && <p className="muted">Загрузка…</p>}
         {view && !view.diarized && view.turns.length > 0 && <p className="banner warn">Говорящие в транскрипте не разделены — разбор менее точен: где вопрос, а где ответ, определяется по смыслу.</p>}
         {view?.state === 'running' && <p className="banner review-running">{analysis ? 'Разбор идёт заново — ниже прежний, новый появится здесь сам.' : 'Разбор идёт — замечания появятся здесь сами.'}</p>}
         {view?.state === 'stale' && (

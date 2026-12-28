@@ -125,7 +125,7 @@ const askedIn = (request: { method: string; url: string }) => `${request.method}
 export function buildApp(deps: AppDeps) {
   const { db, worker, sources } = deps;
   const app = Fastify({ logger: false, forceCloseConnections: true });
-  let checkRunning = false;
+  let checksRunning = 0;
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof applications.ActionError) return reply.code(400).send({ error: error.message });
@@ -158,17 +158,15 @@ export function buildApp(deps: AppDeps) {
 
   const linkedin = sources.find((s) => s.id === 'linkedin');
 
-  function startCheck(list: SourceModule[]): boolean {
-    if (checkRunning) return false;
-    checkRunning = true;
+  function startCheck(list: SourceModule[]): void {
+    checksRunning++;
     worker.onCheck();
     runCheck(db, list, deps.titleScreen)
       .catch((error) => log('error', 'проверка источников: сбой', error))
       .finally(() => {
-        checkRunning = false;
+        checksRunning--;
         worker.wake();
       });
-    return true;
   }
 
   const probes = new Map<string, SourceProbe>();
@@ -202,7 +200,7 @@ export function buildApp(deps: AppDeps) {
     const upcoming = interviews.upcoming(db);
     return {
       check: {
-        running: checkRunning,
+        running: checksRunning > 0,
         lastCheckAt: last?.finishedAt ?? null,
         sources:
           last?.results ??
@@ -230,7 +228,8 @@ export function buildApp(deps: AppDeps) {
 
   app.post('/api/check', async (_request, reply) => {
     if (!enabledSources(db, sources).length) return reply.code(400).send({ error: 'не включён ни один источник — «Настройки → Источники»' });
-    if (!startCheck(enabledSources(db, sources))) return reply.code(409).send({ error: 'проверка уже идёт' });
+    if (checksRunning) return reply.code(409).send({ error: 'проверка уже идёт' });
+    startCheck(enabledSources(db, sources));
     return reply.code(202).send({ started: true });
   });
 
@@ -241,7 +240,7 @@ export function buildApp(deps: AppDeps) {
     linkedin
       .openLoginWindow(() => {
         if (!setup.passed(db)) return setup.sourceConnected(setupDeps, 'linkedin');
-        if (!startCheck([linkedin])) log('info', 'LinkedIn: проверка уже идёт — сбор LinkedIn в следующую');
+        startCheck([linkedin]);
       })
       .catch((error) => log('error', 'LinkedIn: окно входа', error));
     return reply.code(202).send({ started: true });
@@ -450,7 +449,7 @@ export function buildApp(deps: AppDeps) {
     agent: agentDeps,
     check: filterCheck,
     linkedinState: () => linkedin?.state?.() ?? 'idle',
-    startCheck: () => void startCheck(enabledSources(db, sources)),
+    startCheck: () => startCheck(enabledSources(db, sources)),
   };
   const view = (): OnboardingView => setup.viewOf(setupDeps);
 

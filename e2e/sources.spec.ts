@@ -3,12 +3,13 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import type { AppState, LinkedinState, SourceResult } from '../src/shared/types.ts';
 
-async function show(page: Page, last: Partial<SourceResult>, linkedin: LinkedinState = 'idle') {
+/** Вход потерян — сервер снимает и отметку о нём; `linkedinLoggedIn: true` при `needs_login` — человек вошёл уже после сбора. */
+async function show(page: Page, last: Partial<SourceResult>, linkedin: LinkedinState = 'idle', linkedinLoggedIn = last.blocked !== 'needs_login') {
   await page.route('**/api/state', async (route) => {
     const response = await route.fetch();
     const state: AppState = await response.json();
     const result: SourceResult = { sourceId: 'linkedin', name: 'LinkedIn', newCount: 0, copies: 0, error: null, ...last };
-    const settings = { ...state.settings, enabledSources: ['linkedin'], linkedinLoggedIn: true };
+    const settings = { ...state.settings, enabledSources: ['linkedin'], linkedinLoggedIn };
     await route.fulfill({ response, json: { ...state, linkedin, settings, check: { ...state.check, sources: [result] } } });
   });
   await page.goto('/');
@@ -48,6 +49,15 @@ test('08 UX-23: в «Настройках → Источники» остано�
       await expect(linkedin.locator('strong')).toContainText(texts[blocked]);
     }
   }
+});
+
+test('08 UX-23: человек вошёл, а сбор ещё не прошёл — «нужен вход» не возвращается, и это не «новых нет»', async ({ page }) => {
+  await show(page, { blocked: 'needs_login' }, 'idle', true);
+  await expect(chip(page)).toHaveText('LinkedIn: +0 · сбор не закончен');
+  await expect(chip(page)).toHaveClass(/problem/);
+  await page.locator('nav.tabs').getByRole('button', { name: 'Настройки' }).click();
+  await expect(page.getByRole('heading', { name: 'LinkedIn', exact: true })).toBeVisible();
+  await expect(page.getByText('Нужен вход.')).toHaveCount(0);
 });
 
 test('08 UX-23: вход истёк — «нужен вход» и кнопка окна', async ({ page }) => {

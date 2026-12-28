@@ -44,7 +44,7 @@ repo.updateSettings(db, {
     languages: ['ru', 'en'],
   },
   // Польши в списках стран нет: у её фильтра видно «!».
-  linkedinLoggedIn: true,
+  linkedinLoggedIn: false,
   filters: [
     { id: 'f1', source: 'linkedin', roleIds: ['r1'], keywords: 'business analyst', place: { kind: 'country', code: 'RS' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: '101855366', feed: null },
     { id: 'f2', source: 'linkedin', roleIds: ['r1'], keywords: 'business analyst', place: { kind: 'country', code: 'CY' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: '106774002', feed: null },

@@ -99,9 +99,10 @@ export function TopBar({ state, onChange, onAgent }: { state: AppState; onChange
 function SourceChip({ result, probe, run }: { result: SourceResult; probe?: SourceProbe; run: (action: () => Promise<unknown>) => unknown }) {
   const probeNewer = !!probe && (!result.checkedAt || probe.at > result.checkedAt);
   const probing = probeNewer && probe.ok === null;
+  const warning = result.warning ?? (result.blocked && 'сбор не закончен');
   const failed = probeNewer ? probe.ok === false : !!result.error;
   const reason = probeNewer ? probe.detail : result.error;
-  const text = probing ? 'проверяю…' : failed ? (probeNewer ? 'нет доступа' : 'ошибка') : `+${result.newCount}${result.copies > 0 ? ` (копий ${result.copies})` : ''}${result.warning ? ` · ${result.warning}` : ''}`;
+  const text = probing ? 'проверяю…' : failed ? (probeNewer ? 'нет доступа' : 'ошибка') : `+${result.newCount}${result.copies > 0 ? ` (копий ${result.copies})` : ''}${warning ? ` · ${warning}` : ''}`;
   const hint = [probe?.ok ? `${probe.detail} · ${new Date(probe.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : null, result.titleDropped ? `отсеяно по названию: ${result.titleDropped}` : null]
     .filter(Boolean)
     .join(' · ');
@@ -113,7 +114,7 @@ function SourceChip({ result, probe, run }: { result: SourceResult; probe?: Sour
     );
   }
   return (
-    <span className={failed || (!probing && result.warning) ? 'source problem' : 'source'} title={failed ? (reason ?? undefined) : hint || undefined}>
+    <span className={failed || (!probing && warning) ? 'source problem' : 'source'} title={failed ? (reason ?? undefined) : hint || undefined}>
       {result.name}: {text}
     </span>
   );

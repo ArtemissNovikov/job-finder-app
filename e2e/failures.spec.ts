@@ -5,7 +5,7 @@ import type { AppState, HirifyStatus } from '../src/shared/types.ts';
 import { sanitizeFilters } from '../src/shared/filters.ts';
 import type { OnboardingView } from '../src/shared/setup.ts';
 import { E2E_EMPTY_PORT } from './data.ts';
-import { meeting, row, withList, withState } from './fixtures.ts';
+import { briefOf, meeting, row, withList, withState } from './fixtures.ts';
 
 const REJECTED = 'ключ hirify не подошёл: отказ (unauthorized)';
 const OFFLINE = 'hirify не отвечает — проверьте интернет или повторите позже';
@@ -79,7 +79,7 @@ test('08 ON-04, IR-02: файл больше предела — сказано, 
   await page.locator('.chat').getByRole('button', { name: '✕' }).first().click();
 
   await withList(page, [row(1, { status: 'screen' })], 'inbox', { interviews: [meeting(1, '2026-12-01T10:00:00.000Z')] });
-  await page.route('**/api/vacancies/1/reviews', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/vacancies/1/reviews', (route) => route.fulfill({ json: [briefOf(1, { state: 'none', fileName: null, diarized: false })] }));
   await page.reload();
   await page.locator('tr', { hasText: 'Вакансия 1' }).locator('td').first().click();
   const past = page.locator('.interview-box.past');

@@ -8,7 +8,7 @@ import { LANGUAGE_LABEL } from '../shared/conditions.ts';
 import { GRADES, GRADE_LABEL } from '../shared/role.ts';
 import { FILTER_SOURCES, SOURCE_LABEL } from '../shared/filters.ts';
 import type { FilterSource } from '../shared/filters.ts';
-import { FoundInFile, SECOND_CLICK_MS } from './common.tsx';
+import { FoundInFile, useOnce } from './common.tsx';
 import { MAP_SECTIONS, MARK_LABEL, STEP_BUTTON, STEP_HINT, STEP_TITLE, WELCOME, hasAgent } from '../shared/setup.ts';
 import type { FilterRow, OnbStep, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import type { AgentProposal, ChatMessage } from '../shared/types.ts';
@@ -63,11 +63,8 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     }
   }, [load]);
 
-  const closedAt = useRef(-SECOND_CLICK_MS);
-  const close = (step: OnbStep) => {
-    if (performance.now() - closedAt.current < SECOND_CLICK_MS) return;
-    void act(() => api.onbClose(step)).then(() => (closedAt.current = performance.now()));
-  };
+  const [, once] = useOnce();
+  const close = (step: OnbStep) => once(() => act(() => api.onbClose(step)));
 
   if (!view) return <main className="onb-loading">{silent ? <p className="warn-text">{silent}</p> : <p className="muted">Загрузка…</p>}</main>;
   const step = view.openStep;
@@ -405,6 +402,7 @@ function RequirementsObject({ view }: { view: OnboardingView }) {
 
 function ConditionsObject({ view, busy, act }: { view: OnboardingView; busy: boolean; act: Act }) {
   const { conditions } = view;
+  const [, once] = useOnce();
   return (
     <div className="onb-conditions">
       <p>
@@ -418,7 +416,7 @@ function ConditionsObject({ view, busy, act }: { view: OnboardingView; busy: boo
       <div className="onb-hint">
         <b>Страны.</b> {COUNTRIES_RULE}
       </div>
-      <CountryListsView lists={conditions} busy={busy} onAct={(a) => act(() => api.onbCountry(a))} />
+      <CountryListsView lists={conditions} busy={busy} onAct={(a) => once(() => act(() => api.onbCountry(a)))} />
     </div>
   );
 }
@@ -565,6 +563,7 @@ function SourcesObject({ view, busy, act }: { view: OnboardingView; busy: boolea
 }
 
 function FilterLine({ row, busy, act, folded }: { row: FilterRow; busy: boolean; act: Act; folded?: boolean }) {
+  const [, once] = useOnce();
   const n = row.state === 'checking' ? null : row.numbers;
   const cell = (value: number | undefined) => (value === undefined ? '—' : value);
   const bang = row.state === 'checking' ? null : (row.reset ?? row.mismatch ?? (folded ? null : row.noRole));
@@ -596,11 +595,11 @@ function FilterLine({ row, busy, act, folded }: { row: FilterRow; busy: boolean;
         )}
         {bang && <span className="warn-text small">{bang}</span>}
         {row.state === 'approved' ? (
-          <button type="button" className="onb-ok" disabled={busy} title="Нажмите, чтобы вернуть в работу" onClick={() => act(() => api.onbApprove(row.filter.id, false))}>
+          <button type="button" className="onb-ok" disabled={busy} title="Нажмите, чтобы вернуть в работу" onClick={() => once(() => act(() => api.onbApprove(row.filter.id, false)))}>
             ✓ Подходит
           </button>
         ) : row.state === 'checked' ? (
-          <button type="button" disabled={busy} onClick={() => act(() => api.onbApprove(row.filter.id, true))}>
+          <button type="button" disabled={busy} onClick={() => once(() => act(() => api.onbApprove(row.filter.id, true)))}>
             Подходит
           </button>
         ) : (
@@ -612,7 +611,7 @@ function FilterLine({ row, busy, act, folded }: { row: FilterRow; busy: boolean;
           disabled={busy}
           title={row.filter.source === 'hirify' ? 'Удалить поиск в hirify' : 'Удалить фильтр'}
           aria-label={`Удалить фильтр «${row.title}»`}
-          onClick={() => act(() => api.onbRemoveFilter(row.filter.id))}
+          onClick={() => once(() => act(() => api.onbRemoveFilter(row.filter.id)))}
         >
           ✕
         </button>

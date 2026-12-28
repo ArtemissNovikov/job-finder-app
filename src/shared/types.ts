@@ -396,8 +396,11 @@ export interface AppState {
   setupPassed: boolean;
 }
 
-export const linkedinNow = ({ linkedin, check }: AppState): LinkedinState =>
-  linkedin === 'idle' ? (check.sources.find((s) => s.sourceId === 'linkedin')?.blocked ?? 'idle') : linkedin;
+export function linkedinNow({ linkedin, check, settings }: AppState): LinkedinState {
+  if (linkedin !== 'idle') return linkedin;
+  const blocked = check.sources.find((s) => s.sourceId === 'linkedin')?.blocked ?? 'idle';
+  return blocked === 'needs_login' && settings.linkedinLoggedIn ? 'idle' : blocked;
+}
 
 export interface Settings {
   autoContinue: boolean;

@@ -1,11 +1,17 @@
 // Сбор LinkedIn: сколько страниц открыто, в каком порядке, с какими паузами и когда сбор останавливается.
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TitleScreen } from '../src/server/analysis/title-screen.ts';
 import * as repo from '../src/server/repo.ts';
 import { DEFAULT_ROLE } from '../src/shared/role.ts';
 import type { Role } from '../src/shared/role.ts';
+import { linkedinNow } from '../src/shared/types.ts';
+import type { AppState } from '../src/shared/types.ts';
 import { CHALLENGE, LOGIN, LOGIN_FORM, card, cards, filter, world } from './fake-linkedin.ts';
+import { serverOf } from './support.ts';
 
 const onePage = (count: number) => ({ search: ({ page }: { page: number }) => (page ? [] : cards(1, count)) });
 const endless = { search: ({ page }: { page: number }) => cards(page * 25 + 1, 25) };
@@ -150,6 +156,41 @@ test('ER-LI-01: окно входа закрыто без входа — вхо�
   at = 'https://www.linkedin.com/feed/';
   await open();
   assert.deepEqual([repo.getSettings(w.db).linkedinLoggedIn, started, w.source.state()], [true, 1, 'idle']);
+});
+
+test('08 UX-23: вошли, пока hirify ещё собирает, — сбор LinkedIn идёт сам, «нужен вход» не возвращается', async (t) => {
+  let at: string | null = LOGIN;
+  const w = world(t, { ...onePage(3), redirect: () => at });
+  repo.updateSettings(w.db, { enabledSources: ['hirify', 'linkedin'], onboarding: { ...repo.getSettings(w.db).onboarding, done: true } });
+  let finish: () => void = () => assert.fail('hirify не спросили');
+  const hirify = { id: 'hirify', name: 'hirify', fetch: () => new Promise<[]>((resolve) => (finish = () => resolve([]))) };
+  const dir = mkdtempSync(join(tmpdir(), 'jf-login-'));
+  const app = serverOf(w.db, dir, dir, [hirify, w.source]);
+  const state = async () => (await app.inject('/api/state')).json<AppState>();
+  const until = (what: string, ready: (now: AppState) => boolean) =>
+    w.run((async () => {
+      for (let i = 0; i < 300; i++) {
+        if (ready(await state())) return;
+        await new Promise((r) => setImmediate(r));
+      }
+      assert.fail(`не дождались: ${what}`);
+    })());
+  try {
+    await app.inject({ method: 'POST', url: '/api/check' });
+    await until('LinkedIn просит вход', (now) => linkedinNow(now) === 'needs_login');
+    at = null;
+    await app.inject({ method: 'POST', url: '/api/sources/linkedin/login' });
+    await until('LinkedIn собран', (now) => now.linkedin === 'idle' && w.jobs().length === 3);
+    assert.equal((await state()).check.running, true, 'hirify ещё собирает');
+    assert.equal((await app.inject({ method: 'POST', url: '/api/check' })).statusCode, 409);
+    finish();
+    await until('проверка кончилась', (now) => !now.check.running);
+    const now = await state();
+    assert.equal(linkedinNow(now), 'idle');
+    assert.deepEqual(now.check.sources.filter((s) => s.sourceId === 'linkedin').map((s) => [s.newCount, s.blocked]), [[3, undefined]]);
+  } finally {
+    await app.close();
+  }
 });
 
 test('PF-01: у вакансий LinkedIn включён дешёвый отсев', (t) => {

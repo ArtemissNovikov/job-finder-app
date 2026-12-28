@@ -164,18 +164,25 @@ export function useLoaded<T>(what: string, load: () => Promise<T>, version: stri
   return { data, setData, failed, reload };
 }
 
-export const SECOND_CLICK_MS = 600;
+const SECOND_CLICK_MS = 600;
+const SAME_SPOT_PX = 10;
+const clicked = { x: 0, y: 0 };
+const done = { x: 0, y: 0, at: -SECOND_CLICK_MS };
+window.addEventListener('click', (e) => Object.assign(clicked, { x: e.clientX, y: e.clientY }), true);
+const isSecondClick = () => performance.now() - done.at < SECOND_CLICK_MS && Math.hypot(clicked.x - done.x, clicked.y - done.y) < SAME_SPOT_PX;
 
 export function useOnce(): [boolean, (action: () => Promise<unknown>) => Promise<void>] {
   const running = useRef(false);
   const [busy, setBusy] = useState(false);
   const once = async (action: () => Promise<unknown>) => {
-    if (running.current) return;
+    if (running.current || isSecondClick()) return;
+    const spot = { ...clicked };
     running.current = true;
     setBusy(true);
     try {
       await action();
     } finally {
+      Object.assign(done, spot, { at: performance.now() });
       running.current = false;
       setBusy(false);
     }

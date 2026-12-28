@@ -1,7 +1,11 @@
 // Первичная настройка по шагам (22, разделы 4–5; 25 UC-01…UC-19): пустой профиль проходит шесть шагов до «Входящих».
 // Сервер — e2e/server-empty.ts: подставной агент и источники макета. Один тест: шаги идут подряд на одном профиле.
 import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { sanitizeFilters } from '../src/shared/filters.ts';
+import type { FilterRow, OnboardingView } from '../src/shared/setup.ts';
 import { E2E_EMPTY_PORT } from './data.ts';
+import { caughtUp } from './fixtures.ts';
 
 test.use({ baseURL: `http://127.0.0.1:${E2E_EMPTY_PORT}` });
 
@@ -21,6 +25,76 @@ test('NFR-41: настройка — приложение пропало и ве
   await expect(error).toContainText('приложение не отвечает');
   await page.unroute('**/api/onboarding');
   await expect(error).toHaveCount(0);
+});
+
+/** Шаг настройки с подставленным содержимым; часы стоят — второй щелчок приходит сразу после ответа. */
+async function atStep(page: Page, step: OnboardingView['openStep'], content: (view: OnboardingView) => Partial<OnboardingView>) {
+  await page.route('**/api/onboarding', async (route) => {
+    const response = await route.fetch();
+    const view: OnboardingView = await response.json();
+    const steps = view.steps.map((s) => ({ ...s, available: true, closed: s.id !== step }));
+    await route.fulfill({ response, json: { ...view, openStep: step, far: step, steps, ...content(view) } });
+  });
+  await page.clock.install();
+  await page.goto('/');
+  await expect(page.locator('.onb-object')).toBeVisible();
+  await page.clock.pauseAt(Date.now() + 60_000);
+}
+
+test('UX-26: второй щелчок не снимает «Подходит» и не удаляет следующий фильтр', async ({ page }) => {
+  let filters: FilterRow[] = sanitizeFilters(['один', 'два', 'три'].map((keywords) => ({ id: keywords, source: 'linkedin', roleIds: ['r1'], keywords, place: { kind: 'anywhere' }, geoId: '1' }))).map((filter) => ({
+    filter, title: `поиск ${filter.keywords}`, state: 'checked', numbers: null, reset: null, mismatch: null, noRole: null, blocked: null, error: null,
+  }));
+  const asked: string[] = [];
+  await page.route('**/api/onboarding/filters/**', (route) => {
+    const [id, approve] = decodeURIComponent(new URL(route.request().url()).pathname).split('/').slice(4);
+    const approved = approve ? route.request().postDataJSON().approved === true : null;
+    asked.push(`${approved === null ? 'удалить' : approved ? 'подходит' : 'снять'} ${id}`);
+    filters = approved === null ? filters.filter((f) => f.filter.id !== id) : filters.map((f) => (f.filter.id === id ? { ...f, state: approved ? 'approved' : 'checked' } : f));
+    return route.fulfill({ json: {} });
+  });
+  await atStep(page, 'sources', () => ({ filters }));
+  const line = (title: string) => page.locator('.onb-filters tr', { hasText: `поиск ${title}` });
+  const fits = line('два').getByRole('button', { name: /Подходит/ });
+  await fits.click();
+  await expect(fits).toHaveText('✓ Подходит');
+  await fits.click();
+  await line('три').getByRole('button', { name: /Подходит/ }).click();
+  await expect(line('три')).toContainText('✓ Подходит');
+  expect(asked).toEqual(['подходит два', 'подходит три']);
+  await expect(line('два')).toContainText('✓ Подходит');
+
+  asked.length = 0;
+  const remove = page.locator('.onb-filters').getByRole('button', { name: /^Удалить фильтр/ });
+  await remove.first().click();
+  await expect(remove).toHaveCount(2);
+  await remove.first().click();
+  await caughtUp(page);
+  expect(asked).toEqual(['удалить один']);
+  await page.clock.runFor(700);
+  await remove.first().click();
+  await expect(remove).toHaveCount(1);
+  expect(asked).toEqual(['удалить один', 'удалить два']);
+});
+
+test('UX-26: второй щелчок не убирает следующую страну', async ({ page }) => {
+  let anyFormat = ['RS', 'ES', 'IT'];
+  let asked = 0;
+  await page.route('**/api/onboarding/countries', (route) => {
+    asked++;
+    anyFormat = anyFormat.filter((code) => code !== route.request().postDataJSON().country);
+    return route.fulfill({ json: {} });
+  });
+  await atStep(page, 'conditions', (view) => ({ conditions: { ...view.conditions, anyFormat } }));
+  const remove = page.getByRole('button', { name: /^Убрать / });
+  await expect(remove).toHaveCount(3);
+  const box = await remove.first().boundingBox();
+  const click = () => page.mouse.click((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2);
+  await click();
+  await expect(remove).toHaveCount(2);
+  await click();
+  await caughtUp(page);
+  expect(asked).toBe(1);
 });
 
 test('25: пустой профиль проходит настройку — резюме, роль, опыт, условия, источники — и попадает во «Входящие»', async ({ page }) => {

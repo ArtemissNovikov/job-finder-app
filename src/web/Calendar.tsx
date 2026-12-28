@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { Interview, Settings } from '../shared/types.ts';
 import { interviewTitle, stageLabel } from '../shared/types.ts';
 import { TIME_ZONES, dayMonthRu, dayTimeRu, hhmm, zoneLabel, zonedParts, zonedToUtc } from '../shared/time.ts';
 import { oneOf } from '../shared/read.ts';
 import { api } from './api.ts';
+import { useLoaded, useOnce } from './common.tsx';
 import type { ToastData } from './common.tsx';
 
 const DAY_MS = 86_400_000;
@@ -136,7 +137,7 @@ interface CalendarProps {
 export function CalendarView({ settings, version, onOpen, onReschedule, onToast, onChanged }: CalendarProps) {
   const tz = settings.timeZone;
   const [shift, setShift] = useState(0);
-  const [data, setData] = useState<{ interviews: Interview[]; next: Interview[]; pending: Interview[] } | null>(null);
+  const { data, failed, reload } = useLoaded('Календарь', api.interviews, version);
   const [picked, setPicked] = useState<Map<string, Slot>>(new Map());
   const [targetTz, setTargetTz] = useState('Europe/Belgrade');
   const [lang, setLang] = useState<'en' | 'ru'>('en');
@@ -145,18 +146,6 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
 
   const now = new Date();
   const days = useMemo(() => weekOf(now, tz, shift), [tz, shift, now.toDateString()]);
-
-  const load = () =>
-    api.interviews().then(
-      (d) => {
-        setData(d);
-        setError(null);
-      },
-      (e) => setError(String(e)),
-    );
-  useEffect(() => {
-    void load();
-  }, [version]);
 
   const all = data?.interviews ?? [];
   const weekStart = days[0].start.getTime();
@@ -178,17 +167,19 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
     setCopied(true);
   };
 
+  const [, once] = useOnce();
   const outcome = async (i: Interview, value: 'next' | 'declined') => {
+    setError(null);
     try {
       await api.interviewOutcome(i.id, value);
       onChanged();
-      void load();
+      reload();
       onToast({
         text: value === 'declined' ? `${i.company ?? i.title}: отказ` : `${i.company ?? i.title}: интервью прошло`,
         undo: async () => {
           await api.undoInterviewOutcome(i.id);
           onChanged();
-          void load();
+          reload();
         },
       });
     } catch (e) {
@@ -222,6 +213,7 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
           <span className="spacer" />
           <span className="muted small">время — {zoneLabel(tz)}</span>
         </div>
+        {failed}
         {error && <p className="warn-text small">{error}</p>}
         <div className="week">
           <div className="week-hours">
@@ -323,8 +315,8 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
                 </div>
                 <div className="muted small">{dayTimeRu(new Date(i.startsAt), tz)}</div>
                 <div className="row-gap">
-                  <button onClick={() => outcome(i, 'next')}>Дальше</button>
-                  <button onClick={() => outcome(i, 'declined')}>Отказ</button>
+                  <button onClick={() => once(() => outcome(i, 'next'))}>Дальше</button>
+                  <button onClick={() => once(() => outcome(i, 'declined'))}>Отказ</button>
                   <button onClick={() => onReschedule(i.vacancyId)}>Перенесли</button>
                 </div>
               </div>
@@ -354,7 +346,7 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
                     'ссылки нет'
                   )}
                 </div>
-                <CalendarActions interview={i} onChanged={() => (load(), onChanged())} />
+                <CalendarActions interview={i} onChanged={() => (reload(), onChanged())} />
               </div>
             );
           })}

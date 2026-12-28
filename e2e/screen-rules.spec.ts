@@ -1,10 +1,11 @@
 // Правила экрана: данные подставлены ответом сервера, смотрим на то, что видит человек.
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import type { Filter } from '../src/shared/filters.ts';
 import type { ResumeDoc, ResumeView } from '../src/shared/resume.ts';
+import type { ReviewView } from '../src/shared/review.ts';
 import type { AppState, ApplicationRow, Reason, TitleDroppedRow, VacancyFacts, VacancyRow, VacancyStatus } from '../src/shared/types.ts';
-import { meeting, row, tab, withList, withState } from './fixtures.ts';
+import { briefOf, caughtUp, meeting, peopleOf, row, tab, withList, withState } from './fixtures.ts';
 
 const titles = (page: Page) => page.locator('tr.row .row-title');
 
@@ -14,6 +15,179 @@ test('UX-20: после «Пропустить» открывается след
   await page.locator('tr', { hasText: 'Вакансия 2' }).click();
   await page.locator('.card-actions').getByRole('button', { name: 'Пропустить' }).click();
   await expect(page.locator('.card h2')).toContainText('Вакансия 4');
+});
+
+/** Часы стоят: второй щелчок приходит сразу после ответа, как бы медленно ни работал компьютер. */
+async function stopClock(page: Page): Promise<void> {
+  await page.clock.install();
+  await page.goto('/');
+  await page.clock.pauseAt(Date.now() + 60_000);
+}
+
+test('UX-26: второй щелчок после быстрого ответа не добавляет найденный контакт ещё раз; соседняя кнопка срабатывает сразу', async ({ page }) => {
+  await withList(page, [row(1, { status: 'applied' })]);
+  await page.route('**/people', (r) => r.fulfill({ json: peopleOf() }));
+  await page.route('**/apply-check', (r) => r.fulfill({ json: [] }));
+  const added: string[] = [];
+  await page.route('**/contacts', (r) => (added.push(String(r.request().postDataJSON().value)), r.fulfill({ json: { event: 1 } })));
+  await stopClock(page);
+  await page.locator('tr', { hasText: 'Вакансия 1' }).click();
+  const add = (name: string) => page.getByRole('button', { name: `Написал — добавить: ${name}` });
+  await add('Telegram').click();
+  await expect(page.locator('.toast')).toContainText('@demo_found');
+  await add('Telegram').click();
+  await add('почта').click();
+  await expect(page.locator('.toast')).toContainText('demo@example.com');
+  expect(added).toEqual(['@demo_found', 'demo@example.com']);
+});
+
+test('UX-26: второй щелчок не решает следующее в списке — ни «Как прошло?», ни «Всё-таки проверить»', async ({ page }) => {
+  const dropped = (title: string): TitleDroppedRow => ({ sourceId: 'linkedin', externalId: title, title, company: null, url: null, decision: 'drop_grade', role: null, grade: null, decidedAt: '2026-12-01T10:00:00Z' });
+  let titles = ['Первая', 'Вторая'];
+  const asked: string[] = [];
+  await page.route('**/api/title-dropped', (r) => r.fulfill({ json: titles.map(dropped) }));
+  await page.route('**/api/title-dropped/restore', (r) => {
+    const title = String(r.request().postDataJSON().externalId);
+    asked.push(title);
+    titles = titles.filter((t) => t !== title);
+    return r.fulfill({ json: { ok: true } });
+  });
+  let pending = [meeting(1, '2026-12-01T10:00:00Z'), meeting(2, '2026-12-02T10:00:00Z')];
+  await page.route('**/api/interviews', (r) => r.fulfill({ json: { interviews: [], next: [], pending } }));
+  await page.route('**/api/interviews/*/outcome', (r) => {
+    const id = Number(r.request().url().split('/').at(-2));
+    asked.push(`отказ ${id}`);
+    pending = pending.filter((i) => i.id !== id);
+    return r.fulfill({ json: { ok: true } });
+  });
+  await stopClock(page);
+  await tab(page, /^Отсеянные/);
+  await page.getByText(/^По названию/).click();
+  const check = page.getByRole('button', { name: 'Всё-таки проверить' });
+  await check.first().click();
+  await expect(check).toHaveCount(1);
+  await check.click();
+  await caughtUp(page);
+  expect(asked).toEqual(['Первая']);
+  await tab(page, /^Календарь/);
+  const declined = page.locator('.side-box.pending').getByRole('button', { name: 'Отказ' });
+  await declined.first().click();
+  await expect(declined).toHaveCount(1);
+  await declined.click();
+  await caughtUp(page);
+  expect(asked).toEqual(['Первая', 'отказ 1']);
+  await page.clock.runFor(700);
+  await declined.click();
+  await expect(declined).toHaveCount(0);
+  expect(asked).toEqual(['Первая', 'отказ 1', 'отказ 2']);
+});
+
+const REFUSED = 'разбор уже идёт';
+const ready: ReviewView = { interviewId: 7, state: 'ready', message: null, fileName: 'созвон.txt', diarized: true, speakers: [{ name: 'Анна', turns: 1 }, { name: 'Борис', turns: 1 }], me: 'Анна', hasAnalysis: true, questions: 0, weak: 0, analysis: { summary: 'Итог разговора', questions: [], mismatches: [], learned: [], nextSteps: [], proposals: [] }, turns: [], durationSec: null, myShare: null };
+
+test('UX-26: разбор интервью — отказ остаётся на экране, когда разбор перечитан, до следующего действия', async ({ page }) => {
+  const { analysis: _, turns: __, durationSec: ___, myShare: ____, ...brief } = ready;
+  await withList(page, [row(1, { status: 'screen' })], 'inbox', { interviews: [meeting(7, '2026-12-01T10:00:00Z')] });
+  await page.route('**/api/vacancies/*/reviews', (r) => r.fulfill({ json: [brief] }));
+  await page.route('**/api/interviews/7/review', (r) => r.fulfill({ json: ready }));
+  const refuse = (r: Route) => r.fulfill({ status: 409, json: { error: REFUSED } });
+  await page.route('**/api/interviews/7/review/*', refuse);
+  await page.goto('/');
+  await page.locator('tr', { hasText: 'Вакансия 1' }).click();
+  await page.getByRole('button', { name: 'Открыть разбор' }).click();
+  await expect(page.getByText('Итог разговора')).toBeVisible();
+  const error = page.locator('.review-head .warn-text');
+  for (const act of [() => page.getByRole('button', { name: 'Разобрать заново' }).click(), () => page.locator('.review-head select').selectOption('Борис')]) {
+    const reread = page.waitForResponse((r) => r.url().endsWith('/api/interviews/7/review'));
+    await act();
+    await reread;
+    await caughtUp(page);
+    await expect(error).toHaveText(REFUSED);
+  }
+  await page.unroute('**/api/interviews/7/review/*', refuse);
+  await page.route('**/api/interviews/7/review/*', (r) => r.fulfill({ json: brief }));
+  await page.getByRole('button', { name: 'Разобрать заново' }).click();
+  await expect(error).toHaveCount(0);
+});
+
+test('UX-26: календарь — «Как прошло?» не записалось: ошибка переживает фоновую перезагрузку', async ({ page }) => {
+  let inbox = 1;
+  await withState(page, (state) => ({ counts: { ...state.counts, inbox } }));
+  await page.route('**/api/interviews', (r) => r.fulfill({ json: { interviews: [], next: [], pending: [meeting(1, '2026-12-01T10:00:00Z')] } }));
+  await page.route('**/api/interviews/*/outcome', (r) => r.fulfill({ status: 500, json: { error: 'диск занят' } }));
+  await page.goto('/');
+  await tab(page, /^Календарь/);
+  await page.getByRole('button', { name: 'Отказ' }).click();
+  const error = page.locator('.calendar .warn-text');
+  await expect(error).toHaveText('диск занят');
+  const reread = page.waitForResponse((r) => r.url().endsWith('/api/interviews'));
+  inbox++;
+  await reread;
+  await caughtUp(page);
+  await expect(error).toHaveText('диск занят');
+});
+
+test('NFR-41: вставленный транскрипт стирается только после загрузки', async ({ page }) => {
+  await withList(page, [row(1, { status: 'screen' })], 'inbox', { interviews: [meeting(7, '2026-12-01T10:00:00Z')] });
+  let state: 'none' | 'loaded' = 'none';
+  await page.route('**/api/vacancies/*/reviews', (r) => r.fulfill({ json: [briefOf(7, { state })] }));
+  let answer = () => {};
+  let refused = true;
+  await page.route('**/api/interviews/7/transcript', async (r) => {
+    await new Promise<void>((go) => (answer = go));
+    if (refused) return r.fulfill({ status: 413, json: { error: 'файл или текст слишком большой' } });
+    state = 'loaded';
+    return r.fulfill({ json: briefOf(7) });
+  });
+  await page.goto('/');
+  await page.locator('tr', { hasText: 'Вакансия 1' }).click();
+  await page.getByRole('button', { name: 'или вставить текст' }).click();
+  const field = page.locator('.transcript-paste textarea');
+  const load = async () => {
+    const sent = page.waitForRequest('**/api/interviews/7/transcript');
+    await page.getByRole('button', { name: 'Загрузить', exact: true }).click();
+    await sent;
+    await expect(field).toHaveValue('Анна: добрый день');
+    answer();
+  };
+  await field.fill('Анна: добрый день');
+  await load();
+  await expect(page.locator('.interview-box')).toContainText('слишком большой');
+  await expect(field).toHaveValue('Анна: добрый день');
+  refused = false;
+  await load();
+  await expect(field).toHaveCount(0);
+});
+
+test('NFR-41, UX-27: новое интервью записано, а транскрипт — нет: он загружается ещё раз без вставки; разборы не ответили — «транскрипта нет» не пишется', async ({ page }) => {
+  const interviews = [meeting(7, '2026-12-01T10:00:00Z')];
+  await withList(page, [row(1, { status: 'screen' })], 'inbox', { interviews });
+  await page.route('**/api/vacancies/*/reviews', (r) => (interviews.length > 1 ? r.fulfill({ status: 409, json: { error: 'база занята' } }) : r.fulfill({ json: [briefOf(7)] })));
+  await page.route('**/api/vacancies/1/interviews/past', (r) => (interviews.push(meeting(8, '2026-12-05T10:00:00Z', { stage: 'tech' })), r.fulfill({ json: { interviewId: 8 } })));
+  const sent: string[] = [];
+  await page.route('**/api/interviews/8/transcript', (r) => {
+    sent.push(String(r.request().postDataJSON().text));
+    return sent.length > 1 ? r.fulfill({ json: briefOf(8) }) : r.fulfill({ status: 500, json: { error: 'диск занят' } });
+  });
+  await page.goto('/');
+  await page.locator('tr', { hasText: 'Вакансия 1' }).click();
+  await expect(page.getByText('созвон.txt')).toBeVisible();
+  await page.getByRole('button', { name: /интервью, которого здесь нет/ }).click();
+  const form = page.locator('.interview-box.unrecorded');
+  await form.locator('input[type=date]').fill('2026-12-05');
+  await form.getByRole('button', { name: 'или вставить текст' }).click();
+  await form.locator('textarea').fill('Анна: добрый день');
+  await form.getByRole('button', { name: 'Загрузить', exact: true }).click();
+  await form.getByRole('button', { name: 'Записать и разобрать' }).click();
+  const section = page.locator('.card-interviews');
+  await expect(section).toContainText('Интервью записано, но транскрипт не загружен: диск занят');
+  await expect(section.locator('.interview-box')).toHaveCount(2);
+  await expect(section.locator('.load-failed')).toBeVisible();
+  await expect(section.getByText('транскрипта нет')).toHaveCount(0);
+  await expect(section.getByText('созвон.txt')).toBeVisible();
+  await section.getByRole('button', { name: 'Загрузить ещё раз' }).click();
+  await expect(section).not.toContainText('транскрипт не загружен');
+  expect(sent).toEqual(['Анна: добрый день', 'Анна: добрый день']);
 });
 
 test('BR-06: отказ обоих видов — в «По условию»; «Отметить все просмотренными» есть только у этой группы', async ({ page }) => {

@@ -6,6 +6,7 @@ import { undoStatus } from '../src/server/applications.ts';
 import { buildApp } from '../src/server/app.ts';
 import type { Db } from '../src/server/db.ts';
 import * as repo from '../src/server/repo.ts';
+import type { SourceModule } from '../src/server/sources/types.ts';
 import { Worker } from '../src/server/worker.ts';
 import type { AgentApplied } from '../src/shared/types.ts';
 
@@ -22,12 +23,12 @@ export function undoLast(db: Db, vacancyId: number): void {
   undoStatus(db, vacancyId, repo.lastStatusEvent(db, vacancyId) ?? 0);
 }
 
-/** Приложение целиком, без сети: источников нет, анализ стоит. */
-export const serverOf = (db: Db, dir: string, sandboxDir: string) =>
+/** Приложение целиком, без сети: источники — только подставные, анализ стоит. */
+export const serverOf = (db: Db, dir: string, sandboxDir: string, sources: SourceModule[] = []) =>
   buildApp({
     db,
     worker: idleWorker(db),
-    sources: [],
+    sources,
     webDir: dir,
     proximityMapPath: join(dir, 'map.md'),
     stylePath: join(dir, 'style.md'),
