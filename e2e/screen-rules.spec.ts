@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import type { Filter } from '../src/shared/filters.ts';
 import type { ResumeDoc, ResumeView } from '../src/shared/resume.ts';
-import type { ApplicationRow, Reason, TitleDroppedRow, VacancyFacts, VacancyRow, VacancyStatus } from '../src/shared/types.ts';
+import type { AppState, ApplicationRow, Reason, TitleDroppedRow, VacancyFacts, VacancyRow, VacancyStatus } from '../src/shared/types.ts';
 import { meeting, row, tab, withList, withState } from './fixtures.ts';
 
 const titles = (page: Page) => page.locator('tr.row .row-title');
@@ -91,16 +91,22 @@ test('UX-25: добавить название к роли предлагает�
   await expect(page.locator('.title-suggest')).toHaveCount(0);
 });
 
-test('08: «Выключить» — с вопросом, в нём число анализируемых вакансий; «Нет» ничего не выключает', async ({ page }) => {
-  await withState(page, (state) => ({ queue: { ...state.queue, running: 3 } }));
+test('08: «Выключить» — с вопросом, в нём число анализируемых вакансий и что прервётся; «Нет» ничего не выключает', async ({ page }) => {
+  let now: AppState['tasks']['now'] = [];
+  await withState(page, (state) => ({ queue: { ...state.queue, running: 3 }, tasks: { ...state.tasks, now } }));
   const asked: string[] = [];
   let stopped = 0;
   await page.route('**/api/shutdown', (r) => (stopped++, r.fulfill({ json: { ok: true } })));
   page.once('dialog', (question) => (asked.push(question.message()), void question.dismiss()));
   await page.goto('/');
   await page.getByRole('button', { name: 'Выключить' }).click();
-  expect(asked.join()).toContain('Сейчас анализируется вакансий: 3');
+  await expect.poll(() => asked[0]).toContain('Сейчас анализируется вакансий: 3');
+  expect(asked[0]).not.toContain('Прервётся');
   expect(stopped).toBe(0);
+  now = ['message', 'resume', 'contacts', 'review', 'agent'];
+  page.once('dialog', (question) => (asked.push(question.message()), void question.dismiss()));
+  await page.getByRole('button', { name: 'Выключить' }).click();
+  await expect.poll(() => asked[1]).toContain('Прервётся: письмо, резюме, поиск контактов, разбор интервью, ответ агента');
   page.once('dialog', (question) => void question.accept());
   await page.getByRole('button', { name: 'Выключить' }).click();
   await expect.poll(() => stopped).toBe(1);

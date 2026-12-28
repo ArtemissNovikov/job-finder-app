@@ -92,6 +92,11 @@ export function ddmm(date: Date, tz: string): string {
   return `${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}`;
 }
 
+export function shortTime(at: Date, timeZone?: string): string {
+  const day = (date: Date) => date.toLocaleDateString('ru-RU', { timeZone });
+  return at.toLocaleString('ru-RU', { timeZone, ...(day(at) === day(new Date()) ? { hour: '2-digit', minute: '2-digit' } : { dateStyle: 'short', timeStyle: 'short' }) });
+}
+
 export function daysSince(iso: string, now = Date.now()): number {
   return Math.floor((now - Date.parse(iso)) / 86_400_000);
 }

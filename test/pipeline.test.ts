@@ -469,6 +469,18 @@ test('ADR 0004, 06 MR-08: разбор ответа Claude, проверка ц�
   assert.equal(reset?.getMinutes(), 45);
 });
 
+test('LM-02: недельный лимит — время сброса с днём недели; непонятный день — время неизвестно', () => {
+  const tuesday = new Date(2026, 11, 29, 10, 0);
+  const at = (text: string) => parseResetTime(`You've hit your weekly limit · ${text}`, tuesday)?.getTime();
+  assert.equal(at('resets Mon 12:00am'), new Date(2027, 0, 4).getTime());
+  assert.equal(at('resets Wednesday at 9am'), new Date(2026, 11, 30, 9).getTime());
+  assert.equal(at('resets Tue 3:45pm'), new Date(2026, 11, 29, 15, 45).getTime(), 'сегодня, ещё не прошло');
+  assert.equal(at('resets Tue 9am'), new Date(2027, 0, 5, 9).getTime(), 'сегодня уже прошло — через неделю');
+  assert.equal(at('resets 9am'), new Date(2026, 11, 30, 9).getTime(), 'без дня — завтра');
+  for (const text of ['resets Tue 9:59am', 'resets 9:59am', 'resets Tue 10am']) assert.equal(at(text), new Date(2026, 11, 29, 10, 5).getTime(), `${text}: часы спешат — спросить через пять минут, а не через неделю`);
+  for (const text of ['resets Xyz 9am', 'resets soon', 'resets Mon 25:00']) assert.equal(at(text), undefined, text);
+});
+
 test('миграция 17: четыре вердикта → три; уровни причин и оценка «стоп» — в новых словах (06 раздел 2)', () => {
   const db = openDb(':memory:');
   migrate(db, 16);

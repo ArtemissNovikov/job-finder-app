@@ -236,6 +236,9 @@ export interface FilterRow {
   error: string | null;
 }
 
+export const MAX_RESUME_MB = 15;
+export const MAX_TRANSCRIPT_MB = 8;
+
 export interface OnboardingView {
   passed: boolean;
   openStep: OnbStep;

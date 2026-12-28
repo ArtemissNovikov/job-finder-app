@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { AppState, LinkedinState, PauseReason, SourceProbe, SourceResult } from '../shared/types.ts';
 import { BLOCK_TEXT, linkedinNow } from '../shared/types.ts';
 import { Unanswered, api } from './api.ts';
-import { MOD, formatTime } from './common.tsx';
+import { MOD, formatTime, workNames } from './common.tsx';
 
 export function TopBar({ state, onChange, onAgent }: { state: AppState; onChange: () => Promise<void>; onAgent: () => void }) {
   const { check, queue, settings } = state;
@@ -20,12 +20,16 @@ export function TopBar({ state, onChange, onAgent }: { state: AppState; onChange
     setTypedCap((now) => (now === typedCap ? null : now));
   };
 
-  const shutdown = () => {
-    const running = queue.running > 0 ? `
-Сейчас анализируется вакансий: ${queue.running} — анализ продолжится при следующем запуске.` : '';
-    if (!window.confirm(`Выключить Job Finder?${running}
-Запустить снова — ярлыком на рабочем столе.`)) return;
-    void run(() =>
+  const shutdown = async () => {
+    const { queue: { running }, tasks } = await api.state().catch(() => state);
+    const lines = [
+      'Выключить Job Finder?',
+      running > 0 && `Сейчас анализируется вакансий: ${running} — анализ продолжится при следующем запуске.`,
+      tasks.now.length > 0 && `Прервётся: ${workNames(tasks.now)} — само не продолжится, после запуска можно повторить.`,
+      'Запустить снова — ярлыком на рабочем столе.',
+    ];
+    if (!window.confirm(lines.filter(Boolean).join('\n'))) return;
+    await run(() =>
       api.shutdown().catch((error: unknown) => {
         if (!(error instanceof Unanswered)) throw error;
       }),
@@ -140,9 +144,12 @@ function Tasks({ state }: { state: AppState }) {
   );
 }
 
-const PAUSE_TEXT: Record<PauseReason, (reset: string) => string> = {
-  limit: (reset) => `лимит исчерпан, ${reset}`,
-  cap: (reset) => `потолок за окно, ${reset}`,
+const resetText = (at: string | null) => (at ? `сбросится в ${formatTime(at)}` : 'время сброса неизвестно');
+const PAUSE_TEXT: Record<PauseReason, (at: string | null) => string> = {
+  limit: (at) => `лимит исчерпан, ${resetText(at)}`,
+  cap: (at) => `потолок за окно, ${resetText(at)}`,
+  offline: (at) => `Claude не отвечает — проверьте интернет${at ? `, следующая попытка в ${formatTime(at)}` : ''}`,
+  missing: () => 'Claude Code не найден: установите его, войдите командой «claude auth login», перезапустите приложение и нажмите «Продолжить»',
   login: () => 'войдите в Claude: команда «claude auth login» в терминале, затем «Продолжить»',
 };
 
@@ -150,10 +157,9 @@ function QueueStatus({ state }: { state: AppState }) {
   const { queue } = state;
   const waiting = queue.pending + queue.running;
   if (queue.pause) {
-    const reset = queue.pause.resetAt ? `сбросится в ${formatTime(queue.pause.resetAt)}` : 'время сброса неизвестно';
     return (
       <span className="status warn">
-        ожидают анализа: {waiting} · {PAUSE_TEXT[queue.pause.reason](reset)}
+        ожидают анализа: {waiting} · {PAUSE_TEXT[queue.pause.reason](queue.pause.resetAt)}
       </span>
     );
   }

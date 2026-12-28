@@ -13,10 +13,11 @@ import { getDesign } from '../resume-design.ts';
 import * as resume from '../resume.ts';
 import { styleOf } from '../../shared/resume-style.ts';
 import { roleForAgent } from '../../shared/role.ts';
+import { shortTime } from '../../shared/time.ts';
 import type { Conversation } from '../../shared/types.ts';
 import type { AgentDeps } from './action.ts';
 import { applicationsContext, filterPlacesContext, filtersContext, hirifyContext, nextStoryCode, nowContext, regionsContext, vacancyContext } from './contexts.ts';
-import { getConversation, isInterrupted, readAnswer, renderConversation, resetTime, whileAnswering } from './conversation.ts';
+import { getConversation, isInterrupted, readAnswer, renderConversation, whileAnswering } from './conversation.ts';
 import { INSTRUCTIONS, schemaFor } from './prompt.ts';
 import { agreedTo, confirmProposals, handleActions } from './proposals.ts';
 import { GENERAL } from './registry.ts';
@@ -44,7 +45,7 @@ async function answer(deps: AgentDeps, vacancyId: number | null, convId: number)
   const { db } = deps;
   const pause = repo.getWorkerState(db).pause;
   if (pause?.reason === 'limit' && (!pause.resetAt || Date.parse(pause.resetAt) > Date.now())) {
-    const when = pause.resetAt ? `сбросится в ${resetTime(new Date(pause.resetAt))}` : 'время сброса неизвестно';
+    const when = pause.resetAt ? `сбросится в ${shortTime(new Date(pause.resetAt))}` : 'время сброса неизвестно';
     const message = `Лимит подписки исчерпан, ${when}. Реплика сохранена — отправьте её снова после сброса.`;
     repo.addMessage(db, convId, 'app', message);
     return { kind: 'limit', message, conversation: getConversation(db, vacancyId) };
@@ -100,7 +101,7 @@ async function answer(deps: AgentDeps, vacancyId: number | null, convId: number)
   });
   const read = run.kind === 'ok' ? readStructured(run.stdout) : run;
   if (read.kind === 'limit') {
-    const message = `Лимит подписки исчерпан${read.resetAt ? `, сбросится в ${resetTime(read.resetAt)}` : ''}. Реплика сохранена — отправьте её снова после сброса.`;
+    const message = `Лимит подписки исчерпан${read.resetAt ? `, сбросится в ${shortTime(read.resetAt)}` : ''}. Реплика сохранена — отправьте её снова после сброса.`;
     repo.addMessage(db, convId, 'app', message);
     return { kind: 'limit', message, conversation: getConversation(db, vacancyId) };
   }

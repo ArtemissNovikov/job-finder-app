@@ -2,6 +2,7 @@ import { extractConditionsBlock, withConditions } from '../../shared/conditions.
 import { isRecord, listOf, numberOrNull, oneOf, orNull, readable, record, text } from '../../shared/read.ts';
 import { withRole } from '../../shared/role.ts';
 import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -137,19 +138,27 @@ function failureOf(text: string): CallFailure | null {
   return OFFLINE_PATTERN.test(text) ? { kind: 'offline', message: text } : null;
 }
 
-// Формат времени сброса в ответах -p не подтверждён: читается вид «resets 3:45pm».
+const CLOCK_SKEW_MS = 60 * 60 * 1000;
+const ASK_AGAIN_MS = 5 * 60 * 1000;
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+// Формат времени сброса в ответах -p не подтверждён: читаются виды «resets 3:45pm» и «resets Mon 12:00am».
 export function parseResetTime(message: string, now = new Date()): Date | null {
-  const match = message.match(/resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  const match = message.match(/resets?\s+(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*,?\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
   if (!match) return null;
-  let hours = Number(match[1]);
-  const minutes = Number(match[2] ?? 0);
-  const meridiem = match[3]?.toLowerCase();
+  const weekday = WEEKDAYS.indexOf(match[1]?.toLowerCase());
+  let hours = Number(match[2]);
+  const minutes = Number(match[3] ?? 0);
+  const meridiem = match[4]?.toLowerCase();
   if (meridiem === 'pm' && hours < 12) hours += 12;
   if (meridiem === 'am' && hours === 12) hours = 0;
   if (hours > 23 || minutes > 59) return null;
   const reset = new Date(now);
   reset.setHours(hours, minutes, 0, 0);
-  if (reset <= now) reset.setDate(reset.getDate() + 1);
+  if (weekday >= 0) reset.setDate(reset.getDate() + ((weekday - reset.getDay() + 7) % 7));
+  const late = now.getTime() - reset.getTime();
+  if (late >= 0 && late < CLOCK_SKEW_MS) return new Date(now.getTime() + ASK_AGAIN_MS);
+  if (late >= 0) reset.setDate(reset.getDate() + (weekday >= 0 ? 7 : 1));
   return reset;
 }
 
@@ -220,6 +229,12 @@ type CallTools =
   | { tools: string[]; label: { kind: 'contacts'; vacancyId: number | null } }
   | { tools?: never; label: { kind: Exclude<LaunchKind, 'contacts'>; vacancyId?: number | null } };
 
+const working = new Set<ChildProcess>();
+
+export function stopCalls(): void {
+  for (const child of working) child.kill();
+}
+
 export function runClaude(options: {
   command: string;
   sandboxDir: string;
@@ -245,6 +260,7 @@ export function runClaude(options: {
       // Сбой запуска даёт и «error», и «close».
       if (settled) return;
       settled = true;
+      working.delete(child);
       if (tempPrompt) rmSync(tempPrompt, { force: true });
       if (callRecorder) {
         try {
@@ -270,6 +286,7 @@ export function runClaude(options: {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
+    working.add(child);
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill(), options.timeoutMs);
@@ -277,13 +294,14 @@ export function runClaude(options: {
     child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
     child.on('error', (error) => {
       clearTimeout(timer);
-      resolve({ kind: 'error', message: `не удалось запустить claude: ${error.message}`, unspent: true });
+      resolve({ kind: record(error).code === 'ENOENT' ? 'missing' : 'error', message: `не удалось запустить claude: ${error.message}`, unspent: true });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
       if (!stdout.trim()) {
         const text = stderr.trim().slice(0, 500);
-        return resolve(failureOf(text) ?? { kind: 'error', message: `claude завершился с кодом ${code}: ${text || 'пустой ответ'}` });
+        const known = failureOf(text);
+        return resolve(known ? { ...known, unspent: true } : { kind: 'error', message: `claude завершился с кодом ${code}: ${text || 'пустой ответ'}` });
       }
       resolve({ kind: 'ok', stdout: stream ? streamResult(stdout) : stdout });
     });
@@ -324,7 +342,7 @@ export function readStructured(stdout: string): StructuredResult {
   const resultText = text(payload.result);
   if (payload.is_error) {
     const failure = failureOf(resultText) ?? { kind: 'error', message: resultText || 'CLI вернул ошибку' };
-    return failure.kind !== 'limit' && payload.total_cost_usd === 0 ? { ...failure, unspent: true } : failure;
+    return payload.total_cost_usd === 0 ? { ...failure, unspent: true } : failure;
   }
   if (payload.structured_output === undefined) return { kind: 'error', message: 'нет structured_output по схеме' };
   return { kind: 'ok', output: payload.structured_output };

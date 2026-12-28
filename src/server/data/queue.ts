@@ -54,7 +54,7 @@ export function resetRunningJobs(db: Db): number {
   return run(db, "UPDATE jobs SET state = 'pending', updated_at = ? WHERE state = 'running'", now()).changes;
 }
 
-export function claimJobs(db: Db, limit: number): Job[] {
+export function claimJobs(db: Db, limit: number, last: number[] = []): Job[] {
   return transaction(db, () => {
     const rows = all(
       db,
@@ -63,9 +63,10 @@ export function claimJobs(db: Db, limit: number): Job[] {
          JOIN vacancies v ON v.id = j.vacancy_id
          JOIN publications p ON p.vacancy_id = v.id AND p.is_copy = 0
          WHERE j.state = 'pending' AND j.next_attempt_at <= ?
-         ORDER BY j.id
+         ORDER BY (SELECT key FROM json_each(?) WHERE value = j.id) NULLS FIRST, j.id
          LIMIT ?`,
       now(),
+      JSON.stringify(last),
       limit,
     );
     const jobs = readAll(rows, toJob);

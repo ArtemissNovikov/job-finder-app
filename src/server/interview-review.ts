@@ -3,7 +3,7 @@ import type { ReviewAnalysis, ReviewBrief, ReviewNote, ReviewQuestion, ReviewSta
 import { GRADES, GRADE_LABEL } from '../shared/review.ts';
 import * as read from '../shared/read.ts';
 import { ASSESSMENT_LABEL, interviewTitle } from '../shared/types.ts';
-import { isoDate } from '../shared/time.ts';
+import { isoDate, shortTime } from '../shared/time.ts';
 import { ActionError, getCard } from './applications.ts';
 import { getInterview } from './interviews.ts';
 import * as repo from './repo.ts';
@@ -223,8 +223,8 @@ export type ReviewOutcome = { kind: 'ok' } | Exclude<AnalysisOutcome, { kind: 'o
 
 function fail(db: Db, interviewId: number, outcome: Exclude<ReviewOutcome, { kind: 'ok' }>): ReviewOutcome {
   const limit = outcome.kind === 'limit';
-  const hhmm = limit && outcome.resetAt ? new Date(outcome.resetAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: repo.getSettings(db).timeZone }) : null;
-  const message = limit ? `лимит Claude${hhmm ? `, повторите после ${hhmm}` : ' — повторите позже'}` : failureText(outcome);
+  const reset = limit && outcome.resetAt ? shortTime(outcome.resetAt, repo.getSettings(db).timeZone) : null;
+  const message = limit ? `лимит Claude${reset ? `, повторите после ${reset}` : ' — повторите позже'}` : failureText(outcome);
   repo.saveReviewError(db, interviewId, { message, kind: limit ? 'limit' : 'error' });
   return outcome;
 }

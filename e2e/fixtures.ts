@@ -4,7 +4,7 @@ import type { AppState, Interview, Settings, VacancyCard, VacancyRow } from '../
 
 export const row = (id: number, more: Partial<VacancyRow> = {}): VacancyRow => ({
   id, title: `Вакансия ${id}`, company: `Компания ${id}`, client: null, sourceId: 'demo', url: 'https://example.com', publishedAt: null, status: 'to_decide', verdict: 'ok', userVerdict: null,
-  analysisError: null, reasons: [], copies: 0, summary: null, statusOwner: 'system', seen: true, channel: null, lastContactAt: null, working: [], ready: null, ...more,
+  analysisError: null, reasons: [], copies: 0, summary: null, statusOwner: 'system', seen: true, channel: null, lastContactAt: null, working: [], ready: null, interrupted: [], ...more,
 });
 export const cardOf = (r: VacancyRow, more: Partial<VacancyCard> = {}): VacancyCard => ({
   row: r, description: 'Текст', hints: null, details: null, contacts: [], messages: [], history: [], warnings: [], interviews: [], stale: [], rechecking: false, ...more,

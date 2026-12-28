@@ -4,8 +4,8 @@ import { getSetting, getSettings, setSetting } from '../repo.ts';
 import { readSecret } from '../secrets.ts';
 import { log } from '../log.ts';
 import { isRecord, numberOrNull, oneOf, orNull, readable, record, text } from '../../shared/read.ts';
-import { FAILURE_KINDS } from '../../shared/types.ts';
-import type { FailureKind, HirifyTrouble } from '../../shared/types.ts';
+import { HIRIFY_FAILURES } from '../../shared/types.ts';
+import type { HirifyFailure, HirifyTrouble } from '../../shared/types.ts';
 
 const BASE_URL = 'https://api.hirify.me';
 export const HIRIFY_SECRET = 'hirify';
@@ -17,24 +17,27 @@ const READ_CONCURRENCY = 4;
 
 const TROUBLE = 'hirify:trouble';
 
-const SAID: Record<FailureKind, (detail: string) => string> = {
+const SAID: Record<HirifyFailure, (detail: string) => string> = {
   login: (detail) => `ключ hirify не подошёл: ${detail}`,
   limit: (detail) => `лимит hirify исчерпан: ${detail}`,
   offline: () => 'hirify не отвечает — проверьте интернет или повторите позже',
   error: (detail) => `hirify ответил ошибкой: ${detail}`,
 };
-const STOPS_READING: Record<FailureKind, boolean> = { login: true, limit: true, offline: true, error: false };
+const BROKEN_FROM = 3;
+const STOPS_READING: Record<HirifyFailure, boolean> = { login: true, limit: true, offline: true, error: false };
 
 export class HirifyError extends Error {
-  kind: FailureKind;
+  kind: HirifyFailure;
+  gone: boolean;
 
-  constructor(kind: FailureKind, detail: string) {
+  constructor(kind: HirifyFailure, detail: string, gone = false) {
     super(SAID[kind](detail));
     this.kind = kind;
+    this.gone = gone;
   }
 }
 
-function kindOf(code: string | null, status: number): FailureKind {
+function kindOf(code: string | null, status: number): HirifyFailure {
   if (status === 401 || ['unauthenticated', 'access_restricted', 'action_required'].includes(code ?? '')) return 'login';
   if (status === 429 || ['quota_exhausted', 'rate_limited', 'reasonable_rate_limit_exceeded'].includes(code ?? '')) return 'limit';
   return 'error';
@@ -47,7 +50,7 @@ export interface HirifyAccess {
 
 export function hirifyTrouble(db: Db): HirifyTrouble | null {
   const { kind: stored, message } = record(getSetting(db, TROUBLE));
-  const kind = oneOf(FAILURE_KINDS, stored);
+  const kind = oneOf(HIRIFY_FAILURES, stored);
   return kind && { kind, message: text(message) };
 }
 
@@ -113,7 +116,7 @@ async function request(key: string, url: URL, init: { method: string; body?: str
   if (!response.ok || !payload.ok) {
     const error = record(payload.error);
     const code = orNull(error.code);
-    throw new HirifyError(kindOf(code, response.status), `${orNull(error.message) ?? 'без объяснения'} (${code ?? response.status})`);
+    throw new HirifyError(kindOf(code, response.status), `${orNull(error.message) ?? 'без объяснения'} (${code ?? response.status})`, code !== null && [404, 410].includes(response.status));
   }
   return { data: payload.data, lastPage: numberOrNull(record(payload.meta).last_page) };
 }
@@ -259,9 +262,11 @@ async function selectedFeeds(db: Db): Promise<{ access: HirifyAccess; feeds: Hir
 }
 
 export function createHirifySource(db: Db): SourceModule {
+  let warning: string | null = null;
   return {
     id: 'hirify',
     name: 'hirify',
+    warning: () => warning,
     async probe() {
       const { access, feeds } = await selectedFeeds(db);
       const { cards } = await feedPage(access, feeds[0].id, 1, 1);
@@ -286,6 +291,7 @@ export function createHirifySource(db: Db): SourceModule {
       }
     },
     async fetch(context) {
+      warning = null;
       const { access, feeds } = await selectedFeeds(db);
       const settings = getSettings(db);
 
@@ -306,28 +312,34 @@ export function createHirifySource(db: Db): SourceModule {
       }
 
       const publications: RawPublication[] = [];
-      const refusals: HirifyError[] = [];
+      const failures: unknown[] = [];
+      const gone: string[] = [];
+      let stopped = false;
       const queue = [...toRead];
       const readOne = async () => {
-        for (let card = queue.shift(); card && !refusals.length; card = queue.shift()) {
+        for (let card = queue.shift(); card && !stopped; card = queue.shift()) {
           try {
             const { data } = await hirifyGet(access, `/api/agent/vacancies/${card.vacancy_id}`);
             if (!isRecord(data)) throw new Error('в ответе нет вакансии');
             publications.push(toPublication(card, data));
           } catch (error) {
-            if (error instanceof HirifyError && STOPS_READING[error.kind]) {
-              refusals.push(error);
-            } else {
-              log('warn', `hirify: не удалось прочитать вакансию ${card.vacancy_id}`, String(error));
+            if (error instanceof HirifyError && error.gone) {
+              gone.push(String(card.vacancy_id));
+              continue;
             }
+            failures.push(error);
+            stopped ||= error instanceof HirifyError && STOPS_READING[error.kind];
+            log('warn', `hirify: не удалось прочитать вакансию ${card.vacancy_id}`, String(error));
           }
         }
       };
       await Promise.all(Array.from({ length: READ_CONCURRENCY }, readOne));
 
-      const refusal = refusals.at(-1);
-      if (refusal && publications.length === 0) throw refusal;
-      if (refusal) log('warn', `hirify: чтение остановлено (${refusal.message}), сохранено ${publications.length}`);
+      const cause: unknown = failures.length ? failures.at(-1) : new Error(`hirify отвечает, что вакансий нет, на все открытые: ${gone.length}`);
+      if (publications.length === 0 && (stopped || failures.length + gone.length >= BROKEN_FROM)) throw cause;
+      context.markSeen(gone);
+      if (gone.length) log('info', `hirify: вакансии убрали с сайта: ${gone.join(', ')}`);
+      if (failures.length) warning = `прочитано вакансий: ${publications.length} из ${toRead.length} — ${cause instanceof Error ? cause.message : String(cause)}`;
       return publications;
     },
   };

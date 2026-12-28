@@ -17,6 +17,8 @@ export async function whileAnswering<T>(db: Db, convId: number, work: () => Prom
   }
 }
 
+export const isAnswering = (db: Db): boolean => (answering.get(db)?.size ?? 0) > 0;
+
 export function isInterrupted(db: Db, convId: number | null): boolean {
   return convId !== null && !answering.get(db)?.has(convId) && repo.storedMessages(db, convId).at(-1)?.role === 'user';
 }
@@ -85,5 +87,3 @@ function readAction(value: unknown): ModelAction {
     params_json: typeof a.params_json === 'string' ? a.params_json : JSON.stringify(a.params_json ?? {}),
   };
 }
-
-export const resetTime = (at: Date): string => at.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });

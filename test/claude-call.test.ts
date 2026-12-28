@@ -120,11 +120,11 @@ test('LM-04: ошибка, на которую лимит не потрачен,
   assert.deepEqual(read({ is_error: true, result: 'без расхода в ответе' }), { kind: 'error', message: 'без расхода в ответе' }, 'расход неизвестен — считается');
 });
 
-test('LM-04: Claude не установлен — лимит не потрачен', async (t) => {
+test('LM-01: Claude не установлен — свой вид сбоя, а не «ошибка анализа»', async (t) => {
   t.mock.property(process, 'env', { ...process.env, JOBFINDER_CLAUDE: '' });
   const sandboxDir = mkdtempSync(join(tmpdir(), 'jf-none-'));
   const run = await runClaude({ command: join(sandboxDir, 'нет-такой-программы'), sandboxDir, timeoutMs: 20_000, systemPrompt: 'инструкция', schema: {}, settings: { claudeModel: 'haiku', claudeEffort: 'low' }, prompt: 'вакансия', label: { kind: 'analysis' } });
-  assert.equal(run.kind === 'error' && run.unspent, true);
+  assert.equal(run.kind, 'missing');
 });
 
 test('06 PF-03: дешёвый отсев без дословной цитаты из вакансии не отсеивает', async () => {

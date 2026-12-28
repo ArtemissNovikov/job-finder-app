@@ -301,10 +301,12 @@ export interface VacancyRow {
   lastContactAt: string | null;
   working: TaskKind[];
   ready: TaskKind | null;
+  interrupted: TaskKind[];
 }
 
 export const TASK_KINDS = ['message', 'contacts', 'resume', 'review'] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
+export type WorkKind = TaskKind | 'agent';
 
 export interface DuplicateRow {
   publicationId: number;
@@ -360,10 +362,12 @@ export const BLOCK_TEXT: Record<LinkedinBlock, { chip: string; reason: string; a
 
 export type LinkedinState = 'idle' | 'collecting' | 'login_window' | LinkedinBlock;
 
-export const FAILURE_KINDS = ['login', 'limit', 'offline', 'error'] as const;
+export const HIRIFY_FAILURES = ['login', 'limit', 'offline', 'error'] as const;
+export type HirifyFailure = (typeof HIRIFY_FAILURES)[number];
+export const FAILURE_KINDS = [...HIRIFY_FAILURES, 'missing'] as const;
 export type FailureKind = (typeof FAILURE_KINDS)[number];
 
-export const PAUSE_REASONS = ['limit', 'cap', 'login'] as const;
+export const PAUSE_REASONS = ['limit', 'cap', 'login', 'offline', 'missing'] as const;
 export type PauseReason = (typeof PAUSE_REASONS)[number];
 
 export interface WorkerPause {
@@ -387,7 +391,7 @@ export interface AppState {
   };
   counts: { inbox: number; unseen: number; applications: number; rejected: number; rejectedUnseen: number; duplicates: number; interviews: number; interviewsPending: number };
   linkedin: LinkedinState;
-  tasks: { working: number; ready: number };
+  tasks: { working: number; ready: number; now: WorkKind[] };
   settings: Settings;
   setupPassed: boolean;
 }
@@ -489,7 +493,7 @@ export interface SourceInfo {
 }
 
 export interface HirifyTrouble {
-  kind: FailureKind;
+  kind: HirifyFailure;
   message: string;
 }
 

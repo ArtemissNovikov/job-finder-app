@@ -3,7 +3,7 @@ import { transaction } from './db.ts';
 import type { CompanyPeople, Settings } from '../shared/types.ts';
 import { CONFIDENCES, EMAIL_KINDS } from '../shared/types.ts';
 import { contactCompany } from '../shared/types.ts';
-import { isRecord, numberOrNull, oneOf, orNull, record, strings } from '../shared/read.ts';
+import { isRecord, numberOrNull, oneOf, orNull, readable, record, strings } from '../shared/read.ts';
 import { getCard } from './applications.ts';
 import { normalizeCompany, normalizeText } from './dedup.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
@@ -318,6 +318,24 @@ export function telegramFrom(payload: unknown): string | null {
   return handle ? `@${handle[1]}` : null;
 }
 
+const REVEALED = 'Контакт из вакансии';
+const SHOWN = 'hirify:shown';
+
+const revealedPerson = (telegram: string, { title, sourceUrl }: SearchInput): FoundPerson => ({
+  name: `${REVEALED} «${title}»`,
+  role: 'рекрутер вакансии — Telegram из hirify',
+  priority: 1,
+  why: 'Вакансия просит писать в Telegram; ник — из показа контакта hirify (CR-12)',
+  linkedinUrl: null,
+  email: null,
+  emailKind: null,
+  emailEvidenceUrl: null,
+  emailPattern: null,
+  telegram,
+  sourceUrl,
+  confidence: 'high',
+});
+
 export async function searchForVacancy(
   options: { db: Db; sandboxDir: string; command?: string; reveal?: (vacancyId: number) => Promise<unknown> },
   vacancyId: number,
@@ -325,13 +343,16 @@ export async function searchForVacancy(
 ): Promise<SearchOutcome & { revealError?: string }> {
   const input = searchInputFor(options.db, vacancyId);
   const card = getCard(options.db, vacancyId);
-  let telegram: string | null = null;
+  const shown = readable(repo.getSetting(options.db, SHOWN), numberOrNull);
+  const known = shown.includes(vacancyId);
   let revealError: string | undefined;
-  if (options.reveal && card.row.sourceId === 'hirify' && needsTelegramReveal(card.description, card.details?.facts?.contact ?? null)) {
+  if (!known && options.reveal && card.row.sourceId === 'hirify' && needsTelegramReveal(card.description, card.details?.facts?.contact ?? null)) {
     try {
-      telegram = telegramFrom(await options.reveal(vacancyId));
+      const telegram = telegramFrom(await options.reveal(vacancyId));
+      repo.setSetting(options.db, SHOWN, [...shown, vacancyId]);
+      if (telegram) saveCompanyPeople(options.db, input.company, { people: [revealedPerson(telegram, input)], notes: 'контакт из hirify сохранён, поиск людей не закончен', durationMs: 0 }, settings.contactSearchModel);
     } catch (error) {
-      revealError = error instanceof Error ? error.message : String(error);
+      revealError = `контакт из hirify не показан: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
   const outcome = await runContactSearch(input, {
@@ -343,26 +364,7 @@ export async function searchForVacancy(
     vacancyId,
   });
   if (outcome.kind !== 'ok') return { ...outcome, revealError };
-  const people = telegram
-    ? [
-        {
-          name: 'Контакт из вакансии',
-          role: 'рекрутер вакансии — Telegram из hirify',
-          priority: 1,
-          why: 'Вакансия просит писать в Telegram; ник — из показа контакта hirify (CR-12)',
-          linkedinUrl: null,
-          email: null,
-          emailKind: null,
-          emailEvidenceUrl: null,
-          emailPattern: null,
-          telegram,
-          sourceUrl: input.sourceUrl,
-          confidence: 'high' as const,
-        },
-        ...outcome.people,
-      ]
-    : outcome.people;
-  const result = { ...outcome, people };
+  const result = { ...outcome, notes: [revealError, outcome.notes].filter(Boolean).join(' · ') };
   saveCompanyPeople(options.db, input.company, result, settings.contactSearchModel);
   return { ...result, revealError };
 }

@@ -6,7 +6,7 @@ import { initLog, log } from './log.ts';
 import { buildApp } from './app.ts';
 import { Worker } from './worker.ts';
 import { createSources, loadSources } from './sources/registry.ts';
-import { cleanSystemPrompts, createClaudeAnalyzer, setCallRecorder } from './analysis/claude.ts';
+import { cleanSystemPrompts, createClaudeAnalyzer, setCallRecorder, stopCalls } from './analysis/claude.ts';
 import { createPrefilter } from './analysis/prefilter.ts';
 import { createTitleScreen } from './analysis/title-screen.ts';
 import { recordCall } from './repo.ts';
@@ -14,6 +14,7 @@ import { sweepIgnored } from './applications.ts';
 import { moveLegacyProfile, seedProfile } from './profile.ts';
 import { seedMessageRules, seedRole } from './role.ts';
 import { sttMissing } from './stt.ts';
+import { restoreInterrupted } from './tasks.ts';
 
 const config = loadConfig();
 initLog(config.logPath);
@@ -38,6 +39,9 @@ const db = await prepareDatabase().catch((error: unknown) => failStart('база
 const leftovers = cleanSystemPrompts(config.dataDir);
 if (leftovers) log('info', `убраны старые файлы инструкций Claude: ${leftovers}`);
 
+const interrupted = restoreInterrupted(db);
+if (interrupted) log('info', `прервано закрытием приложения: ${interrupted}`);
+
 setCallRecorder((call) => recordCall(db, call));
 if (!process.env.JOBFINDER_DATA_DIR) for (const name of moveLegacyProfile(config)) log('info', `профиль перенесён в папку данных: ${name}`);
 for (const seeded of seedProfile(db, config)) log('info', `профиль загружен из файла: ${seeded}`);
@@ -59,6 +63,7 @@ async function stop(): Promise<void> {
   await closeBrowser();
   await app.close().catch(() => undefined);
   closeDb(db);
+  stopCalls();
   process.exit(0);
 }
 const shutdown = (): void => {

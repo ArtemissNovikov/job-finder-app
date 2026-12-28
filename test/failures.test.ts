@@ -27,7 +27,7 @@ import { DEFAULT_ROLE, sanitizeRole, withRoleIds } from '../src/shared/role.ts';
 import type { OnbStep } from '../src/shared/setup.ts';
 import { launches } from './fake-claude.ts';
 import { context, feedFilters, hirify, refusal, storeKey } from './fake-hirify.ts';
-import { idleWorker } from './support.ts';
+import { idleWorker, serverOf } from './support.ts';
 
 const rulesPath = join(import.meta.dirname, '..', 'rules', 'vacancy.md');
 const memory = () => {
@@ -116,17 +116,64 @@ for (const prefilter of [false, true]) {
   });
 }
 
-test('LM-01, S-10: лимит — пауза до сброса, нет сети и поломка — повторы, затем «ошибка анализа»', async () => {
+test('LM-01, S-10: лимит — пауза до сброса, нет сети — пауза на пять минут, поломка — повторы, затем «ошибка анализа»', async () => {
   const limited = queue();
   await limited.work(refused(LIMIT[3]), () => repo.getWorkerState(limited.db).pause !== null || limited.failed().length === 3);
   assert.deepEqual([repo.getWorkerState(limited.db).pause?.reason, repo.getWorkerState(limited.db).pause?.resetAt !== null, limited.attempts()], ['limit', true, ['pending 0', 'pending 0', 'pending 0']]);
-  for (const [text, shown] of [[OFFLINE[0], /Claude не отвечает — проверьте интернет/], [BROKEN[0], /500 Internal server error/]] as const) {
-    const q = queue();
-    await q.work(refused(text), () => q.failed().length === 3);
-    assert.equal(repo.getWorkerState(q.db).pause, null);
-    assert.deepEqual(q.attempts(), ['failed 3', 'failed 3', 'failed 3']);
-    for (const v of q.failed()) assert.match(v.analysisError ?? '', shown);
-  }
+  const offline = queue();
+  await offline.work(refused(OFFLINE[0]), () => repo.getWorkerState(offline.db).pause !== null || offline.failed().length === 3);
+  const { pause, windowCount } = repo.getWorkerState(offline.db);
+  assert.deepEqual([pause?.reason, windowCount, offline.attempts()], ['offline', 0, ['pending 0', 'pending 0', 'pending 0']]);
+  assert.ok(Math.abs(Date.parse(pause?.resetAt ?? '') - Date.now() - 5 * 60_000) < 10_000);
+  const broken = queue();
+  await broken.work(refused(BROKEN[0]), () => broken.failed().length === 3);
+  assert.equal(repo.getWorkerState(broken.db).pause, null);
+  assert.deepEqual(broken.attempts(), ['failed 3', 'failed 3', 'failed 3']);
+  for (const v of broken.failed()) assert.match(v.analysisError ?? '', /500 Internal server error/);
+});
+
+test('LM-01: Claude не установлен — разбор на паузе, вакансии без «ошибки анализа»; чат говорит, что поставить', async (t) => {
+  t.mock.property(process, 'env', { ...process.env, JOBFINDER_CLAUDE: '' });
+  const q = queue();
+  const dir = mkdtempSync(join(tmpdir(), 'jf-none-'));
+  const command = join(dir, 'нет-такой-программы');
+  const worker = new Worker(q.db, { analyzer: createClaudeAnalyzer({ db: q.db, sandboxDir: dir, rulesPath, command }), tickMs: 5, retryDelayMs: () => 0 });
+  worker.start();
+  await until(() => repo.getWorkerState(q.db).pause !== null || q.failed().length === 3);
+  worker.stop();
+  await until(() => worker.inFlight === 0);
+  assert.deepEqual([repo.getWorkerState(q.db).pause, repo.getWorkerState(q.db).windowCount, q.attempts()], [{ reason: 'missing', resetAt: null }, 0, ['pending 0', 'pending 0', 'pending 0']]);
+  const { run: _run, ...deps } = agentDeps(q.db, dir);
+  const { conversation } = await sendMessage({ ...deps, command }, null, 'привет');
+  assert.match(conversation.messages.at(-1)?.text ?? '', /Claude Code не найден.*установите.*claude auth login/);
+});
+
+test('CR-12: платный показ контакта hirify не удался — причина рядом с результатом поиска, и когда поиск удался, и когда нет', async (t) => {
+  const db = memory();
+  storeKey(t, db);
+  repo.updateSettings(db, { onboarding: { ...repo.getSettings(db).onboarding, done: true } });
+  ingest(db, 'hirify', { externalId: '77', url: 'https://example.com/77', title: 'BA', company: 'Acme', description: `Резюме присылайте в Telegram. ${'Нужен SQL. '.repeat(20)}`, publishedAt: null });
+  const [job] = repo.claimJobs(db, 1);
+  repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+  hirify(t, () => refusal('quota_exhausted', 429));
+  const search = async (answer: unknown) => {
+    const seen: { error?: string; notes?: string } = {};
+    await launches(async (sandboxDir) => {
+      const app = serverOf(db, mkdtempSync(join(tmpdir(), 'jf-reveal-')), sandboxDir);
+      const headers = { host: '127.0.0.1:47821' };
+      seen.error = (await app.inject({ method: 'POST', url: `/api/vacancies/${job.vacancyId}/people/search`, headers })).json().error;
+      seen.notes = (await app.inject({ method: 'GET', url: `/api/vacancies/${job.vacancyId}/people`, headers })).json()?.notes;
+      await app.close();
+    }, answer);
+    return seen;
+  };
+  const shown = /контакт из hirify не показан: лимит hirify исчерпан: отказ/;
+  const lost = await search(refused(LOGIN[0]));
+  assert.match(lost.error ?? '', /войдите в Claude/);
+  assert.match(lost.error ?? '', shown);
+  const found = await search({ is_error: false, result: '', usage: {}, structured_output: { company_linkedin_url: null, people: [], notes: 'смотрел сайт' } });
+  assert.match(found.notes ?? '', shown);
+  assert.match(found.notes ?? '', /смотрел сайт/);
 });
 
 test('LM-01: вход в Claude истёк — чат говорит, что сделать, а не пересказывает ошибку программы', async () => {
@@ -268,6 +315,57 @@ test('25 ER-HIR-02: связь с hirify пропала посреди чтен�
   hirify(t, (path) => (path === '/api/agent/feeds' ? [{ id: 7, name: 'BA 7' }] : path.endsWith('/vacancies') ? [{ vacancy_id: 1, title: 'BA', slug: 'ba' }, { vacancy_id: 2, title: 'BA', slug: 'ba' }] : path.endsWith('/2') ? refusal('server_error', 500) : { title: 'BA', description: 'Текст' }));
   assert.deepEqual((await createHirifySource(db).fetch(context())).map((p) => p.externalId), ['1']);
 });
+
+test('05 DS-05: hirify отвечает 500 на вакансии — не прочитано ничего — ошибка источника, прочитана часть — предупреждение с числами; непрочитанное читается в следующую проверку', async (t) => {
+  const db = memory();
+  storeKey(t, db);
+  repo.updateSettings(db, { filters: feedFilters(7) });
+  repo.markSeen(db, 'hirify', ['0']);
+  const source = createHirifySource(db);
+  const check = async (broken: (id: number) => boolean) => {
+    const asked = hirify(t, (path) => {
+      if (path === '/api/agent/feeds') return [{ id: 7, name: 'BA 7' }];
+      if (path.endsWith('/vacancies')) return [1, 2, 3, 4, 5].map((id) => ({ vacancy_id: id, title: `BA ${id}`, slug: 'ba' }));
+      const id = Number(path.split('/').at(-1));
+      return broken(id) ? refusal('server_error', 500) : { title: `BA ${id}`, company: `Acme ${id}`, description: `Текст ${id}` };
+    });
+    const [{ newCount, error, warning = null }] = await runCheck(db, [source]);
+    return { newCount, error, warning, read: asked.filter((line) => /vacancies\/\d+$/.test(line)).length };
+  };
+  assert.deepEqual(await check(() => true), { newCount: 0, error: 'hirify ответил ошибкой: отказ (server_error)', warning: null, read: 5 });
+  assert.deepEqual(await check((id) => id > 3), { newCount: 3, error: null, warning: 'прочитано вакансий: 3 из 5 — hirify ответил ошибкой: отказ (server_error)', read: 5 });
+  assert.deepEqual(await check(() => false), { newCount: 2, error: null, warning: null, read: 2 });
+  assert.deepEqual(await check(() => false), { newCount: 0, error: null, warning: null, read: 0 });
+});
+
+const page404 = () => new Response('<html>Not found</html>', { status: 404 });
+for (const [what, { ids, answer, broken, fixed }] of Object.entries<{ ids: number[]; answer: (id: number) => unknown; broken: unknown[]; fixed: unknown[] }>({
+  'убрали (404) — не сбой, второй раз её не открывают': { ids: [1], answer: () => refusal('not_found', 404), broken: [0, null, 1], fixed: [0, null, 0] },
+  'убрали (410) — не сбой, второй раз её не открывают': { ids: [1], answer: () => refusal('gone', 410), broken: [0, null, 1], fixed: [0, null, 0] },
+  'убрали одну из четырёх — остальные прочитаны': { ids: [1, 2, 3, 4], answer: (id) => (id === 2 ? refusal('not_found', 404) : null), broken: [3, null, 4], fixed: [0, null, 0] },
+  'hirify «не знает» ни одной — сбой, и ни одна не потеряна': { ids: [1, 2, 3, 4], answer: () => refusal('not_found', 404), broken: [0, 'hirify отвечает, что вакансий нет, на все открытые: 4', 4], fixed: [4, null, 4] },
+  '404 ответил не hirify — вакансия не потеряна': { ids: [1, 2], answer: page404, broken: [0, null, 2], fixed: [2, null, 2] },
+})) {
+  test(`05 DS-05: вакансия hirify не открылась: ${what}`, async (t) => {
+    const db = memory();
+    storeKey(t, db);
+    repo.updateSettings(db, { filters: feedFilters(7) });
+    repo.markSeen(db, 'hirify', ['0']);
+    const source = createHirifySource(db);
+    const check = async (fails: boolean) => {
+      const asked = hirify(t, (path) => {
+        if (path === '/api/agent/feeds') return [{ id: 7, name: 'BA 7' }];
+        if (path.endsWith('/vacancies')) return ids.map((id) => ({ vacancy_id: id, title: `BA ${id}`, slug: 'ba' }));
+        const id = Number(path.split('/').at(-1));
+        return (fails && answer(id)) || { title: `BA ${id}`, company: `Acme ${id}`, description: `Текст ${id}` };
+      });
+      const [{ newCount, error }] = await runCheck(db, [source]);
+      return [newCount, error, asked.filter((line) => /vacancies\/\d+$/.test(line)).length];
+    };
+    assert.deepEqual(await check(true), broken);
+    assert.deepEqual(await check(false), fixed);
+  });
+}
 
 test('25 ER-MOD-08: повторный отбор не удался — числа прежние, с пометкой, и фильтр проверяется ещё раз', async () => {
   const db = memory();

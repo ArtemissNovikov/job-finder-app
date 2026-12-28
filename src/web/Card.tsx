@@ -30,7 +30,7 @@ import { api } from './api.ts';
 import { highlight } from './highlight.ts';
 import { linkedinSearchLinks } from './linkedin.ts';
 import type { ToastData } from './common.tsx';
-import { StatusBadge, VerdictBadge, formatTime, keysOf, SECOND_CLICK_MS, levelToAssessment, sourceLabel, statusSet, useFailure, useLoaded, useOnce } from './common.tsx';
+import { Interrupted, StatusBadge, VerdictBadge, formatTime, keysOf, SECOND_CLICK_MS, levelToAssessment, sourceLabel, statusSet, useFailure, useLoaded, useOnce } from './common.tsx';
 import { useMessageEdit } from './drafts.ts';
 import { CardInterviews, InterviewReview } from './Interviews.tsx';
 import { ResumeBlock } from './Resume.tsx';
@@ -202,6 +202,7 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
 
       <div className="card-body">
         {card.rechecking && <p className="banner">Вакансия в очереди на перепроверку — вердикт обновится после анализа.</p>}
+        <Interrupted row={row} onForget={() => (load(), onChanged())} />
         {card.stale.length > 0 && (
           <p className="banner warn">
             {staleText(card.stale)} ·{' '}

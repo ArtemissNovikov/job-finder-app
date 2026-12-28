@@ -41,6 +41,34 @@ for (const [why, { source = 'hirify', text, contact = null, shows }] of Object.e
   });
 }
 
+test('CR-12: показ контакта hirify потрачен один раз — ник сохранён, даже если поиск людей сорвался; у двух вакансий компании — два ника', async (t) => {
+  const db = memory();
+  const asked = hirify(t, (path) => ({ contact: `https://t.me/demo_${path.split('/').at(-2)}` }));
+  for (const id of ['77', '78']) ingest(db, 'hirify', { externalId: id, url: `https://example.com/${id}`, title: `BA ${id}`, company: 'Acme', description: `Вакансия ${id}. Резюме присылайте в Telegram. ${'Нужен SQL. '.repeat(20)}`, publishedAt: null });
+  const found = () => repo.companyPeople(db, 'acme')?.people.map((p) => p.telegram);
+  for (const job of repo.claimJobs(db, 2)) {
+    repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+    const externalId = repo.externalIdOf(db, job.vacancyId, 'hirify') ?? '';
+    const search = (answer: object) => launches((sandboxDir) => searchForVacancy({ db, sandboxDir, reveal: () => hirifyReveal({ db, key: 'demo-key' }, externalId) }, job.vacancyId, repo.getSettings(db)), answer);
+    await search({ is_error: true, result: "You've hit your session limit · resets 3:45pm", usage: {} });
+    assert.ok(found()?.includes(`@demo_${externalId}`), 'сорвалось, а ник на месте');
+    await search(PEOPLE);
+    await search(PEOPLE);
+  }
+  assert.deepEqual(found(), ['@demo_77', '@demo_78']);
+  assert.deepEqual(asked, ['77', '78'].map((id) => `POST /api/agent/vacancies/${id}/reveal`));
+});
+
+test('CR-12: показали контакт, а ника в нём нет — второй раз показ не тратится', async (t) => {
+  const db = memory();
+  const asked = hirify(t, () => ({ contact: 'https://example.com/form' }));
+  ingest(db, 'hirify', { externalId: '77', url: 'https://example.com/77', title: 'BA', company: 'Acme', description: `Резюме присылайте в Telegram. ${'Нужен SQL. '.repeat(20)}`, publishedAt: null });
+  const [job] = repo.claimJobs(db, 1);
+  repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+  for (let i = 0; i < 3; i++) await launches((sandboxDir) => searchForVacancy({ db, sandboxDir, reveal: () => hirifyReveal({ db, key: 'demo-key' }, '77') }, job.vacancyId, repo.getSettings(db)), PEOPLE);
+  assert.equal(asked.length, 1);
+});
+
 test('06 TR-03: у hirify читаются только вакансии, прошедшие отбор по названию', async (t) => {
   const db = memory();
   storeKey(t, db);

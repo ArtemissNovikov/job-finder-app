@@ -14,9 +14,7 @@ export interface AnalysisVersions {
   mapHash: string;
 }
 
-export type CallFailure =
-  | { kind: 'limit'; resetAt: Date | null; message: string }
-  | { kind: Exclude<FailureKind, 'limit'>; message: string; unspent?: boolean };
+export type CallFailure = { message: string; unspent?: boolean } & ({ kind: 'limit'; resetAt: Date | null } | { kind: Exclude<FailureKind, 'limit'> });
 
 export function failureText(failure: CallFailure): string {
   switch (failure.kind) {
@@ -26,6 +24,8 @@ export function failureText(failure: CallFailure): string {
       return `лимит подписки Claude — ${failure.message}`;
     case 'offline':
       return 'Claude не отвечает — проверьте интернет';
+    case 'missing':
+      return 'Claude Code не найден — установите его, войдите командой «claude auth login» и перезапустите приложение';
     case 'error':
       return failure.message;
   }

@@ -15,7 +15,7 @@ import type {
 } from '../../shared/types.ts';
 import { ACTIVE_STATUSES, AFTER_APPLY_STATUSES, ASSESSMENTS, CHANNELS, REASON_LEVELS, REQUIREMENT_KINDS, STATUSES, TASK_KINDS, VERDICTS } from '../../shared/types.ts';
 import * as read from '../../shared/read.ts';
-import { workingOn } from '../working.ts';
+import { interruptedOn, workingOn } from '../working.ts';
 import { all, choice, choiceOrNull, json, marks, now, number, numberOrNull, one, readAll, run, text, textOrNull } from './sql.ts';
 import type { Row } from './sql.ts';
 
@@ -114,6 +114,7 @@ function toVacancy(row: Row): StoredVacancy {
     lastContactAt: textOrNull(row, 'last_contact_at'),
     working: workingOn(id),
     ready: choiceOrNull(row, 'ready_result', TASK_KINDS),
+    interrupted: interruptedOn(id),
     updatedAt: text(row, 'updated_at'),
   };
 }

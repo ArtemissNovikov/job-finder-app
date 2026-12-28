@@ -13,14 +13,17 @@ import { log } from './log.ts';
 const WINDOW_MS = 5 * 60 * 60 * 1000;
 // Кеш промпта живёт 5 минут после вызова.
 const CACHE_WARM_MS = 4 * 60 * 1000;
+const OFFLINE_RETRY_MS = 5 * 60 * 1000;
 
 function pauseFor(failure: CallFailure): WorkerPause | null {
   switch (failure.kind) {
     case 'limit':
       return { reason: 'limit', resetAt: failure.resetAt?.toISOString() ?? null };
     case 'login':
-      return { reason: 'login', resetAt: null };
+    case 'missing':
+      return { reason: failure.kind, resetAt: null };
     case 'offline':
+      return { reason: 'offline', resetAt: new Date(Date.now() + OFFLINE_RETRY_MS).toISOString() };
     case 'error':
       return null;
   }
@@ -39,6 +42,7 @@ export class Worker {
   private options: WorkerOptions;
   private running = 0;
   private reserved = new Set<number>();
+  private brokenOff: number[] = [];
   private cacheWarmUntil = 0;
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
@@ -104,9 +108,10 @@ export class Worker {
     if (state.pause) {
       const resetAt = state.pause.resetAt ? Date.parse(state.pause.resetAt) : null;
       if (resetAt === null || now < resetAt) return;
-      state = { ...state, pause: null, waitingForCheck: !settings.autoContinue, windowStart: null, windowCount: 0 };
+      const offline = state.pause.reason === 'offline';
+      state = { ...state, pause: null, ...(offline ? {} : { waitingForCheck: !settings.autoContinue, windowStart: null, windowCount: 0 }) };
       repo.setWorkerState(this.db, state);
-      log('info', settings.autoContinue ? 'воркер: лимит сброшен, продолжаем' : 'воркер: лимит сброшен, ждём «Проверить»');
+      log('info', offline ? 'воркер: Claude не отвечал, пробуем снова' : settings.autoContinue ? 'воркер: лимит сброшен, продолжаем' : 'воркер: лимит сброшен, ждём «Проверить»');
     }
     if (state.waitingForCheck) return;
 
@@ -127,14 +132,14 @@ export class Worker {
     if (now >= this.cacheWarmUntil) free = Math.min(free, 1 - this.running);
     if (free <= 0) return;
 
-    for (const job of repo.claimJobs(this.db, free)) {
+    for (const job of repo.claimJobs(this.db, free, this.brokenOff)) {
       this.running++;
       this.reserved.add(job.id);
       this.process(job, settings)
         .finally(() => {
           this.running--;
           this.reserved.delete(job.id);
-          this.cacheWarmUntil = Date.now() + CACHE_WARM_MS;
+          this.cacheWarmUntil = repo.getWorkerState(this.db).pause ? 0 : Date.now() + CACHE_WARM_MS;
           this.wake();
         })
         .catch((error) => log('error', `воркер: итог разбора вакансии ${job.vacancyId} не записан`, error));
@@ -179,7 +184,7 @@ export class Worker {
       } else {
         this.countCall(job.id);
         outcome = await analyzer.analyze(input, settings);
-        if (outcome.kind === 'limit' || outcome.kind === 'login' || (outcome.kind !== 'ok' && outcome.unspent)) this.uncountCall();
+        if (outcome.kind === 'limit' || (outcome.kind !== 'ok' && outcome.unspent)) this.uncountCall();
       }
     } catch (error) {
       outcome = { kind: 'error' as const, message: error instanceof Error ? error.message : String(error) };
@@ -200,14 +205,16 @@ export class Worker {
     }
 
     const pause = pauseFor(outcome);
+    const paid = outcome.kind === 'offline' && !outcome.unspent;
+    if (outcome.kind === 'offline') this.brokenOff = [...this.brokenOff.filter((id) => id !== job.id), job.id];
     if (pause) {
-      repo.releaseJob(this.db, job.id);
+      if (!paid) repo.releaseJob(this.db, job.id);
       const state = repo.getWorkerState(this.db);
       if (!state.pause) {
         repo.setWorkerState(this.db, { ...state, pause });
         log('warn', `воркер: пауза (${pause.reason}), сброс ${pause.resetAt ?? 'неизвестен'}: ${outcome.message}`);
       }
-      return;
+      if (!paid) return;
     }
 
     const delay = (this.options.retryDelayMs ?? ((attempt) => 30_000 * attempt))(job.attempts + 1);

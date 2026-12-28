@@ -39,7 +39,7 @@ const HOUR = 60 * MINUTE;
 const START = Date.parse('2026-12-01T10:00:00.000Z');
 
 /** Очередь на виртуальных часах: `calls` — через сколько после запуска вакансии уходили на анализ. */
-function queue(t: TestContext, { vacancies = 1, settings = {}, tickMs, answers }: { vacancies?: number; settings?: Partial<Settings>; tickMs?: number; answers: (call: number) => AnalysisOutcome }) {
+function queue(t: TestContext, { vacancies = 1, settings = {}, tickMs, answers }: { vacancies?: number; settings?: Partial<Settings>; tickMs?: number; answers: (call: number) => AnalysisOutcome | Promise<AnalysisOutcome> }) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START });
   const db = memory();
   for (let i = 1; i <= vacancies; i++) add(db, i);
@@ -123,6 +123,58 @@ test('LM-02: время сброса неизвестно — Claude не спр
   assert.equal(q.calls.length, 3);
 });
 
+const OFFLINE: AnalysisOutcome = { kind: 'offline', message: 'Unable to connect to API', unspent: true };
+const minutes = (calls: number[]) => calls.map((at) => Math.round(at / MINUTE));
+const attempts = (db: ReturnType<typeof memory>) => db.prepare('SELECT SUM(attempts) AS n FROM jobs').get()?.n;
+
+test('LM-01, S-10: Claude не отвечает — попытки целы, каждые пять минут пробует одна вакансия; ответил — дальше как обычно, «дорабатывать очередь» ни при чём', async (t) => {
+  const q = queue(t, {
+    vacancies: 7, settings: { autoContinue: false, concurrency: 3, perWindowCap: 50 },
+    // Связь пропала на второй вакансии; одна из трёх ждёт ответа почти до конца паузы.
+    answers: (call) => (call === 1 || call > 5 ? OK : call === 4 ? new Promise((resolve) => setTimeout(() => resolve(OFFLINE), 4 * MINUTE)) : OFFLINE),
+  });
+  await q.pass(MINUTE);
+  const { pause } = repo.getWorkerState(q.db);
+  assert.equal(pause?.reason, 'offline');
+  assert.equal(Math.round((Date.parse(pause?.resetAt ?? '') - START) / MINUTE), 5);
+  await q.pass(8 * MINUTE);
+  assert.deepEqual(minutes(q.calls), [0, 0, 0, 0, 5], 'через пять минут — одна вакансия, снова молчит — пауза');
+  await q.pass(5 * MINUTE);
+  assert.deepEqual(minutes(q.calls).slice(5), Array(6).fill(10), 'ответил — очередь идёт дальше');
+  assert.deepEqual([repo.countJobs(q.db), attempts(q.db), repo.getWorkerState(q.db).pause], [{ pending: 0, running: 0 }, 0, null]);
+  assert.equal(repo.getWorkerState(q.db).windowCount, 7, 'LM-04: считаются только ответы, счёт за окно не сброшен');
+});
+
+test('LM-01, S-10: ответ обрывается — следующей пробует другая вакансия; за оборванный ответ заплачено — это попытка, их не больше трёх', async (t) => {
+  for (const [what, { answer, order, left }] of Object.entries<{ answer: AnalysisOutcome; order: string[]; left: string[] }>({
+    'обрыв бесплатный': { answer: OFFLINE, order: ['BA 1', 'BA 2', 'BA 1', 'BA 2'], left: ['pending 0', 'pending 0'] },
+    'обрыв оплачен': { answer: { kind: 'offline', message: 'Connection dropped' }, order: ['BA 1', 'BA 2', 'BA 1', 'BA 2', 'BA 1', 'BA 2'], left: ['failed 3', 'failed 3'] },
+  })) {
+    const titles: string[] = [];
+    const db = memory();
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START });
+    for (const id of [1, 2]) add(db, id);
+    const worker = new Worker(db, { analyzer: { name: 'test', analyze: async ({ title }) => (titles.push(title), answer) }, tickMs: 10 * SECOND });
+    worker.start();
+    for (let at = 0; at < (order.length - 1) * 5.5 * MINUTE; at += 10 * SECOND) {
+      t.mock.timers.tick(10 * SECOND);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    worker.stop();
+    t.mock.timers.reset();
+    assert.deepEqual(titles, order, what);
+    assert.deepEqual(db.prepare('SELECT state, attempts FROM jobs ORDER BY id').all().map((row) => `${String(row.state)} ${String(row.attempts)}`), left, what);
+  }
+});
+
+test('LM-01: Claude не отвечает — «Продолжить» пробует сразу', async (t) => {
+  const q = queue(t, { vacancies: 2, tickMs: 10 * SECOND, answers: (call) => (call === 1 ? OFFLINE : OK) });
+  await q.pass(MINUTE);
+  q.worker.resume();
+  await q.pass(MINUTE);
+  assert.deepEqual(minutes(q.calls), [0, 1, 1]);
+});
+
 test('LM-04: окно потолка — пять часов от первого анализа', async (t) => {
   const q = queue(t, { vacancies: 3, tickMs: MINUTE, settings: { perWindowCap: 1 }, answers: () => OK });
   await q.pass(5 * HOUR - 2 * MINUTE);
@@ -164,7 +216,7 @@ test('LM-01, ADR 0012: лимит подписки исчерпан — чат C
     await say();
     at({ reason: 'limit', resetAt: null });
     await say();
-    assert.match(heard[0] ?? '', new RegExp(`^limit: Лимит подписки исчерпан, сбросится в ${resetAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`));
+    assert.match(heard[0] ?? '', new RegExp(`^limit: Лимит подписки исчерпан, сбросится в ([\\d.]{10}, )?${resetAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`));
     assert.match(heard[1] ?? '', /^limit: Лимит подписки исчерпан, время сброса неизвестно/);
     // Время сброса прошло или стоит только потолок очереди — чат работает.
     at({ reason: 'limit', resetAt: new Date(Date.now() - MINUTE).toISOString() });

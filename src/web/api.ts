@@ -3,6 +3,7 @@ import type { ReviewBrief, ReviewView } from '../shared/review.ts';
 import type { InterviewStage, TitleDroppedRow } from '../shared/types.ts';
 import type { ResumeDoc, ResumeHeader, ResumeView } from '../shared/resume.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
+import { MAX_RESUME_MB, MAX_TRANSCRIPT_MB } from '../shared/setup.ts';
 import type { OnbStep, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import type { CountryAct } from './Countries.tsx';
 import type {
@@ -37,6 +38,10 @@ export interface ContactInput {
 }
 
 export class Unanswered extends Error {}
+
+function fits(what: string, size: number, maxMb: number): void {
+  if (size > maxMb * 1024 * 1024) throw new Error(`${what} больше ${maxMb} МБ`);
+}
 
 async function request<T>(method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<T> {
   const raw = body instanceof Blob;
@@ -86,6 +91,7 @@ export const api = {
   stories: () => request<StoriesView>('GET', '/api/profile/stories'),
   card: (id: number) => request<VacancyCard>('GET', `/api/vacancies/${id}`),
   seen: (id: number) => request<{ ok: boolean }>('POST', `/api/vacancies/${id}/seen`),
+  forgetInterrupted: (id: number) => request<{ ok: boolean }>('DELETE', `/api/vacancies/${id}/interrupted`),
   rejectedSeen: (ids: number[], seen = true) => request<{ ok: boolean }>('POST', '/api/rejected/seen', { ids, seen }),
   titleDropped: () => request<TitleDroppedRow[]>('GET', '/api/title-dropped'),
   restoreTitleDropped: (sourceId: string, externalId: string) => request<{ ok: boolean }>('POST', '/api/title-dropped/restore', { sourceId, externalId }),
@@ -108,8 +114,10 @@ export const api = {
   retryAnswer: (vacancyId: number | null) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}/retry`, undefined, [429]),
   sayYes: (vacancyId: number | null, agreed: AgentProposal[]) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}/confirm`, { proposals: shown(agreed) }),
   resumePreview: () => request<{ doc: ResumeDoc; header: ResumeHeader | null; lang: 'en' | 'ru'; style: ResumeStyle }>('GET', '/api/resume-preview'),
-  uploadResume: (file: File) =>
-    request<ResumeUploadBrief>('POST', `/api/resume-upload?name=${encodeURIComponent(file.name)}`, new Blob([file], { type: 'application/octet-stream' })),
+  uploadResume: async (file: File) => {
+    fits(`${file.name}: файл`, file.size, MAX_RESUME_MB);
+    return request<ResumeUploadBrief>('POST', `/api/resume-upload?name=${encodeURIComponent(file.name)}`, new Blob([file], { type: 'application/octet-stream' }));
+  },
   confirmResume: (id: string, contacts: ResumeContacts, lang: 'en' | 'ru') =>
     request<Conversation>('POST', `/api/resume-upload/${id}/confirm`, { contacts, lang }, [429]),
   toggleFilter: (id: string, enabled: boolean) => request<{ ok: boolean }>('PUT', `/api/filters/${id}`, { enabled }),
@@ -138,7 +146,11 @@ export const api = {
   undoInterviewOutcome: (id: number) => request<{ ok: boolean }>('DELETE', `/api/interviews/${id}/outcome`),
   reviews: (vacancyId: number) => request<ReviewBrief[]>('GET', `/api/vacancies/${vacancyId}/reviews`),
   review: (interviewId: number) => request<ReviewView>('GET', `/api/interviews/${interviewId}/review`),
-  uploadTranscript: (interviewId: number, fileName: string, text: string) => request<ReviewBrief>('POST', `/api/interviews/${interviewId}/transcript`, { fileName, text }),
+  uploadTranscript: async (interviewId: number, fileName: string, text: string) => {
+    const body = { fileName, text };
+    fits(`${fileName}: текст`, new Blob([JSON.stringify(body)]).size, MAX_TRANSCRIPT_MB);
+    return request<ReviewBrief>('POST', `/api/interviews/${interviewId}/transcript`, body);
+  },
   reviewMe: (interviewId: number, speaker: string) => request<ReviewBrief>('POST', `/api/interviews/${interviewId}/review/me`, { speaker }),
   reviewRun: (interviewId: number) => request<ReviewBrief>('POST', `/api/interviews/${interviewId}/review/run`),
   addPastInterview: (vacancyId: number, body: { stage: InterviewStage; stageName: string | null; date: string; time: string | null }) =>

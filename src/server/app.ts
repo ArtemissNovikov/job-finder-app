@@ -13,7 +13,7 @@ import { log } from './log.ts';
 import { enabledSources } from './sources/registry.ts';
 import * as setup from './setup.ts';
 import { createFilterCheck } from './filter-check.ts';
-import { ONB_STEPS } from '../shared/setup.ts';
+import { MAX_RESUME_MB, MAX_TRANSCRIPT_MB, ONB_STEPS } from '../shared/setup.ts';
 import type { OnbStep, OnboardingView } from '../shared/setup.ts';
 import { GRADES } from '../shared/role.ts';
 import * as resumeUpload from './resume-upload.ts';
@@ -34,8 +34,8 @@ import { generateMessage } from './messages.ts';
 import * as resume from './resume.ts';
 import * as resumePdf from './resume-pdf.ts';
 import { readResumeDoc } from '../shared/resume.ts';
-import { track } from './tasks.ts';
-import { workingCount } from './working.ts';
+import { forgetInterrupted, track } from './tasks.ts';
+import { workingCount, workingKinds } from './working.ts';
 import { sanitizeSettings } from './settings.ts';
 import type { ContactType, VacancyCard } from '../shared/types.ts';
 import { CONTACT_TYPES, INTERVIEW_OUTCOMES, INTERVIEW_STAGES, MESSAGE_FORMATS, STATUSES, contactCompany } from '../shared/types.ts';
@@ -124,7 +124,7 @@ const askedIn = (request: { method: string; url: string }) => `${request.method}
 
 export function buildApp(deps: AppDeps) {
   const { db, worker, sources } = deps;
-  const app = Fastify({ logger: false });
+  const app = Fastify({ logger: false, forceCloseConnections: true });
   let checkRunning = false;
 
   app.setErrorHandler((error, request, reply) => {
@@ -221,6 +221,7 @@ export function buildApp(deps: AppDeps) {
       tasks: {
         working: workingCount(),
         ready: repo.countReady(db),
+        now: [...workingKinds(), ...(agent.isAnswering(db) ? (['agent'] as const) : [])],
       },
       settings,
       setupPassed: setup.passed(db),
@@ -261,6 +262,11 @@ export function buildApp(deps: AppDeps) {
 
   app.post('/api/vacancies/:id/seen', async (request) => {
     applications.markSeen(db, id(request));
+    return { ok: true };
+  });
+
+  app.delete('/api/vacancies/:id/interrupted', async (request) => {
+    forgetInterrupted(db, id(request));
     return { ok: true };
   });
 
@@ -409,8 +415,8 @@ export function buildApp(deps: AppDeps) {
     } catch (error) {
       throw new applications.ActionError(error instanceof Error ? error.message : String(error));
     }
-    if (outcome.kind !== 'ok') return reply.code(outcome.kind === 'limit' ? 429 : 400).send({ error: failureText(outcome) });
-    if (outcome.revealError) log('warn', `hirify: показ контакта не удался: ${outcome.revealError}`);
+    if (outcome.revealError) log('warn', `поиск контактов: ${outcome.revealError}`);
+    if (outcome.kind !== 'ok') return reply.code(outcome.kind === 'limit' ? 429 : 400).send({ error: [failureText(outcome), outcome.revealError].filter(Boolean).join(' · ') });
     log('info', `поиск контактов: вакансия ${vacancyId}, людей ${outcome.people.length}, отброшено ${outcome.dropped}, ${Math.round(outcome.durationMs / 1000)} с`);
     const card = applications.getCard(db, vacancyId);
     return { ...getCompanyPeople(db, contactCompany(card)), dropped: outcome.dropped };
@@ -533,7 +539,7 @@ export function buildApp(deps: AppDeps) {
 
   app.get('/api/resume-preview', async () => resume.bankPreview(db));
 
-  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: 15 * 1024 * 1024 }, (_request, body, done) => done(null, body));
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: MAX_RESUME_MB * 1024 * 1024 }, (_request, body, done) => done(null, body));
   app.post('/api/resume-upload', async (request) =>
     resumeUpload.receive(deps.profileDir, Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0), orNull(queryOf(request).name) ?? 'resume', db),
   );
@@ -595,7 +601,7 @@ export function buildApp(deps: AppDeps) {
   app.get('/api/interviews/:id/review', async (request) => review.view(db, id(request)));
 
   // Файл — до 3 МБ, но в JSON кавычки и переводы строк занимают по два байта.
-  app.post('/api/interviews/:id/transcript', { bodyLimit: 8 * 1024 * 1024 }, async (request) => {
+  app.post('/api/interviews/:id/transcript', { bodyLimit: MAX_TRANSCRIPT_MB * 1024 * 1024 }, async (request) => {
     const body = bodyOf(request);
     if (typeof body.text !== 'string') throw new applications.ActionError('нет текста транскрипта');
     if (review.upload(db, id(request), text(body.fileName), body.text).state !== 'ready') startReview(id(request));

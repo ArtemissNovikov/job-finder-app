@@ -5,12 +5,14 @@ import { isPositiveVerdict, standingVerdict } from '../shared/types.ts';
 import { readResumeChoice } from '../shared/resume.ts';
 import type { ResumeDoc, ResumeHeader, ResumeLang, ResumeView } from '../shared/resume.ts';
 import { strings } from '../shared/read.ts';
+import { shortTime } from '../shared/time.ts';
 import { styleOf } from '../shared/resume-style.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
 import { getCard, ActionError } from './applications.ts';
 import * as repo from './repo.ts';
 import { getStoriesDoc, hashText, listProximityMap } from './profile.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
+import { interruptedOn } from './working.ts';
 import { applyBank, bankMissing, experienceBlock, parseBank, placeDates } from './resume-bank.ts';
 import { failureText } from './analysis/types.ts';
 import type { AnalysisOutcome } from './analysis/types.ts';
@@ -57,6 +59,7 @@ export function getView(db: Db, vacancyId: number): ResumeView {
   const index = list.findIndex((v) => v.current);
   const current = index >= 0 ? list[index] : undefined;
   const failed = repo.resumeError(db, vacancyId);
+  const error = interruptedOn(vacancyId).includes('resume') ? 'приложение закрыли, пока оно собиралось' : (failed?.error ?? null);
   const lang = current?.lang ?? failed?.lang ?? vacancyLang(card);
   const missing = missingFor(db, settings, lang);
   const applicable = isPositiveVerdict(standingVerdict(card.row));
@@ -67,7 +70,7 @@ export function getView(db: Db, vacancyId: number): ResumeView {
       ? 'building'
       : doc
         ? 'ready'
-        : failed
+        : error !== null
           ? 'error'
           : missing.length
             ? 'missing'
@@ -83,7 +86,7 @@ export function getView(db: Db, vacancyId: number): ResumeView {
       ? { id: current.id, doc, edited: current.edited, stale: current.dataHash !== dataHash(db, settings, lang), createdAt: current.createdAt }
       : null,
     history: { index: index + 1, total: list.length, canUndo: index > 0, canRedo: index >= 0 && index < list.length - 1 },
-    error: failed?.error ?? null,
+    error,
   };
 }
 
@@ -245,7 +248,7 @@ export async function buildResume(
 }
 
 function fail(db: Db, vacancyId: number, lang: ResumeLang, outcome: Exclude<BuildOutcome, { kind: 'ok' }>): BuildOutcome {
-  const text = outcome.kind === 'limit' ? `лимит Claude${outcome.resetAt ? `, повторите после ${outcome.resetAt.toTimeString().slice(0, 5)}` : ''}` : failureText(outcome);
+  const text = outcome.kind === 'limit' ? `лимит Claude${outcome.resetAt ? `, повторите после ${shortTime(outcome.resetAt)}` : ''}` : failureText(outcome);
   saveError(db, vacancyId, lang, text);
   return outcome;
 }

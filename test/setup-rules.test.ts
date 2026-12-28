@@ -43,7 +43,7 @@ test('25 ER-MOD-05: лимит подписки исчерпан — сказа�
   w.deps.agent.run = async () => ({ kind: 'limit', resetAt: new Date(2027, 0, 1, 21, 30), message: 'usage limit' });
   await w.talk('sources', 'предложи фильтры');
   const { conversation, agentFailed } = setup.viewOf(w.deps);
-  assert.match(conversation?.messages.at(-1)?.text ?? '', /^Лимит подписки исчерпан, сбросится в 21:30\. Всё сделанное сохранено/);
+  assert.match(conversation?.messages.at(-1)?.text ?? '', /^Лимит подписки исчерпан, сбросится в 01\.01\.2027, 21:30\. Всё сделанное сохранено/);
   assert.equal(conversation?.messages.at(-2)?.text, 'предложи фильтры');
   assert.equal(agentFailed, true);
 });

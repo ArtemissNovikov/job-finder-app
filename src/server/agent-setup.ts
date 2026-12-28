@@ -5,7 +5,8 @@ import { readStructured, runClaude } from './analysis/claude.ts';
 import { failureText } from './analysis/types.ts';
 import type { AgentDeps } from './agent/action.ts';
 import { filterPlacesContext, filtersContext, hirifyContext, regionsContext } from './agent/contexts.ts';
-import { readAnswer, renderConversation, resetTime } from './agent/conversation.ts';
+import { readAnswer, renderConversation } from './agent/conversation.ts';
+import { shortTime } from '../shared/time.ts';
 import { FILTER_RULES, schemaFor } from './agent/prompt.ts';
 import { handleActions } from './agent/proposals.ts';
 import { ACTIONS } from './agent/registry.ts';
@@ -163,7 +164,7 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
     if (read.kind !== 'ok') {
       const text =
         read.kind === 'limit'
-          ? `Лимит подписки исчерпан${read.resetAt ? `, сбросится в ${resetTime(read.resetAt)}` : ''}. Всё сделанное сохранено — после сброса нажмите «Повторить». Править щелчком можно и сейчас.`
+          ? `Лимит подписки исчерпан${read.resetAt ? `, сбросится в ${shortTime(read.resetAt)}` : ''}. Всё сделанное сохранено — после сброса нажмите «Повторить». Править щелчком можно и сейчас.`
           : `Агент не ответил: ${failureText(read)}. Ничего не изменилось — нажмите «Повторить». Править щелчком можно и без агента.`;
       log('warn', `агент шага «${STEP_TITLE[step]}»: ${read.kind === 'limit' ? 'лимит подписки' : read.message}`);
       repo.addMessage(db, convId, 'app', text);

@@ -1,9 +1,10 @@
 import { Component, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Reason, TaskKind, VacancyRow, VacancyStatus, Verdict } from '../shared/types.ts';
+import type { Reason, TaskKind, VacancyRow, VacancyStatus, Verdict, WorkKind } from '../shared/types.ts';
 import { STATUS_LABEL, VERDICT_LABEL } from '../shared/types.ts';
-import { daysSince } from '../shared/time.ts';
+import { daysSince, shortTime } from '../shared/time.ts';
 import { oneOf, record } from '../shared/read.ts';
+import { api } from './api.ts';
 
 export const MOD = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
@@ -30,6 +31,9 @@ export function StatusBadge({ status }: { status: VacancyStatus }) {
 
 const WORKING_LABEL: Record<TaskKind, string> = { message: 'пишется письмо…', contacts: 'ищу контакты…', resume: 'собирается резюме…', review: 'разбирается интервью…' };
 const READY_LABEL: Record<TaskKind, string> = { message: 'письмо готово', contacts: 'контакты найдены', resume: 'резюме готово', review: 'разбор интервью готов' };
+
+const WORK_NAME: Record<WorkKind, string> = { message: 'письмо', contacts: 'поиск контактов', resume: 'резюме', review: 'разбор интервью', agent: 'ответ агента' };
+export const workNames = (kinds: WorkKind[]) => kinds.map((k) => WORK_NAME[k]).join(', ');
 
 export function isUnseen(row: VacancyRow): boolean {
   return !row.seen && (row.status === 'to_decide' || (row.status === 'rejected' && row.statusOwner === 'system'));
@@ -59,7 +63,20 @@ export function sourceGroup(id: string): string {
 export function RowTask({ row }: { row: VacancyRow }) {
   if (row.working.length) return <div className="row-task working">{row.working.map((k) => WORKING_LABEL[k]).join(' · ')}</div>;
   if (row.ready) return <div className="row-task ready">{READY_LABEL[row.ready]}</div>;
+  if (row.interrupted.length) return <div className="row-task warn-text">прервано: {workNames(row.interrupted)}</div>;
   return null;
+}
+
+export function Interrupted({ row, onForget }: { row: VacancyRow; onForget: () => void }) {
+  if (!row.interrupted.length) return null;
+  return (
+    <p className="banner warn">
+      Приложение закрыли, и осталось не закончено: {workNames(row.interrupted)}. Само не повторится — запустите снова ·{' '}
+      <button className="link" onClick={() => api.forgetInterrupted(row.id).then(onForget)}>
+        Понятно
+      </button>
+    </p>
+  );
 }
 
 export function FoundInFile({ kept, found, onTake }: { kept: string | undefined; found: string; onTake: () => void }) {
@@ -110,11 +127,7 @@ export function notes(row: VacancyRow): string {
   return parts.join(' · ') || '—';
 }
 
-export function formatTime(iso: string): string {
-  const date = new Date(iso);
-  const sameDay = date.toDateString() === new Date().toDateString();
-  return date.toLocaleString('ru-RU', sameDay ? { hour: '2-digit', minute: '2-digit' } : { dateStyle: 'short', timeStyle: 'short' });
-}
+export const formatTime = (iso: string): string => shortTime(new Date(iso));
 
 export function daysAgo(iso: string | null): string {
   if (!iso) return '—';
