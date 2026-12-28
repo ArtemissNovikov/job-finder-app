@@ -6,6 +6,7 @@ import type {
   Channel,
   MapProposal,
   Reason,
+  StaleReason,
   TaskKind,
   VacancyFacts,
   VacancyRow,
@@ -241,9 +242,9 @@ export function getAnalysisDetails(db: Db, vacancyId: number): AnalysisDetails |
   };
 }
 
-export function analyzedMapHash(db: Db, vacancyId: number): string | null {
-  const row = one(db, "SELECT map_hash FROM analyses WHERE vacancy_id = ? AND analyzer = 'claude' ORDER BY id DESC LIMIT 1", vacancyId);
-  return row ? textOrNull(row, 'map_hash') : null;
+export function analyzedWith(db: Db, vacancyId: number): Record<StaleReason, string | null> {
+  const row = one(db, 'SELECT map_hash, terms_hash FROM analyses WHERE vacancy_id = ? ORDER BY id DESC LIMIT 1', vacancyId);
+  return { map: row ? textOrNull(row, 'map_hash') : null, terms: row ? textOrNull(row, 'terms_hash') : null };
 }
 
 export function counts(db: Db): Omit<AppState['counts'], 'interviews' | 'interviewsPending'> {

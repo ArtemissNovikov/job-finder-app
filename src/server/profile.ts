@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Db } from './db.ts';
-import type { ProximityEntry, ProximityKind, ProximityLevel, StoriesView, StoryView } from '../shared/types.ts';
+import { GRADES } from '../shared/role.ts';
+import type { ProximityEntry, ProximityKind, ProximityLevel, Settings, StoriesView, StoryView } from '../shared/types.ts';
 import * as repo from './repo.ts';
 import type { MapEntryInput } from './repo.ts';
 import { parseBullets } from './resume-bank.ts';
@@ -70,6 +71,13 @@ export function hashText(text: string): string {
 
 export function mapHashOf(db: Db): string {
   return hashText(renderProximityMap(listProximityMap(db), true));
+}
+
+export function termsHashOf({ conditions, role }: Pick<Settings, 'conditions' | 'role'>): string {
+  const sorted = (list: string[]) => list.toSorted();
+  const roles = role.roles.map((r) => JSON.stringify([r.name, sorted(r.aliases), GRADES.map((g) => [r.grades[g].fits, r.grades[g].condition])]));
+  const lists = [conditions.anyFormat, conditions.remoteOnly, conditions.languages, role.foreignProfessions, role.memoRules, roles];
+  return hashText(JSON.stringify(lists.map(sorted)));
 }
 
 const sameSubject = (subject: string) => {

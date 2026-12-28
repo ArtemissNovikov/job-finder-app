@@ -177,7 +177,7 @@ test('ADR 0012: правка карты — сначала предложени�
   assert.equal(app.getCard(ctx.db, id).row.status, 'to_decide');
   // Перепроверить: эта и другая вакансия с той же записью, но не вакансия с BPMN.
   assert.deepEqual(done.recheck!.vacancyIds, [id, other]);
-  assert.equal(app.getCard(ctx.db, other).mapChanged, true);
+  assert.deepEqual(app.getCard(ctx.db, other).stale, ['map']);
 
   // Отмена правки карты возвращает запись; журнал правок помнит отмену.
   await agent.undoEdit(deps, done.applied[0].editId!);

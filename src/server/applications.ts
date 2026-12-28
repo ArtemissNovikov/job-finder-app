@@ -1,11 +1,11 @@
 import type { Db } from './db.ts';
 import { transaction } from './db.ts';
-import type { ApplicationRow, ApplyWarning, Channel, ContactType, StatusEvent, VacancyCard, VacancyStatus, Verdict } from '../shared/types.ts';
-import { ACTIVE_STATUSES, AFTER_APPLY_STATUSES, FINISHED_STATUSES, RECHECK_STATUSES, VERDICTS, VERDICT_LABEL, companyLabel, verdictStatus } from '../shared/types.ts';
+import type { ApplicationRow, ApplyWarning, Channel, ContactType, StaleReason, StatusEvent, VacancyCard, VacancyStatus, Verdict } from '../shared/types.ts';
+import { ACTIVE_STATUSES, AFTER_APPLY_STATUSES, FINISHED_STATUSES, RECHECK_STATUSES, STALE_REASONS, VERDICTS, VERDICT_LABEL, companyLabel, verdictStatus } from '../shared/types.ts';
 import * as repo from './repo.ts';
 import { daysSince, ddmm } from '../shared/time.ts';
 import { normalizeCompany, normalizeText } from './dedup.ts';
-import { mapHashOf } from './profile.ts';
+import { mapHashOf, termsHashOf } from './profile.ts';
 
 export { markRejectedSeen, markVacancySeen as markSeen, messagesOf, saveMessage } from './repo.ts';
 
@@ -223,11 +223,12 @@ export function getCard(db: Db, id: number): VacancyCard {
   };
 }
 
-function recheckState(db: Db, id: number, status: VacancyStatus): { mapChanged: boolean; rechecking: boolean } {
+function recheckState(db: Db, id: number, status: VacancyStatus): { stale: StaleReason[]; rechecking: boolean } {
   const rechecking = repo.isQueued(db, id);
-  if (rechecking || !RECHECK_STATUSES.includes(status)) return { mapChanged: false, rechecking };
-  const analyzed = repo.analyzedMapHash(db, id);
-  return { mapChanged: Boolean(analyzed) && analyzed !== mapHashOf(db), rechecking };
+  if (rechecking || !RECHECK_STATUSES.includes(status)) return { stale: [], rechecking };
+  const analyzed = repo.analyzedWith(db, id);
+  const current = { map: mapHashOf(db), terms: termsHashOf(repo.getSettings(db)) };
+  return { stale: STALE_REASONS.filter((reason) => analyzed[reason] !== null && analyzed[reason] !== current[reason]), rechecking };
 }
 
 export function recheck(db: Db, ids: number[]): number[] {

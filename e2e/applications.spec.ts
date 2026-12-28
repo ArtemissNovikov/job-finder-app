@@ -80,3 +80,25 @@ test('CR-03: поиск находит завершённый отклик с в
   await expect(page.locator('tr', { hasText: DELTA })).toBeVisible();
   await expect(page.locator('.segmented button.active')).toHaveCount(0);
 });
+
+test('ST-04: изменились роль или условия — карточка говорит, что вердикт мог устареть, и предлагает перепроверить', async ({ page }) => {
+  const EPSILON = 'Системный аналитик (Страхование)';
+  let stale: VacancyCard['stale'] = ['terms'];
+  await page.route('**/api/vacancies/*', async (route) => {
+    const response = await route.fetch();
+    const body: VacancyCard = await response.json();
+    await route.fulfill({ response, json: { ...body, stale } });
+  });
+  let asked: unknown = null;
+  await page.route('**/api/recheck', (route) => {
+    asked = route.request().postDataJSON();
+    stale = [];
+    return route.fulfill({ json: { queued: 1 } });
+  });
+  await page.goto('/');
+  await open(page, EPSILON);
+  await expect(card(page).locator('.banner')).toContainText('изменились: роль или условия — вердикт мог устареть');
+  await card(page).getByRole('button', { name: 'Перепроверить' }).click();
+  await expect(card(page).locator('.banner')).toHaveCount(0);
+  expect(asked).toEqual({ vacancyIds: [await idOf(page, EPSILON)] });
+});

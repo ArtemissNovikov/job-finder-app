@@ -96,6 +96,7 @@ export function saveAnalysis(
     effort?: string | null;
     details?: unknown;
     versions?: { promptHash: string; rulesHash: string; mapHash: string };
+    termsHash?: string;
   },
 ): void {
   transaction(db, () => {
@@ -103,8 +104,8 @@ export function saveAnalysis(
     run(
       db,
       `INSERT INTO analyses (vacancy_id, verdict, reasons_json, analyzer, model, duration_ms, created_at,
-         result_json, effort, prompt_hash, rules_hash, map_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         result_json, effort, prompt_hash, rules_hash, map_hash, terms_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       job.vacancyId,
       result.verdict,
       JSON.stringify(result.reasons),
@@ -117,6 +118,7 @@ export function saveAnalysis(
       result.versions?.promptHash ?? null,
       result.versions?.rulesHash ?? null,
       result.versions?.mapHash ?? null,
+      result.termsHash ?? null,
     );
     setAnalysisResult(db, job.vacancyId, verdictStatus(result.verdict), { verdict: result.verdict, analysisError: null });
     run(db, "UPDATE jobs SET state = 'done', last_error = NULL, updated_at = ? WHERE id = ?", at, job.id);

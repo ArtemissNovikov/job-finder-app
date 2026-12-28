@@ -15,7 +15,7 @@ import { LINKEDIN_REGIONS, linkedinGeoId } from '../../shared/linkedin-places.ts
 import { REGIONS } from '../../shared/regions.ts';
 import type { FilterNumbers } from '../../shared/setup.ts';
 import { dayTimeRu, zonedParts } from '../../shared/time.ts';
-import { ASSESSMENT_LABEL, STATUS_LABEL, VERDICT_LABEL, stageLabel } from '../../shared/types.ts';
+import { ASSESSMENT_LABEL, STATUS_LABEL, VERDICT_LABEL, stageLabel, staleText } from '../../shared/types.ts';
 import type { Settings } from '../../shared/types.ts';
 import type { AgentDeps } from './action.ts';
 
@@ -107,7 +107,7 @@ export function vacancyContext(db: Db, vacancyId: number): string {
     `Статус: ${STATUS_LABEL[row.status]}${row.statusOwner === 'user' ? ' (поставил соискатель)' : ''}`,
     `Вердикт анализа: ${row.verdict ? VERDICT_LABEL[row.verdict] : row.analysisError ? `ошибка анализа: ${row.analysisError}` : 'нет'}`,
     details?.summary ? `Главная причина: ${details.summary}` : '',
-    card.mapChanged ? 'Карта изменилась после разбора — вердикт мог устареть.' : '',
+    card.stale.length ? `${staleText(card.stale)}.` : '',
     card.rechecking ? 'Вакансия сейчас в очереди на перепроверку.' : '',
     reasons ? `Требования и оценка:\n${reasons}` : '',
     proposals ? `Предложения анализа в карту:\n${proposals}` : '',

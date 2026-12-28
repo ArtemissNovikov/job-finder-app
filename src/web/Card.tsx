@@ -21,6 +21,7 @@ import {
   companyLabel,
   contactCompany,
   isPositiveVerdict,
+  staleText,
   standingVerdict,
 } from '../shared/types.ts';
 import { daysSince } from '../shared/time.ts';
@@ -202,9 +203,9 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
 
       <div className="card-body">
         {card.rechecking && <p className="banner">Вакансия в очереди на перепроверку — вердикт обновится после анализа.</p>}
-        {card.mapChanged && (
+        {card.stale.length > 0 && (
           <p className="banner warn">
-            Карта изменилась после разбора — вердикт мог устареть ·{' '}
+            {staleText(card.stale)} ·{' '}
             <button className="link" onClick={() => api.recheck([id]).then(() => (load(), onChanged()))}>
               Перепроверить
             </button>

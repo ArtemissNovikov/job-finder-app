@@ -11,6 +11,8 @@ import type { SourceModule } from '../src/server/sources/types.ts';
 import { buildArgs, buildSystemPrompt, extractMemo, parseCliOutput, parseResetTime } from '../src/server/analysis/claude.ts';
 import { depthFor } from '../src/server/messages.ts';
 import { isRecord, readable, text } from '../src/shared/read.ts';
+import { DEFAULT_CONDITIONS } from '../src/shared/conditions.ts';
+import { DEFAULT_ROLE } from '../src/shared/role.ts';
 import { refusalKind } from '../src/shared/types.ts';
 import { parseUsage } from '../src/server/usage.ts';
 import { importProximityMap, listProximityMap, renderProximityMap } from '../src/server/profile.ts';
@@ -161,6 +163,62 @@ test('08 BR-06: отсеянные проверяются просмотром �
   migrate(db, 13);
   db.exec(`PRAGMA user_version = ${migrate(db, 13)}`);
   assert.equal(repo.counts(db).rejectedUnseen, 2);
+});
+
+test('ST-04: роль, грейды, страны, языки или особые правила изменились после разбора — вердикт помечен, кто бы его ни вынес; остальные правки не помечают', async () => {
+  const db = freshDb();
+  const grade = (fits: boolean, condition = '') => ({ fits, condition });
+  const grades = { intern: grade(false), junior: grade(false), middle: grade(true), senior: grade(true), lead: grade(false) };
+  const role = { ...DEFAULT_ROLE, roles: [{ id: 'r1', name: 'Line cook', aliases: ['cook', 'chef'], grades }], memoRules: ['ночные смены — не подходит'], foreignProfessions: ['waiter', 'barista'] };
+  const conditions = { ...DEFAULT_CONDITIONS, anyFormat: ['RS', 'AM'], remoteOnly: ['DE'], languages: ['ru', 'en'] };
+  repo.updateSettings(db, { role, conditions });
+  for (const [id, text] of [['claude', LONG], ['prefilter', `Другая вакансия. ${LONG}`], ['language', 'Odgovornosti\n- Prikupljanje i dokumentovanje zahteva za platne proizvode\n- Opisivanje procesa u BPMN notaciji\n\nUslovi\n- Najmanje tri godine iskustva u poslovnoj ili sistemskoj analizi\n- Dobro poznavanje SQL-a\n- Odlično poznavanje engleskog jezika']]) {
+    ingest(db, id, vacancy(id, text, `Company ${id}`));
+  }
+  const worker = new Worker(db, {
+    analyzer: scripted([{ kind: 'ok', verdict: 'ok', reasons: [], model: null }]),
+    prefilter: { check: async () => ({ kind: 'ok', stop: true, factor: 'banned_country', reason: 'другая страна', quote: null, model: 'haiku', durationMs: 1 }) },
+    sourceFlags: { prefilter: { prefilter: true } },
+    retryDelayMs: () => 0,
+  });
+  worker.stop();
+  await drain(worker);
+  const all = [...repo.listVacancies(db, 'to_decide'), ...repo.listVacancies(db, 'rejected')];
+  assert.deepEqual(db.prepare('SELECT analyzer FROM analyses ORDER BY analyzer').all().map((r) => r.analyzer), ['language', 'prefilter', 'scripted']);
+  const stale = () => new Set(all.map((row) => applications.getCard(db, row.id).stale.join()));
+  assert.deepEqual(stale(), new Set(['']));
+
+  const same = [
+    { role: { ...role, name: 'Повар', hiringManagers: 'шеф', skillGroups: ['Кухня'], hiringManagerQueries: ['head chef'] }, concurrency: 1 },
+    { role: { ...role, roles: [{ ...role.roles[0], id: 'r9', aliases: ['chef', 'cook'] }], foreignProfessions: ['barista', 'waiter'] }, conditions: { ...conditions, anyFormat: ['AM', 'RS'], languages: ['en', 'ru'] } },
+  ];
+  for (const patch of same) {
+    repo.updateSettings(db, patch);
+    assert.deepEqual(stale(), new Set(['']), JSON.stringify(patch).slice(0, 80));
+    repo.updateSettings(db, { role, conditions });
+  }
+  const changed = [
+    { role: { ...role, roles: [...role.roles, { id: 'r2', name: 'Baker', aliases: [], grades }] } },
+    { role: { ...role, roles: [{ ...role.roles[0], aliases: ['cook'] }] } },
+    { role: { ...role, roles: [{ ...role.roles[0], grades: { ...grades, lead: grade(true) } }] } },
+    { role: { ...role, roles: [{ ...role.roles[0], grades: { ...grades, senior: grade(true, 'без ночных смен') } }] } },
+    { role: { ...role, memoRules: [] } },
+    { role: { ...role, foreignProfessions: ['waiter'] } },
+    { conditions: { ...conditions, anyFormat: ['RS'] } },
+    { conditions: { ...conditions, anyFormat: ['RS'], remoteOnly: ['DE', 'AM'] } },
+    { conditions: { ...conditions, languages: ['ru'] } },
+  ];
+  for (const patch of changed) {
+    repo.updateSettings(db, patch);
+    assert.deepEqual(stale(), new Set(['terms']), JSON.stringify(patch));
+    repo.updateSettings(db, { role, conditions });
+    assert.deepEqual(stale(), new Set(['']), 'вернули как было — пометки нет');
+  }
+  assert.equal(repo.countJobs(db).pending, 0, 'сама перепроверка не запускается');
+
+  db.exec('UPDATE analyses SET terms_hash = NULL');
+  repo.updateSettings(db, changed[0]);
+  assert.deepEqual(stale(), new Set(['']), 'разобранные до обновления не помечаются');
 });
 
 test('S-10: после 3 ошибок — во «Входящие» без вердикта с пометкой', async () => {

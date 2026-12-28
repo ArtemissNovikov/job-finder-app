@@ -122,6 +122,11 @@ export interface ApplyWarning {
   text: string;
 }
 
+export const STALE_REASONS = ['map', 'terms'] as const;
+export type StaleReason = (typeof STALE_REASONS)[number];
+const STALE_LABEL: Record<StaleReason, string> = { map: 'карта', terms: 'роль или условия' };
+export const staleText = (stale: StaleReason[]) => `После разбора изменились: ${stale.map((reason) => STALE_LABEL[reason]).join(', ')} — вердикт мог устареть`;
+
 export interface VacancyCard {
   row: VacancyRow;
   description: string;
@@ -132,7 +137,7 @@ export interface VacancyCard {
   history: StatusEvent[];
   warnings: ApplyWarning[];
   interviews: Interview[];
-  mapChanged: boolean;
+  stale: StaleReason[];
   rechecking: boolean;
 }
 

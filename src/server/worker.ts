@@ -6,6 +6,7 @@ import type { Analyzer, AnalysisOutcome, CallFailure } from './analysis/types.ts
 import { FACTOR_LABEL } from './analysis/prefilter.ts';
 import type { Prefilter } from './analysis/prefilter.ts';
 import type { Reason, Settings, WorkerPause } from '../shared/types.ts';
+import { termsHashOf } from './profile.ts';
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 
@@ -155,6 +156,7 @@ export class Worker {
     const analyzer = this.options.analyzer;
     const started = Date.now();
     const flags = this.options.sourceFlags?.[job.sourceId] ?? {};
+    const save = (result: Parameters<typeof repo.saveAnalysis>[2]) => repo.saveAnalysis(this.db, job, { ...result, termsHash: termsHashOf(settings) });
     const input = { vacancyId: job.vacancyId, title: job.title, company: job.company, description: job.description, hints: job.hints };
     let outcome: AnalysisOutcome;
     try {
@@ -163,7 +165,7 @@ export class Worker {
         const reasons: Reason[] = [
           { level: 'refusal', requirement: `Язык текста: вакансия написана на ${LANGUAGE_PREP[lang.code] ?? lang.code} — рабочая среда, скорее всего, на этом языке`, quote: lang.quote, quoteFound: true, mandatory: true, kind: 'condition', assessment: 'condition' },
         ];
-        repo.saveAnalysis(this.db, job, { verdict: 'no', reasons, analyzer: 'language', model: null, durationMs: Date.now() - started });
+        save({ verdict: 'no', reasons, analyzer: 'language', model: null, durationMs: Date.now() - started });
         return;
       }
       const pre = flags.prefilter && this.options.prefilter ? await this.options.prefilter.check(input, settings) : null;
@@ -172,7 +174,7 @@ export class Worker {
         const reasons: Reason[] = [
           { level: 'refusal', requirement: `${FACTOR_LABEL[pre.factor]}: ${pre.reason}`, quote: pre.quote ?? '', quoteFound: true, mandatory: true, kind: 'condition', assessment: 'condition' },
         ];
-        repo.saveAnalysis(this.db, job, { verdict: 'no', reasons, analyzer: 'prefilter', model: pre.model, durationMs: pre.durationMs, effort: settings.prefilterEffort });
+        save({ verdict: 'no', reasons, analyzer: 'prefilter', model: pre.model, durationMs: pre.durationMs, effort: settings.prefilterEffort });
         return;
       } else {
         this.countCall(job.id);
@@ -184,7 +186,7 @@ export class Worker {
     }
 
     if (outcome.kind === 'ok') {
-      repo.saveAnalysis(this.db, job, {
+      save({
         verdict: outcome.verdict,
         reasons: outcome.reasons,
         analyzer: analyzer.name,

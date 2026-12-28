@@ -448,6 +448,9 @@ export const MIGRATIONS: readonly string[] = [
     guard('check_runs', json('results_json', 'array')) +
     guard('settings', anyJson('value')) +
     guard('title_decisions', oneOf('decision', 'keep', 'drop_role', 'drop_grade')),
+  `
+  ALTER TABLE analyses ADD COLUMN terms_hash TEXT;
+  `,
 ];
 
 export function openDb(path: string): OpenDb {
