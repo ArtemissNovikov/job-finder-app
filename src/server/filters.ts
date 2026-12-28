@@ -146,7 +146,7 @@ export function planFilters(settings: Settings, inputs: FilterInput[], working: 
         ? { source, level, geoId: geoOf(place, existing?.geoId ?? null), feed: null }
         : { source, level: null, geoId: null, feed: { id: null, name: '', ...existing?.feed, criteria: criteria ?? {} } };
     if (existing) {
-      const sameSearch = sameFilter(existing, draft) && JSON.stringify(criteria ?? {}) === JSON.stringify(existing.feed?.criteria ?? {});
+      const sameSearch = existing.reset?.reason !== 'hirify_missing' && sameFilter(existing, draft) && JSON.stringify(criteria ?? {}) === JSON.stringify(existing.feed?.criteria ?? {});
       if (sameSearch && JSON.stringify(roleIds) === JSON.stringify(rolesOf(settings.role, existing).map((r) => r.id))) {
         ops.push({ kind: 'skip', note: `«${keywords}»: в фильтре ничего не меняется` });
         continue;
@@ -168,9 +168,28 @@ export function describeOps(role: Role, ops: FilterOp[]): string[] {
   return ops.map((op) => {
     if (op.kind === 'skip') return `не будет сделано — ${op.note}`;
     if (op.kind === 'delete') return `− ${src(op.filter)}: ${filterTitle(role, op.filter)}`;
-    if (op.kind === 'change') return `${src(op.after)}: ${filterTitle(role, op.before)} → ${filterTitle(role, op.after)}`;
+    if (op.kind === 'change') {
+      const again = op.before.reset?.reason === 'hirify_missing' && !op.after.reset ? 'создать поиск заново — ' : '';
+      return `${src(op.after)}: ${again}${filterTitle(role, op.before)} → ${filterTitle(role, op.after)}`;
+    }
     const noGeo = op.filter.source === 'linkedin' && !op.filter.geoId ? ' (номер места LinkedIn ещё не собран — проверить и собирать по нему пока нельзя)' : '';
     return `+ ${src(op.filter)}: ${filterTitle(role, op.filter)}${noGeo}`;
+  });
+}
+
+export function filterFields({ role, conditions }: Settings, ops: FilterOp[]): { title: string; was: Record<string, string> | null; will: Record<string, string> | null }[] {
+  const saved = (f: Filter) => fields(syncCountryFlags([f], conditions).filters[0]);
+  const fields = (f: Filter) => ({
+    Роли: rolesOf(role, f).map((r) => r.name).join(', '),
+    'Условия поиска hirify': f.feed ? Object.entries(f.feed.criteria).map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`).join('; ') : '',
+    'Отметка «Подходит»': f.approved ? 'стоит' : '',
+    Включён: f.enabled ? 'да' : '',
+    'Пометка «!»': [f.reset?.note, f.countryFlagged && 'страны нет в «Моих условиях»'].filter(Boolean).join(', '),
+  });
+  return ops.flatMap((op) => {
+    if (op.kind === 'skip') return [];
+    if (op.kind === 'change') return [{ title: filterTitle(role, op.after), was: fields(op.before), will: saved({ ...op.after, enabled: op.before.enabled }) }];
+    return [{ title: filterTitle(role, op.filter), was: op.kind === 'delete' ? fields(op.filter) : null, will: op.kind === 'create' ? saved(op.filter) : null }];
   });
 }
 

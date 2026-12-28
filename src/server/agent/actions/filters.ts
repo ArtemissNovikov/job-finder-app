@@ -1,10 +1,10 @@
-import { describeOps, planFilters, returnFeeds, saveFilters, saveOps, sendOps, withoutEdit } from '../../filters.ts';
+import { describeOps, filterFields, planFilters, returnFeeds, saveFilters, saveOps, sendOps, withoutEdit } from '../../filters.ts';
 import type { FilterOp } from '../../filters.ts';
 import * as repo from '../../repo.ts';
 import { filterTitle, sanitizeFilters } from '../../../shared/filters.ts';
 import type { Filter } from '../../../shared/filters.ts';
 import { readable, record } from '../../../shared/read.ts';
-import { ActionFailure, defineAction } from '../action.ts';
+import { ActionFailure, defineAction, fieldLines } from '../action.ts';
 import type { Undo } from '../action.ts';
 import { same } from '../undo.ts';
 
@@ -29,7 +29,11 @@ export const filtersSet = defineAction<{ ops: FilterOp[]; notDone: string[] }, {
     if (notDone.length === ops.length) throw new ActionFailure(notDone.join('; '));
     return { ops, notDone };
   },
-  describe: ({ db }, { ops }) => `Фильтры · ${describeOps(repo.getSettings(db).role, ops).join(' | ')}`,
+  describe({ db }, { ops }) {
+    const now = repo.getSettings(db);
+    const lines = filterFields(now, ops).map(({ title, was, will }) => `«${title}» · ${fieldLines(was, will).join(' · ')}`);
+    return [`Фильтры · ${describeOps(now.role, ops).join(' | ')}`, ...lines].join('\n');
+  },
   async send({ db, hirifyKey }, { ops, notDone }) {
     const { done, failed } = await sendOps(db, ops, hirifyKey);
     return { ops: done, notDone: [...failed, ...notDone] };

@@ -14,10 +14,8 @@ import { listProximityMap } from './profile.ts';
 import { resumeForModel } from './resume-file.ts';
 import { roleForAgent } from '../shared/role.ts';
 import { MARK_LABEL, STEP_BUTTON, STEP_TITLE, haveList } from '../shared/setup.ts';
-import type { OnbStep } from '../shared/setup.ts';
+import type { OnbStep, TurnReason } from '../shared/setup.ts';
 import type { AgentActionType, Settings } from '../shared/types.ts';
-
-export type TurnReason = 'reply' | 'confirmed' | 'open' | 'stale' | 'checked' | 'connected';
 
 type AgentStep = Exclude<OnbStep, 'resume'>;
 
@@ -54,7 +52,7 @@ const STEP_TEXT: Record<AgentStep, string> = {
 Неотмеченное в карту не попадает — это не ошибка, шаг можно закрыть.`,
   conditions: `Шаг «Условия»: языки, два списка стран и особые правила — то, по чему вакансия отсеивается независимо от опыта.
 1. Подтверди языки из резюме и одним сообщением спроси: где он готов жить и работать в любом формате — офис, гибрид, удалёнка; где готов жить, но работать только удалённо; в каких отраслях и типах компаний не хочет работать; что ещё точно не подходит. Скажи, что можно называть регионы — «ЕС», «страны Залива».
-2. Он отвечает одной репликой — запиши сразу: языки и страны — conditions_set; отрасли, типы компаний и прочее — особыми правилами: role_set с memoRules (весь список целиком: прежние правила из <special_rules> плюс новые), формулировку обобщи до условия («гемблинг — не подходит»). Потом коротко перескажи, что записал.
+2. Он отвечает одной репликой — запиши сразу: языки и страны — conditions_set; отрасли, типы компаний и прочее — особыми правилами: role_set с memoRules: {"add": ["гемблинг — не подходит"], "remove": []}. В add — только новые, прежние из <special_rules> остаются сами; отменил правило — его строка дословно в remove. Формулировку обобщи до условия. Потом коротко перескажи, что записал.
 3. Вопрос о составе региона («почему в Заливе нет Ирака?») — объясни состав из <regions> и предложи region_edit.
 Страны он убирает и переносит щелчком сам; регион, языки и правила называет тебе. Оба списка пусты — подойдёт только удалёнка без привязки к стране: скажи об этом, шаг закрывается и так.`,
   sources: `Шаг «Источники»: фильтры, по которым приложение будет искать вакансии, и что по ним приходит.
@@ -118,10 +116,9 @@ async function stepContext(deps: AgentDeps, step: AgentStep, settings: Settings)
 }
 
 const thinking = new Set<OnbStep>();
-const failed = new Map<OnbStep, TurnReason>();
 
 export const isThinking = (step: OnbStep): boolean => thinking.has(step);
-export const failedTurn = (step: OnbStep): TurnReason | null => failed.get(step) ?? null;
+export const failedTurn = (db: Db, step: OnbStep): TurnReason | null => (thinking.has(step) ? null : (repo.getSettings(db).onboarding.unanswered[step] ?? null));
 
 export function addEvent(db: Db, step: OnbStep, text: string): void {
   if (step === 'resume') return;
@@ -136,7 +133,8 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
   if (step === 'resume' || thinking.has(step)) return false;
   const { db } = deps;
   thinking.add(step);
-  failed.delete(step);
+  const started = repo.getSettings(db).onboarding;
+  repo.updateSettings(db, { onboarding: { ...started, unanswered: { ...started.unanswered, [step]: reason } } });
   const convId = repo.openConversation(db, null, repo.stepScope(step));
   try {
     const settings = repo.getSettings(db);
@@ -169,7 +167,6 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
           : `Агент не ответил: ${failureText(read)}. Ничего не изменилось — нажмите «Повторить». Править щелчком можно и без агента.`;
       log('warn', `агент шага «${STEP_TITLE[step]}»: ${read.kind === 'limit' ? 'лимит подписки' : read.message}`);
       repo.addMessage(db, convId, 'app', text);
-      failed.set(step, reason);
       return false;
     }
     const { reply, actions } = readAnswer(read.output);
@@ -177,13 +174,13 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
     repo.markEventsSeen(db, convId);
     repo.addMessage(db, convId, 'agent', reply, data);
     const onboarding = repo.getSettings(db).onboarding;
-    repo.updateSettings(db, { onboarding: { ...onboarding, steps: { ...onboarding.steps, [step]: { ...onboarding.steps[step], greeted: true, stale: false } } } });
+    const { [step]: _, ...unanswered } = onboarding.unanswered;
+    repo.updateSettings(db, { onboarding: { ...onboarding, unanswered, steps: { ...onboarding.steps, [step]: { ...onboarding.steps[step], greeted: true, stale: false } } } });
     after();
     return true;
   } catch (error) {
     log('error', `агент шага «${STEP_TITLE[step]}»: сбой`, error);
     repo.addMessage(db, convId, 'app', `Агент не ответил: ${error instanceof Error ? error.message : String(error)}. Ничего не изменилось — нажмите «Повторить».`);
-    failed.set(step, reason);
     return false;
   } finally {
     thinking.delete(step);
@@ -192,5 +189,4 @@ export async function stepTurn(deps: AgentDeps, step: OnbStep, reason: TurnReaso
 
 export function resetTurns(): void {
   thinking.clear();
-  failed.clear();
 }

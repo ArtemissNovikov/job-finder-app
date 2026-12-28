@@ -3,13 +3,32 @@ import { awaitingProposals } from '../approval.ts';
 import * as repo from '../repo.ts';
 import type { Conversation } from '../../shared/types.ts';
 import { record, text } from '../../shared/read.ts';
+import { headline } from '../../shared/text.ts';
+
+const answering = new WeakMap<Db, Set<number>>();
+
+export async function whileAnswering<T>(db: Db, convId: number, work: () => Promise<T>): Promise<T> {
+  const open = answering.get(db) ?? new Set();
+  answering.set(db, open.add(convId));
+  try {
+    return await work();
+  } finally {
+    open.delete(convId);
+  }
+}
+
+export function isInterrupted(db: Db, convId: number | null): boolean {
+  return convId !== null && !answering.get(db)?.has(convId) && repo.storedMessages(db, convId).at(-1)?.role === 'user';
+}
 
 export function getConversation(db: Db, vacancyId: number | null, scope: string | null = null): Conversation {
-  const messages = repo.storedMessages(db, repo.findConversation(db, vacancyId, scope));
+  const convId = repo.findConversation(db, vacancyId, scope);
+  const messages = repo.storedMessages(db, convId);
   const undone = repo.undoneEdits(db);
   return {
     vacancyId,
     historyLimit: repo.getSettings(db).agentHistoryLimit,
+    interrupted: isInterrupted(db, convId),
     awaiting: awaitingProposals(messages.map((m) => m.data)).map((p) => p.id),
     messages: messages.map((m) => ({
       id: m.id,
@@ -34,8 +53,8 @@ export function renderConversation(messages: repo.StoredMessage[]): string {
   for (const m of messages) {
     const who = m.role === 'user' ? 'соискатель' : m.role === 'agent' ? 'агент' : m.role === 'event' ? 'событие' : 'приложение';
     lines.push(`[${who}] ${m.text}`);
-    for (const p of m.data.proposals ?? []) lines.push(`  (предложение ${p.id}, ${p.type}: ${p.detail}; params: ${JSON.stringify(p.params)})`);
-    for (const a of m.data.applied ?? []) lines.push(`  (применено${a.proposalId ? ` предложение ${a.proposalId}` : ''}: ${a.summary})`);
+    for (const p of m.data.proposals ?? []) lines.push(`  (предложение ${p.id}, ${p.type}: ${headline(p.detail)}; params: ${JSON.stringify(p.params)})`);
+    for (const a of m.data.applied ?? []) lines.push(`  (применено${a.proposalId ? ` предложение ${a.proposalId}` : ''}: ${headline(a.summary)})`);
     for (const id of m.data.withdrawn ?? []) lines.push(`  (снято предложение ${id})`);
     for (const e of m.data.errors ?? []) lines.push(`  (не выполнено: ${e})`);
     if (m.data.recheck) lines.push(`  (приложение: ${m.data.recheck.text}; номера вакансий: ${m.data.recheck.vacancyIds.join(', ')})`);

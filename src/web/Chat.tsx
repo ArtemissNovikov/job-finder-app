@@ -5,7 +5,7 @@ import { oneOf } from '../shared/read.ts';
 import { RESUME_LANGS } from '../shared/resume.ts';
 import { FoundInFile, disagreeText, keysOf, useBack, useFailure, useOnce } from './common.tsx';
 import { ACTIVE_STATUSES, isPositiveVerdict, standingVerdict } from '../shared/types.ts';
-import { ProposalList, awaitingOf } from './Proposals.tsx';
+import { Applied, ProposalList, awaitingOf } from './Proposals.tsx';
 import { api } from './api.ts';
 import { WAVE_BARS, clock, useDictation } from './dictation.ts';
 import { addToDraft, readDraft, sendDraft, settleSent, useDraft, writeDraft } from './drafts.ts';
@@ -27,6 +27,13 @@ const answering = new Map<string, Promise<Conversation>>();
 function ask(vacancyId: number | null, said: string): Promise<Conversation> {
   const draft = draftOf(vacancyId);
   const answer = sendDraft(draft, said, () => api.say(vacancyId, said)).finally(() => answering.delete(draft));
+  answering.set(draft, answer);
+  return answer;
+}
+
+function retry(vacancyId: number | null): Promise<Conversation> {
+  const draft = draftOf(vacancyId);
+  const answer = api.retryAnswer(vacancyId).finally(() => answering.delete(draft));
   answering.set(draft, answer);
   return answer;
 }
@@ -242,6 +249,14 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
           </Fragment>
         ))}
         {waiting && <p className="muted chat-wait">Агент отвечает…</p>}
+        {conversation?.interrupted && !waiting && !saving && (
+          <p className="warn-text small">
+            Ответ агента прервался. Реплика сохранена.{' '}
+            <button type="button" onClick={() => void follow(retry(vacancyId))}>
+              Повторить
+            </button>
+          </p>
+        )}
         <div ref={bottom} />
       </div>
 
@@ -332,7 +347,7 @@ function Message({ message: m, awaiting, busy, onYes, onUndo, onRecheck }: Messa
       {m.applied.map(({ editId, summary, undone }, i) => (
         <div key={i} className={undone ? 'applied undone' : 'applied'}>
           {undone ? 'Отменено: ' : '✓ Применено: '}
-          {summary}
+          <Applied detail={summary} />
           {editId !== null && !undone && (
             <>
               {' · '}

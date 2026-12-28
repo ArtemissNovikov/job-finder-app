@@ -478,7 +478,7 @@ test('08 TP-5b: интервью через агента — предложен�
 
   conv = await agent.sendMessage(deps, null, 'да');
   last = conv.conversation.messages.at(-1)!;
-  assert.match(last.applied[0].summary, /статус → «Техническое интервью»/);
+  assert.match(last.applied[0].summary, /Статус отклика: Отклик → Техническое интервью/);
   const [saved] = interviews.listInterviews(ctx.db);
   assert.equal(saved.startsAt, '2026-11-12T09:00:00.000Z');
   assert.equal(saved.employerTz, 'Europe/Belgrade');

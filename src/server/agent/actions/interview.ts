@@ -4,7 +4,7 @@ import * as repo from '../../repo.ts';
 import { numberOrNull, oneOf, orNull, record } from '../../../shared/read.ts';
 import { dayTimeRu, hhmm, isTimeZone, parseLocal, zoneLabel } from '../../../shared/time.ts';
 import { INTERVIEW_OUTCOMES, INTERVIEW_STAGES, STAGE_STATUS, STATUS_LABEL, stageLabel } from '../../../shared/types.ts';
-import { ActionFailure, defineAction, messageOf, optStr, str } from '../action.ts';
+import { ActionFailure, defineAction, fieldLines, messageOf, optStr, str } from '../action.ts';
 import type { Context, Params } from '../action.ts';
 import { ownFields, undoStatus } from '../undo.ts';
 
@@ -46,6 +46,16 @@ function checked<T>(step: () => T): T {
   }
 }
 
+const shownFields = (i: Omit<InterviewFields, 'outcome'> & Partial<Pick<InterviewFields, 'outcome'>>, tz: string) => ({
+  Этап: stageLabel(i),
+  Время: `${dayTimeRu(new Date(i.startsAt), tz)} у вас`,
+  Длительность: `${i.durationMin} мин`,
+  'Пояс, в котором назвали время': zoneLabel(i.employerTz),
+  Ссылка: i.link,
+  'В календаре': i.inCalendar ? 'да' : 'нет',
+  '«Как прошло?»': i.outcome ? { next: 'дальше', declined: 'отказ' }[i.outcome] : null,
+});
+
 function storedFields(value: unknown): InterviewFields | null {
   const i = record(value);
   const stage = oneOf(INTERVIEW_STAGES, i.stage);
@@ -70,6 +80,9 @@ export const interviewSet = defineAction<interviews.InterviewInput, InterviewCha
     checked(() => interviews.checkInput(db, input));
     const tz = repo.getSettings(db).timeZone;
     const v = repo.vacancyHead(db, input.vacancyId);
+    const old = input.interviewId === null ? null : interviews.getInterview(db, input.interviewId);
+    const status = STAGE_STATUS[input.stage];
+    const next = { ...input, stageName: input.stageName ?? null, startsAt: input.startsAt.toISOString() };
     const theirs = input.employerTz !== tz ? ` · ${hhmm(input.startsAt, input.employerTz)} ${zoneLabel(input.employerTz)}` : '';
     return [
       `Интервью · ${input.interviewId !== null ? 'перенести · ' : ''}${v?.company ? `${v.company} — ` : ''}${v?.title ?? ''}`,
@@ -77,18 +90,17 @@ export const interviewSet = defineAction<interviews.InterviewInput, InterviewCha
       `${dayTimeRu(input.startsAt, tz)} у вас${theirs}`,
       `${input.durationMin} мин`,
       input.link ? `ссылка: ${input.link}` : 'ссылки нет',
-      input.inCalendar ? 'в календаре: да' : 'в календаре: нет',
+      [
+        input.inCalendar ? 'в календаре: да' : 'в календаре: нет',
+        ...(old ? fieldLines(shownFields(old, tz), shownFields(next, tz)) : []),
+        ...(v && status ? fieldLines({ 'Статус отклика': STATUS_LABEL[v.status] }, { 'Статус отклика': STATUS_LABEL[status] }) : []),
+      ].join('\n'),
     ].join(' · ');
   },
-  apply({ db }, input, detail) {
+  apply({ db }, input) {
     const { vacancyId } = input;
-    const { id, before, saved, statusEvent, statusChanged } = checked(() => interviews.saveInterview(db, input));
-    const status = STAGE_STATUS[input.stage];
-    return {
-      change: { before: { before, statusEvent }, after: { id, vacancyId, saved } },
-      vacancyId,
-      summary: statusChanged && status ? `${detail} · статус → «${STATUS_LABEL[status]}»` : detail,
-    };
+    const { id, before, saved, statusEvent } = checked(() => interviews.saveInterview(db, input));
+    return { change: { before: { before, statusEvent }, after: { id, vacancyId, saved } }, vacancyId };
   },
   undo: {
     read(edit) {

@@ -63,7 +63,6 @@ export interface Saved {
   before: Interview | null;
   saved: Interview;
   statusEvent: number | null;
-  statusChanged: boolean;
 }
 
 export function saveInterview(db: Db, input: InterviewInput): Saved {
@@ -78,9 +77,8 @@ function writeInterview(db: Db, input: InterviewInput): Saved {
   if (before) repo.updateInterview(db, before.id, { ...fields, outcome: null });
   const id = before?.id ?? repo.insertInterview(db, input.vacancyId, fields);
   const target = STAGE_STATUS[stage];
-  const statusChanged = !!target && repo.vacancyHead(db, input.vacancyId)?.status !== target;
-  if (target && statusChanged) setStatus(db, input.vacancyId, target, `${NOTE}${stageLabel(fields).toLowerCase()}`);
-  return { id, before, saved: getInterview(db, id), statusEvent: target ? repo.standingEvent(db, input.vacancyId, target, NOTE) : null, statusChanged };
+  if (target && repo.vacancyHead(db, input.vacancyId)?.status !== target) setStatus(db, input.vacancyId, target, `${NOTE}${stageLabel(fields).toLowerCase()}`);
+  return { id, before, saved: getInterview(db, id), statusEvent: target ? repo.standingEvent(db, input.vacancyId, target, NOTE) : null };
 }
 
 export function pastStart(date: string, time: string | null, tz: string, now = new Date()): Date | null {

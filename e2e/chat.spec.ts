@@ -2,6 +2,20 @@ import { expect, test } from '@playwright/test';
 import type { ProximityEntry } from '../src/shared/types.ts';
 import { VACANCIES } from './data.ts';
 
+test('25 ER-MOD: приложение закрыли, пока агент отвечал, — реплика на месте, «Повторить» приносит ответ', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('tr', { hasText: VACANCIES[5].title }).click();
+  await page.locator('.card').getByRole('button', { name: /Агент/ }).click();
+  const log = page.locator('.chat-log');
+  await expect(log).toContainText('Что в этой вакансии главное?');
+  await expect(log).toContainText('Ответ агента прервался');
+  await log.getByRole('button', { name: 'Повторить' }).click();
+  await expect(log).toContainText('Агент отвечает…');
+  await expect(log).toContainText('Тестовый ответ агента.');
+  await expect(log.getByRole('button', { name: 'Повторить' })).toHaveCount(0);
+  await expect(log.getByText('Что в этой вакансии главное?')).toHaveCount(1);
+});
+
 test('ADR 0012: «Да» у каждого предложения и «Да» у последнего — записано, отменяется', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -25,6 +39,17 @@ test('ADR 0012: «Да» у каждого предложения и «Да» у
 
   const map: ProximityEntry[] = await (await page.request.get('/api/profile/map')).json();
   expect(map.map((e) => e.subject)).toEqual(expect.arrayContaining(['Redpanda', 'Temporal']));
+  // Правка записи: прежнее и новое значение видны до «Да», длинный текст разворачивается.
+  await chat.getByPlaceholder('Наговорите или напишите…').fill('уточни основание');
+  await chat.getByRole('button', { name: 'Отправить' }).click();
+  const proposal = chat.locator('.proposal');
+  await expect(proposal.last()).toContainText('Чем подтверждается, было: два года');
+  await expect(proposal.last()).toContainText('Чем подтверждается, станет: два года: очереди событий');
+  await expect(proposal.last()).not.toContainText('последнее слово');
+  await proposal.last().getByRole('button', { name: 'Показать полностью' }).click();
+  await expect(proposal.last()).toContainText('последнее слово');
+  await expect(chat.getByRole('button', { name: 'Да', exact: true })).toBeVisible();
+
   await chat.getByRole('button', { name: 'Отменить' }).first().click();
   await expect(chat.locator('.applied.undone')).toContainText('Temporal');
   expect(errors, 'ошибки в консоли браузера').toEqual([]);

@@ -330,7 +330,7 @@ test('25 ER-MOD-01…ER-MOD-04: агент не ответил — реплик�
   setup.kick(w.deps, 'role');
   await w.settle();
   let view = setup.viewOf(w.deps);
-  assert.deepEqual([view.agentFailed, view.thinking, failedTurn('role')], [true, false, 'open']);
+  assert.deepEqual([view.agentFailed, view.thinking, failedTurn(w.db, 'role')], [true, false, 'open']);
   assert.match(view.conversation!.messages.at(-1)!.text, /Агент не ответил: claude: timeout\. Ничего не изменилось — нажмите «Повторить»/);
   assert.equal(repo.getSettings(w.db).onboarding.steps.role.greeted, false, 'обращение не считается сделанным');
   setup.kick(w.deps, 'role');
@@ -411,7 +411,7 @@ test('ADR 0012, «Да» — без модели: на шаге настройк
   await setup.confirm(w.deps, 'role', shown);
   await w.settle();
   assert.equal(repo.getSettings(w.db).role.roles[0].name, 'Line cook');
-  assert.equal(failedTurn('role'), 'confirmed');
+  assert.equal(failedTurn(w.db, 'role'), 'confirmed');
   await assert.rejects(setup.confirm(w.deps, 'role', shown), /больше не ждёт/);
 
   w.failAgent(null);

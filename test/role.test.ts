@@ -105,7 +105,7 @@ test('06 GR-02, RL-09: таблица ролей и грейдов — разб�
   );
   assert.equal(sanitizeRole({ roles: 'повар' }).roles, undefined, 'таблица не списком — поле отброшено');
   assert.equal(rolesDiff([cook], [cook]), null);
-  assert.equal(rolesDiff([cook], []), '− Повар');
+  assert.equal(rolesDiff([cook], []), `− ${roleRowText(cook)}`);
 
   // RL-09: «Не мои» → чужие профессии; фраза грейда → особое правило; целевые названия в таблицу не переносятся.
   const old = { name: 'повар', targetTitles: ['cook'], stopTitles: ['pastry'], ['grade' + 'Rule']: 'Senior — подходит.', memoRules: ['ночные смены — far'] };

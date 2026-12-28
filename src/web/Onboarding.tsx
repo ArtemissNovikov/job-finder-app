@@ -12,7 +12,7 @@ import { FoundInFile, SECOND_CLICK_MS } from './common.tsx';
 import { MAP_SECTIONS, MARK_LABEL, STEP_BUTTON, STEP_HINT, STEP_TITLE, WELCOME, hasAgent } from '../shared/setup.ts';
 import type { FilterRow, OnbStep, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import type { AgentProposal, ChatMessage } from '../shared/types.ts';
-import { ProposalList, awaitingOf } from './Proposals.tsx';
+import { Applied, ProposalList, awaitingOf } from './Proposals.tsx';
 
 const CONTACT_FIELDS: { key: keyof ResumeContacts; label: string }[] = [
   { key: 'name', label: 'Имя' },
@@ -653,6 +653,7 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
           <ChatLine key={m.id} message={m} awaiting={awaiting} busy={busy || view.thinking} onYes={(agreed) => act(() => api.onbYes(step, agreed))} />
         ))}
         {view.thinking && <p className="muted small">Агент отвечает…</p>}
+        {view.agentFailed && !view.thinking && messages.findLast((m) => m.role !== 'event')?.role !== 'app' && <p className="onb-app warn-text small">Ответ агента прервался. Всё сказанное сохранено — нажмите «Повторить».</p>}
         {view.agentFailed && !view.thinking && (
           <div className="onb-confirm">
             <button type="button" disabled={busy} onClick={() => act(() => api.onbRetry(step))}>
@@ -707,7 +708,7 @@ function ChatLine({ message, awaiting, busy, onYes }: { message: ChatMessage; aw
       )}
       {message.applied.map((a, i) => (
         <div key={i} className="onb-applied small">
-          ✓ {a.summary}
+          ✓ <Applied detail={a.summary} />
         </div>
       ))}
       {message.errors.map((e, i) => (

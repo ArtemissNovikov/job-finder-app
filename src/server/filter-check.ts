@@ -126,6 +126,7 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
             const decisions = await screen(preview.cards.map((c) => c.title), role);
             results.set(f.id, { version: versionOf(f), truncated: preview.truncated, stale: false, cards: preview.cards.map((c, i) => ({ externalId: c.externalId, title: c.title, decision: decisions[i] })) });
             errors.delete(f.id);
+            if (f.reset) repo.updateSettings(db, { filters: repo.getSettings(db).filters.map((x) => (x.id === f.id && x.reset?.reason !== 'hirify_missing' ? { ...x, reset: null } : x)) });
             summary.checked.push(f);
           } catch (error) {
             fail(f, error instanceof Error ? error.message : String(error));

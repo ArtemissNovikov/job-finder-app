@@ -3,7 +3,7 @@ import type { MapEntryInput } from '../../profile.ts';
 import { orNull, readable, record } from '../../../shared/read.ts';
 import { MAP_SECTIONS } from '../../../shared/setup.ts';
 import type { ProximityKind, ProximityLevel } from '../../../shared/types.ts';
-import { ActionFailure, defineAction, exportFile, optStr, str } from '../action.ts';
+import { ActionFailure, defineAction, exportFile, fieldLines, optStr, str } from '../action.ts';
 import type { Params, Undo } from '../action.ts';
 import { requireLeft, touched } from '../undo.ts';
 
@@ -39,6 +39,9 @@ const undo: Undo<MapChange> = {
   },
 };
 
+const details = (e: MapEntryInput) => ({ Тип: KIND_LABEL[e.kind], 'Чем подтверждается': e.evidence, Синонимы: e.aliases, Раздел: e.section });
+const entryText = (e: MapEntryInput) => [`${LEVEL_LABEL[e.level]} [${KIND_LABEL[e.kind]}]`, e.section, e.evidence && `«${e.evidence}»`, e.aliases && `синонимы: ${e.aliases}`].filter(Boolean).join(' · ');
+
 function mapInput(params: Params): { entry: MapEntryInput; replaces: string | null } {
   const subject = str(params.subject);
   const kind = KIND_IN[str(params.kind).toLowerCase()];
@@ -60,12 +63,14 @@ export const mapSet = defineAction({
     const { entry, replaces } = mapInput(params);
     const old = findMapEntry(db, replaces ?? entry.subject);
     if (replaces && !old) throw new ActionFailure(`в карте нет записи «${replaces}»`);
-    return { entry: { ...entry, section: entry.section ?? old?.section ?? 'Открыто' }, replaces, old };
+    const next = { ...entry, section: entry.section ?? old?.section ?? 'Открыто' };
+    if (old && old.subject === next.subject && entryText(old) === entryText(next)) throw new ActionFailure(`в записи карты «${old.subject}» ничего не меняется`);
+    return { entry: next, replaces, old };
   },
   describe(_ctx, { entry, old }) {
-    const was = old ? `${LEVEL_LABEL[old.level]} → ` : 'новая · ';
+    const was = !old ? 'новая · ' : old.level === entry.level ? '' : `${LEVEL_LABEL[old.level]} → `;
     const renamed = old && old.subject !== entry.subject ? ` (было «${old.subject}»)` : '';
-    return `Карта · ${entry.subject}${renamed}: ${was}${LEVEL_LABEL[entry.level]} [${KIND_LABEL[entry.kind]}]${entry.evidence ? ` · «${entry.evidence}»` : ''}`;
+    return [`Карта · ${entry.subject}${renamed}: ${was}${LEVEL_LABEL[entry.level]} [${KIND_LABEL[entry.kind]}]`, ...fieldLines(old && details(old), old ? details(entry) : { ...details(entry), Тип: null })].join('\n');
   },
   apply({ db }, { entry, replaces, old }) {
     upsertMapEntry(db, entry, replaces);
@@ -82,7 +87,7 @@ export const mapDelete = defineAction({
     if (!old) throw new ActionFailure(`в карте нет записи «${String(params.subject)}»`);
     return old;
   },
-  describe: (_ctx, old) => `Карта · удалить «${old.subject}» (${LEVEL_LABEL[old.level]})`,
+  describe: (_ctx, old) => [`Карта · удалить «${old.subject}» (${LEVEL_LABEL[old.level]})`, ...fieldLines(details(old), null)].join('\n'),
   apply({ db }, old) {
     deleteMapEntry(db, old.subject);
     return { change: { before: old, after: null }, mapSubjects: [old.subject], file: 'map' };
@@ -107,7 +112,14 @@ export const mapFill = defineAction({
     if (!entries.length) throw new ActionFailure('entries — записи карты, хотя бы одна');
     return entries;
   },
-  describe: (_ctx, entries) => `Карта · записи из резюме: ${entries.length} — ${entries.map((e) => e.subject).join('; ')}`,
+  describe: ({ db }, entries) =>
+    [
+      `Карта · записи из резюме: ${entries.length}`,
+      ...entries.map((e) => {
+        const old = findMapEntry(db, e.subject);
+        return `${e.subject}: ${old ? `${entryText(old)} → ` : ''}${entryText(e)}`;
+      }),
+    ].join('\n'),
   apply({ db }, entries) {
     for (const entry of entries) upsertMapEntry(db, entry);
     return { mapSubjects: entries.map((e) => e.subject), file: 'map' };

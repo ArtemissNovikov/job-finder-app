@@ -3,6 +3,7 @@ import { settingsForAgent } from '../agent-settings.ts';
 import { readStructured, runClaude } from '../analysis/claude.ts';
 import { failureText } from '../analysis/types.ts';
 import * as applications from '../applications.ts';
+import { ActionError } from '../applications.ts';
 import { connectedSources } from '../filters.ts';
 import * as review from '../interview-review.ts';
 import { log } from '../log.ts';
@@ -15,7 +16,7 @@ import { roleForAgent } from '../../shared/role.ts';
 import type { Conversation } from '../../shared/types.ts';
 import type { AgentDeps } from './action.ts';
 import { applicationsContext, filterPlacesContext, filtersContext, hirifyContext, nextStoryCode, nowContext, regionsContext, vacancyContext } from './contexts.ts';
-import { getConversation, readAnswer, renderConversation, resetTime } from './conversation.ts';
+import { getConversation, isInterrupted, readAnswer, renderConversation, resetTime, whileAnswering } from './conversation.ts';
 import { INSTRUCTIONS, schemaFor } from './prompt.ts';
 import { agreedTo, confirmProposals, handleActions } from './proposals.ts';
 import { GENERAL } from './registry.ts';
@@ -29,7 +30,18 @@ export async function sendMessage(deps: AgentDeps, vacancyId: number | null, tex
   const agreed = agreedTo(db, convId, text);
   if (agreed.length) return { kind: 'ok', conversation: await confirmProposals(deps, vacancyId, agreed, { said: text.trim() }) };
   repo.addMessage(db, convId, 'user', text.trim());
+  return whileAnswering(db, convId, () => answer(deps, vacancyId, convId));
+}
 
+export async function retryMessage(deps: AgentDeps, vacancyId: number | null): Promise<SendOutcome> {
+  const { db } = deps;
+  const convId = repo.findConversation(db, vacancyId);
+  if (convId === null || !isInterrupted(db, convId)) throw new ActionError('отвечать не на что: последняя реплика уже с ответом или агент ещё отвечает');
+  return whileAnswering(db, convId, () => answer(deps, vacancyId, convId));
+}
+
+async function answer(deps: AgentDeps, vacancyId: number | null, convId: number): Promise<SendOutcome> {
+  const { db } = deps;
   const pause = repo.getWorkerState(db).pause;
   if (pause?.reason === 'limit' && (!pause.resetAt || Date.parse(pause.resetAt) > Date.now())) {
     const when = pause.resetAt ? `сбросится в ${resetTime(new Date(pause.resetAt))}` : 'время сброса неизвестно';

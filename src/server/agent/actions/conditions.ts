@@ -3,8 +3,9 @@ import * as repo from '../../repo.ts';
 import { CONDITION_KEYS, CONDITION_LABEL, conditionValue, sanitizeConditions, sanitizeLanguages } from '../../../shared/conditions.ts';
 import type { Conditions } from '../../../shared/conditions.ts';
 import { countryCode, countryName } from '../../../shared/countries.ts';
-import { changeLists, editRegion, findRegion, regionCountries, regionName } from '../../../shared/country-lists.ts';
+import { COUNTRY_LISTS, LIST_LABEL, changeLists, editRegion, findRegion, regionCountries, regionName } from '../../../shared/country-lists.ts';
 import type { ListChange } from '../../../shared/country-lists.ts';
+import { filterTitle, syncCountryFlags } from '../../../shared/filters.ts';
 import { isRecord, oneOf, strings, text } from '../../../shared/read.ts';
 import { ActionFailure, defineAction } from '../action.ts';
 import type { Context, Outcome, Params, Undo } from '../action.ts';
@@ -26,6 +27,22 @@ function saveConditions(ctx: Context, after: Conditions): Outcome & { change: Co
       ctx.wake();
     },
   };
+}
+
+function consequences({ db }: Context, next: Conditions): string[] {
+  const { conditions, filters, role } = repo.getSettings(db);
+  const flags = syncCountryFlags(filters, next).filters.filter((f, i) => f.countryFlagged !== filters[i].countryFlagged);
+  const titles = (flagged: boolean) => flags.filter((f) => f.countryFlagged === flagged).map((f) => `«${filterTitle(role, f)}»`);
+  const line = (label: string, items: string[]) => (items.length ? [`${label}: ${items.join(', ')}`] : []);
+  const names = (codes: string[], known: string[]) => codes.filter((code) => !known.includes(code)).map(countryName);
+  return [
+    ...COUNTRY_LISTS.flatMap((list) => [
+      ...line(`Добавятся в «${LIST_LABEL[list]}»`, names(next[list], conditions[list])),
+      ...line(`Уйдут из «${LIST_LABEL[list]}»`, names(conditions[list], next[list])),
+    ]),
+    ...line('Появится «! страны нет в «Моих условиях»», отметки «Подходит» не будет у фильтров', titles(true)),
+    ...line('Снимется «! страны нет в «Моих условиях»» у фильтров', titles(false)),
+  ];
 }
 
 const undo: Undo<ConditionsChange> = {
@@ -67,7 +84,7 @@ export const conditionsSet = defineAction({
     if (!parts.length) throw new ActionFailure('в правке условий ничего не меняется');
     return { next, parts };
   },
-  describe: (_ctx, { parts }) => `Мои условия · ${parts.join(' · ')}`,
+  describe: (ctx, { next, parts }) => [`Мои условия · ${parts.join(' · ')}`, ...consequences(ctx, next)].join('\n'),
   apply: (ctx, { next }) => saveConditions(ctx, next),
   undo,
 });
@@ -87,7 +104,7 @@ export const regionEdit = defineAction({
     if ((op === 'add') === has) throw new ActionFailure(op === 'add' ? 'страна уже входит в этот регион' : 'страны в этом регионе нет');
     return { next: { ...current, ...editRegion(current, region.key, country, op) }, region, country, op };
   },
-  describe: (_ctx, { region, country, op }) => `Регион «${regionName(region.key)}» · ${op === 'add' ? '+' : '−'} ${countryName(country)}`,
+  describe: (ctx, { next, region, country, op }) => [`Регион «${regionName(region.key)}» · ${op === 'add' ? '+' : '−'} ${countryName(country)}`, ...consequences(ctx, next)].join('\n'),
   apply: (ctx, { next }) => saveConditions(ctx, next),
   undo,
 });

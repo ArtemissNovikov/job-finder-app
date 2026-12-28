@@ -1810,6 +1810,10 @@ button.grade:hover {
 .proposal-line { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .proposal-line + .proposal-line { margin-top: 6px; }
 .proposal-yes { margin-top: 8px; }
+.detail-lines { margin: 4px 0 0; padding-left: 18px; }
+.detail-lines li + li { margin-top: 3px; }
+.detail { display: inline-block; vertical-align: top; }
+.detail > summary { cursor: pointer; }
 
 /* Резюме файлом: найденные контакты на проверку (08 ON-04). */
 .resume-contacts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 10px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--raised); }

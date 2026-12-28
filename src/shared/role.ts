@@ -166,7 +166,7 @@ export function rolesDiff(was: RoleRow[], will: RoleRow[]): string | null {
     if (!old) parts.push(`+ ${roleRowText(row)}`);
     else if (roleRowText(old) !== roleRowText(row)) parts.push(`${roleRowText(old)} → ${roleRowText(row)}`);
   }
-  for (const row of was) if (!after.has(key(row))) parts.push(`− ${row.name}`);
+  for (const row of was) if (!after.has(key(row))) parts.push(`− ${roleRowText(row)}`);
   return parts.length ? parts.join(' | ') : null;
 }
 

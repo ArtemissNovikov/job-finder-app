@@ -51,6 +51,9 @@ const REQUIREMENT_MARKS = ['did', 'similar', 'didnt'] as const;
 export type RequirementMark = (typeof REQUIREMENT_MARKS)[number];
 export const MARK_LABEL: Record<RequirementMark, string> = { did: 'делал', similar: 'похожее', didnt: 'не делал' };
 
+export const TURN_REASONS = ['reply', 'confirmed', 'open', 'stale', 'checked', 'connected'] as const;
+export type TurnReason = (typeof TURN_REASONS)[number];
+
 export interface Onboarding {
   done: boolean;
   doneAt: string | null;
@@ -58,6 +61,7 @@ export interface Onboarding {
   openStep: OnbStep;
   steps: Record<OnbStep, StepState>;
   requirements: Requirement[];
+  unanswered: Partial<Record<OnbStep, TurnReason>>;
 }
 
 function readSteps(value: unknown): Record<OnbStep, StepState> {
@@ -76,7 +80,18 @@ export const DEFAULT_ONBOARDING: Onboarding = {
   openStep: 'resume',
   steps: readSteps(null),
   requirements: [],
+  unanswered: {},
 };
+
+function readUnanswered(value: unknown): Onboarding['unanswered'] {
+  const asked = record(value);
+  const unanswered: Onboarding['unanswered'] = {};
+  for (const step of ONB_STEPS) {
+    const reason = oneOf(TURN_REASONS, asked[step]);
+    if (reason) unanswered[step] = reason;
+  }
+  return unanswered;
+}
 
 function readRequirement(value: unknown): Requirement | null {
   const r = record(value);
@@ -94,6 +109,7 @@ export function sanitizeOnboarding(raw: unknown): Onboarding {
     openStep: oneOf(ONB_STEPS, o.openStep) ?? 'resume',
     steps: readSteps(o.steps),
     requirements: readable(o.requirements, readRequirement),
+    unanswered: readUnanswered(o.unanswered),
   };
   if (ONB_STEPS.indexOf(next.openStep) > ONB_STEPS.indexOf(farStep(next))) next.openStep = farStep(next);
   return next;

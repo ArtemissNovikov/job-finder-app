@@ -105,6 +105,7 @@ export const api = {
   conversation: (vacancyId: number | null) => request<Conversation>('GET', `/api/agent/${vacancyId ?? 'settings'}`),
   // 429 — тоже разговор: в нём время сброса лимита.
   say: (vacancyId: number | null, text: string) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}`, { text }, [429]),
+  retryAnswer: (vacancyId: number | null) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}/retry`, undefined, [429]),
   sayYes: (vacancyId: number | null, agreed: AgentProposal[]) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}/confirm`, { proposals: shown(agreed) }),
   resumePreview: () => request<{ doc: ResumeDoc; header: ResumeHeader | null; lang: 'en' | 'ru'; style: ResumeStyle }>('GET', '/api/resume-preview'),
   uploadResume: (file: File) =>

@@ -27,6 +27,9 @@ VACANCIES.forEach((v, i) => {
   const [job] = repo.claimJobs(db, 1);
   repo.saveAnalysis(db, job, { verdict: v.verdict, reasons: [], analyzer: 'test', model: null, durationMs: 1 });
 });
+// Приложение закрыли, пока агент отвечал: реплика в разговоре о Зете осталась без ответа.
+const [zeta] = repo.listVacancies(db, ['to_decide', 'rejected']).filter((v) => v.company === 'Зета');
+repo.addMessage(db, repo.openConversation(db, zeta.id), 'user', 'Что в этой вакансии главное?');
 db.close();
 
 process.env.JOBFINDER_DATA_DIR = dataDir;

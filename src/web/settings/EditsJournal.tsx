@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { EditRow } from '../../shared/types.ts';
 import { api } from '../api.ts';
 import { useList } from '../common.tsx';
+import { Applied } from '../Proposals.tsx';
 
 export function EditsJournal({ version, onChanged }: { version: string; onChanged: () => void }) {
   const edits = useList<EditRow>(api.edits, version);
@@ -36,7 +37,9 @@ export function EditsJournal({ version, onChanged }: { version: string; onChange
               {edits.map((e) => (
                 <tr key={e.id} className={e.undoneAt ? 'muted' : undefined}>
                   <td className="muted">{new Date(e.createdAt).toLocaleString('ru-RU')}</td>
-                  <td>{e.summary}</td>
+                  <td>
+                    <Applied detail={e.summary} />
+                  </td>
                   <td className="muted">{e.vacancyTitle ?? 'настройки'}</td>
                   <td>
                     {e.undoneAt ? (

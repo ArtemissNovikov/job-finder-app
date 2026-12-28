@@ -72,6 +72,15 @@ test('25: пустой профиль проходит настройку — р
   await pane.getByLabel(/Lead и выше у роли «Product Owner»/).click();
   await expect(pane.getByLabel(/Lead и выше у роли «Product Owner»/)).toBeChecked();
   await expect(chat.locator('.onb-event')).toContainText('Вы включили Lead и выше у роли «Product Owner»');
+  // 25 ER-MOD: приложение закрывали, пока агент отвечал, — причина и «Повторить» на месте.
+  await page.route('**/api/onboarding', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), agentFailed: true } });
+  });
+  await expect(pane).toContainText('Ответ агента прервался');
+  await expect(pane.getByRole('button', { name: 'Повторить' })).toBeVisible();
+  await page.unroute('**/api/onboarding');
+  await expect(pane).not.toContainText('Ответ агента прервался');
   await next('Роль готова, дальше').click();
 
   // UC-09: записи из резюме одним списком; одна реплика на весь список.

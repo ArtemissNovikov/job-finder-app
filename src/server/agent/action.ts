@@ -134,6 +134,18 @@ export function exportFile(deps: Pick<EditDeps, 'db' | 'proximityMapPath' | 'sto
   }
 }
 
+const SHORT_LINE = 160;
+
+export function fieldLines(was: Record<string, string | null> | null, will: Record<string, string | null> | null): string[] {
+  return Object.keys({ ...was, ...will }).flatMap((label) => {
+    const [before, after] = [was?.[label] || '', will?.[label] || ''];
+    if (before === after) return [];
+    if (!was || !will) return [`${label}: ${before || after}`];
+    const line = `${label}: ${before || '—'} → ${after || '—'}`;
+    return line.length <= SHORT_LINE ? [line] : [`${label}, было: ${before || '—'}`, `${label}, станет: ${after || '—'}`];
+  });
+}
+
 export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 export const str = (value: unknown): string => text(value).trim();
 export const optStr = (value: unknown): string | null => str(value) || null;

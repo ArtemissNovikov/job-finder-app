@@ -3,6 +3,7 @@ import { transaction } from '../db.ts';
 import { ActionError } from '../applications.ts';
 import * as repo from '../repo.ts';
 import type { Edit } from '../repo.ts';
+import { headline } from '../../shared/text.ts';
 import type { EditDeps } from './action.ts';
 import { undoOf } from './registry.ts';
 
@@ -30,5 +31,5 @@ const placesOf = (edit: Edit): string[] => undoOf(edit.kind)?.places(edit) ?? []
 function requireLatest(db: Db, edit: Edit): void {
   const places = new Set(placesOf(edit));
   const blocker = repo.laterEdits(db, edit.id).find((later) => placesOf(later).some((place) => places.has(place)));
-  if (blocker) throw new ActionError(`сначала отмените более позднюю правку того же: «${blocker.summary}» — иначе отмена сотрёт и её`);
+  if (blocker) throw new ActionError(`сначала отмените более позднюю правку того же: «${headline(blocker.summary)}» — иначе отмена сотрёт и её`);
 }

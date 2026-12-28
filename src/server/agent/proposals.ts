@@ -5,12 +5,12 @@ import type { Approved, Shown } from '../approval.ts';
 import { log } from '../log.ts';
 import * as repo from '../repo.ts';
 import { isRecord, oneOf } from '../../shared/read.ts';
-import { plural } from '../../shared/text.ts';
+import { headline, plural } from '../../shared/text.ts';
 import { RECHECK_STATUSES } from '../../shared/types.ts';
 import type { AgentActionType, AgentProposal, Conversation } from '../../shared/types.ts';
 import { ActionFailure } from './action.ts';
 import type { AgentDeps, Context, Params, Talk } from './action.ts';
-import { getConversation } from './conversation.ts';
+import { getConversation, whileAnswering } from './conversation.ts';
 import type { ModelAction } from './conversation.ts';
 import { OPS } from './prompt.ts';
 import { ACTIONS, GENERAL, IMMEDIATE } from './registry.ts';
@@ -139,8 +139,8 @@ export async function confirmProposals(deps: AgentDeps, vacancyId: number | null
   if (convId === null || !agreed.length || agreed.length !== shown.length) throw new ActionError('это предложение больше не ждёт «Да» — посмотрите последние сообщения');
 
   confirming.add(convId);
-  try {
-    const ctx = { ...deps, convId, vacancyId };
+  const ctx = { ...deps, convId, vacancyId };
+  const write = async () => {
     repo.addMessage(db, convId, 'user', said ?? (agreed.length < awaiting.length ? `Да — ${agreed.map((p) => p.id).join(', ')}` : 'Да'));
     const again: AgentProposal[] = [];
     const results = emptyResults();
@@ -151,7 +151,7 @@ export async function confirmProposals(deps: AgentDeps, vacancyId: number | null
         if (approved) await carryOut(ctx, approved, results);
         else again.push({ ...proposal, id: nextProposalId(history) + again.length, detail, replaces: proposal.id });
       } catch (error) {
-        results.errors.push(`${proposal.detail}: ${failureText(proposal.type, error)}`);
+        results.errors.push(`${headline(proposal.detail)}: ${failureText(proposal.type, error)}`);
       }
     }
     const reply = [
@@ -159,8 +159,7 @@ export async function confirmProposals(deps: AgentDeps, vacancyId: number | null
       again.length ? 'С тех пор данные изменились — проверьте ещё раз, что будет записано.' : null,
     ].filter(Boolean);
     repo.addMessage(db, convId, 'agent', reply.join(' ') || 'Не записал.', messageData(db, ctx, again, results));
-  } finally {
-    confirming.delete(convId);
-  }
+  };
+  await whileAnswering(db, convId, write).finally(() => confirming.delete(convId));
   return getConversation(db, vacancyId, scope);
 }

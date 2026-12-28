@@ -521,6 +521,12 @@ export function buildApp(deps: AppDeps) {
     return outcome.conversation;
   });
 
+  app.post('/api/agent/:target/retry', async (request, reply) => {
+    const outcome = await agent.retryMessage(agentDeps, chatTarget(request));
+    if (outcome.kind === 'limit') return reply.code(429).send(outcome.conversation);
+    return outcome.conversation;
+  });
+
   app.post('/api/agent/:target/confirm', async (request) =>
     agent.confirmProposals(agentDeps, chatTarget(request), readShown(bodyOf(request).proposals)),
   );

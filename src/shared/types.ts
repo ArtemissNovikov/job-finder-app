@@ -572,6 +572,7 @@ export interface Conversation {
   vacancyId: number | null;
   messages: ChatMessage[];
   awaiting: number[];
+  interrupted: boolean;
   historyLimit: number;
 }
 

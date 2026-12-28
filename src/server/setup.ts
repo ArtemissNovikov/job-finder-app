@@ -6,7 +6,6 @@ import { agreedTo, confirmProposals, getConversation } from './agent.ts';
 import type { AgentDeps } from './agent.ts';
 import type { Shown } from './approval.ts';
 import { addEvent, addUserMessage, failedTurn, isThinking, stepTurn } from './agent-setup.ts';
-import type { TurnReason } from './agent-setup.ts';
 import { connectedSources, deleteFilter, saveFilters } from './filters.ts';
 import type { FilterCheck } from './filter-check.ts';
 import { listProximityMap } from './profile.ts';
@@ -22,7 +21,7 @@ import type { Filter } from '../shared/filters.ts';
 import {
   ONB_STEPS, STEP_TITLE, canClose, closeBlocker, farStep, hasAgent, haveList, setupPassed, stepAvailable, stepSummary,
 } from '../shared/setup.ts';
-import type { FilterRow, OnbStep, Onboarding, OnboardingView, ResumeContacts, StepFacts } from '../shared/setup.ts';
+import type { FilterRow, OnbStep, Onboarding, OnboardingView, ResumeContacts, StepFacts, TurnReason } from '../shared/setup.ts';
 import type { ResumeLang } from '../shared/resume.ts';
 
 export interface SetupDeps {
@@ -83,21 +82,21 @@ function markStale(db: Db, steps: OnbStep[]): void {
   save(db, o);
 }
 
-function agentDeps(deps: SetupDeps): AgentDeps {
+function agentDeps(deps: SetupDeps, step: OnbStep): AgentDeps {
   const { db, check } = deps;
   return {
     ...deps.agent,
     working: () => false,
     filterNumbers: (id) => check.numbers(id),
     onFilters: () => check.sync(),
-    onRole: (before, after, reset) => afterRoleChange(deps, 'sources', before, after, reset),
+    onRole: (before, after, reset) => afterRoleChange(deps, step, before, after, reset),
     onCountries: (unapproved) => noteUnapproved(db, 'conditions', unapproved),
   };
 }
 
 function turn(deps: SetupDeps, step: OnbStep, reason: TurnReason): void {
   if (!hasAgent(step)) return;
-  stepTurn(agentDeps(deps), step, reason, () => recheckSteps(deps.db)).catch((error) => log('error', 'агент шага: сбой', error));
+  stepTurn(agentDeps(deps, step), step, reason, () => recheckSteps(deps.db)).catch((error) => log('error', 'агент шага: сбой', error));
 }
 
 function afterRoleChange(deps: SetupDeps, from: OnbStep, before: Role, after: Role, reset: Filter[]): void {
@@ -112,7 +111,7 @@ function afterRoleChange(deps: SetupDeps, from: OnbStep, before: Role, after: Ro
     const started = check.rescreen((ok) => addEvent(db, 'sources', ok ? 'Чужие профессии изменились — числа у проверенных фильтров пересчитаны' : 'Чужие профессии изменились, но пересчитать числа не удалось: у проверенных фильтров они посчитаны до правки'));
     if (started) addEvent(db, 'sources', 'Чужие профессии изменились — пересчитываю числа у проверенных фильтров');
   }
-  if (from !== 'sources') markStale(db, ['sources']);
+  if (from !== 'sources' && JSON.stringify({ ...before, memoRules: [] }) !== JSON.stringify({ ...after, memoRules: [] })) markStale(db, ['sources']);
 }
 
 function noteUnapproved(db: Db, from: OnbStep, unapproved: Filter[]): void {
@@ -143,7 +142,7 @@ export function openStep(deps: SetupDeps, step: OnbStep): void {
 }
 
 export function kick(deps: SetupDeps, step: OnbStep): void {
-  if (!hasAgent(step) || isThinking(step) || failedTurn(step)) return;
+  if (!hasAgent(step) || isThinking(step) || failedTurn(deps.db, step)) return;
   const st = repo.getSettings(deps.db).onboarding.steps[step];
   if (!st.greeted) turn(deps, step, 'open');
   else if (st.stale) turn(deps, step, 'stale');
@@ -208,7 +207,7 @@ export async function say(deps: SetupDeps, step: OnbStep, text: string): Promise
 
 export async function confirm(deps: SetupDeps, step: OnbStep, shown: Shown[], said?: string): Promise<void> {
   guardTalk(deps, step);
-  const { messages } = await confirmProposals(agentDeps(deps), null, shown, { scope: repo.stepScope(step), ...(said ? { said } : {}) });
+  const { messages } = await confirmProposals(agentDeps(deps, step), null, shown, { scope: repo.stepScope(step), ...(said ? { said } : {}) });
   recheckSteps(deps.db);
   const last = messages.findLast((m) => m.role === 'agent');
   if (last?.applied.length && !last.proposals.length) turn(deps, step, 'confirmed');
@@ -217,8 +216,8 @@ export async function confirm(deps: SetupDeps, step: OnbStep, shown: Shown[], sa
 export function retry(deps: SetupDeps, step: OnbStep): void {
   guardOpen(deps.db);
   guardCheck(deps);
-  if (isThinking(step)) return;
-  turn(deps, step, failedTurn(step) ?? 'reply');
+  const asked = failedTurn(deps.db, step);
+  if (asked) turn(deps, step, asked);
 }
 
 export function confirmResume(deps: SetupDeps, uploadId: string, contacts: ResumeContacts, lang: ResumeLang): { finished: boolean } {
@@ -394,7 +393,7 @@ export function viewOf(deps: SetupDeps): OnboardingView {
     })),
     conversation: hasAgent(step) ? getConversation(db, null, repo.stepScope(step)) : null,
     thinking: isThinking(step),
-    agentFailed: failedTurn(step) !== null,
+    agentFailed: failedTurn(db, step) !== null,
     resume: s.resumeFile,
     contacts: header ? { name: header.name, email: header.email, phone: header.phone, linkedin: header.linkedin, telegram: header.telegram } : empty,
     role: s.role,

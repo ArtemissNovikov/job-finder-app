@@ -1,9 +1,9 @@
 import * as applications from '../../applications.ts';
 import * as repo from '../../repo.ts';
 import { numberOrNull, record } from '../../../shared/read.ts';
-import { VERDICT_LABEL, toVerdict } from '../../../shared/types.ts';
+import { RECHECK_STATUSES, STATUS_LABEL, VERDICT_LABEL, toVerdict, verdictStatus } from '../../../shared/types.ts';
 import type { Verdict } from '../../../shared/types.ts';
-import { ActionFailure, defineAction, optStr, str } from '../action.ts';
+import { ActionFailure, defineAction, fieldLines, optStr, str } from '../action.ts';
 import { undoStatus } from '../undo.ts';
 
 export const disagree = defineAction<{ verdict: Verdict; comment: string | null }, { before: applications.Disagreed; after: { verdict: Verdict | null } }>({
@@ -14,7 +14,15 @@ export const disagree = defineAction<{ verdict: Verdict; comment: string | null 
     if (!verdict) throw new ActionFailure(`неизвестный вердикт: ${String(params.verdict)}`);
     return { verdict, comment: optStr(params.comment) };
   },
-  describe: (_ctx, { verdict }) => `Несогласие: правильный вердикт — ${VERDICT_LABEL[verdict]}`,
+  describe({ db, vacancyId }, { verdict, comment }) {
+    const now = vacancyId === null ? null : repo.vacancyState(db, vacancyId);
+    const moves = now?.statusOwner === 'system' && RECHECK_STATUSES.includes(now.status);
+    return [
+      `Несогласие: правильный вердикт — ${VERDICT_LABEL[verdict]}`,
+      ...fieldLines(null, { Комментарий: comment }),
+      ...(moves ? fieldLines({ Статус: STATUS_LABEL[now.status] }, { Статус: STATUS_LABEL[verdictStatus(verdict)] }) : []),
+    ].join('\n');
+  },
   apply({ db, vacancyId }, { verdict, comment }) {
     if (vacancyId === null) throw new ActionFailure('несогласие записывается только в разговоре о вакансии');
     return { change: { before: applications.disagree(db, vacancyId, verdict, comment), after: { verdict } } };

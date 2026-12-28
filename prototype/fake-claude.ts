@@ -164,7 +164,7 @@ if (has('requirements') && has('map_proposals')) {
         reply: 'Записал. «ЕС» развернул в страны, Францию убрал, Португалию записал в «Только удалённо» вместе со странами Залива. Гемблинг записал в особые правила. Удалёнка без привязки к стране подходит всегда. Что-то поправить? (демо макета: запись одна и та же для любого ответа)',
         actions: [
           act('do', 'conditions_set', { languages: ['ru', 'en'], anyFormat: { add: ['ЕС', 'Сербия'], remove: ['Франция'] }, remoteOnly: { add: ['Португалия', 'страны Залива'] } }),
-          act('do', 'role_set', { memoRules: [...strings(role.memoRules).filter((r) => !/гемблинг/.test(r)), 'гемблинг — не подходит'] }),
+          act('do', 'role_set', { memoRules: { add: ['гемблинг — не подходит'] } }),
         ],
       };
     }
@@ -208,7 +208,6 @@ if (has('requirements') && has('map_proposals')) {
   const replicas = lines.filter((l) => l.startsWith('[соискатель] ')).map((l) => l.slice(13));
   const said = (replicas.at(-1) ?? '').toLowerCase();
   const talk = replicas.join(' ').toLowerCase();
-  const memoRules = strings(record(JSON.parse(/<role>\s*(\{[\s\S]*?\})\s*<\/role>/.exec(system)?.[1] ?? '{}')).memoRules);
   const country = ['Польша', 'Литва', 'Латвия', 'Болгария', 'Сербия', 'Турция', 'Кипр', 'Армения'].find((c) => said.includes(c.toLowerCase().slice(0, 5)));
   const inVacancy = /<vacancy id="(\d+)">/.test(prompt);
   const resumeRules = strings(JSON.parse(/<resume_rules>\s*(\[[\s\S]*?\])\s*<\/resume_rules>/.exec(system)?.[1] ?? '[]'));
@@ -232,7 +231,7 @@ if (has('requirements') && has('map_proposals')) {
     };
   } else if (country && /не подходит/.test(said)) {
     const what = /([^;.,]+) не подходит/.exec(said)?.[1]?.trim() ?? 'это';
-    output = { reply: 'Две правки — проверьте каждую.', actions: [propose('conditions_set', 'Условия', { anyFormat: { add: [country] } }), propose('role_set', 'Роль', { memoRules: [...memoRules, `${what} — не подходит`] })] };
+    output = { reply: 'Две правки — проверьте каждую.', actions: [propose('conditions_set', 'Условия', { anyFormat: { add: [country] } }), propose('role_set', 'Роль', { memoRules: { add: [`${what} — не подходит`] } })] };
   } else if (country && /удал[её]нно|формат|не работа|стран/.test(said)) {
     const remove = /убер|удали|исключ|не работа/.test(said);
     const list = /удал[её]нно/.test(said) ? 'remoteOnly' : 'anyFormat';
@@ -244,7 +243,7 @@ if (has('requirements') && has('map_proposals')) {
     output = {
       reply: `Записываю в особые правила: «${what} — не подходит» — проверьте.${current ? ' Вердикт этой вакансии отметил как «Не подходит».' : ''}`,
       actions: [
-        { op: 'propose', type: 'role_set', proposal: null, summary: 'Роль', params_json: JSON.stringify({ memoRules: [...memoRules, `${what} — не подходит`] }) },
+        { op: 'propose', type: 'role_set', proposal: null, summary: 'Роль', params_json: JSON.stringify({ memoRules: { add: [`${what} — не подходит`] } }) },
         ...(current ? [{ op: 'do', type: 'disagree', proposal: null, summary: 'Несогласие', params_json: JSON.stringify({ verdict: 'no', comment: `условие соискателя: ${what}` }) }] : []),
       ],
     };

@@ -6,6 +6,8 @@ export function plural(n: number, one: string, few: string, many: string): strin
   return many;
 }
 
+export const headline = (detail: string): string => detail.split('\n', 1)[0];
+
 export function countOf(n: number, one: string, few: string, many: string): string {
   return `${n} ${plural(n, one, few, many)}`;
 }

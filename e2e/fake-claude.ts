@@ -20,8 +20,11 @@ if ('plan' in properties) {
     text: `Тестовое сообщение для «${title}» №${Math.random().toString(36).slice(2, 8)}`,
   };
 } else if ('actions' in properties) {
-  const map = (subject: string) => ({ op: 'propose', type: 'map_set', proposal: null, summary: subject, params_json: JSON.stringify({ subject, kind: 'tool', level: 'have', evidence: 'два года' }) });
-  output = /предложи две записи/.test(prompt) ? { reply: 'Предлагаю две записи карты.', actions: [map('Redpanda'), map('Temporal')] } : { reply: 'Тестовый ответ агента.', actions: [] };
+  const map = (subject: string, evidence = 'два года') => ({ op: 'propose', type: 'map_set', proposal: null, summary: subject, params_json: JSON.stringify({ subject, kind: 'tool', level: 'have', evidence }) });
+  const said = prompt.slice(prompt.lastIndexOf('[соискатель]'));
+  const longer = map('Redpanda', `два года: ${'очереди событий, '.repeat(20)}последнее слово`);
+  if (/предложи две записи/.test(said)) output = { reply: 'Предлагаю две записи карты.', actions: [map('Redpanda'), map('Temporal')] };
+  else output = /уточни основание/.test(said) ? { reply: 'Предлагаю.', actions: [longer] } : { reply: 'Тестовый ответ агента.', actions: [] };
 } else {
   process.stdout.write(JSON.stringify({ is_error: true, result: 'подставной Claude не умеет этот вызов' }));
   process.exit(0);

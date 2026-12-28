@@ -8,7 +8,7 @@ import { storyCodes } from '../profile.ts';
 import * as repo from '../repo.ts';
 import { filterGuide } from '../sources/hirify.ts';
 import type { Conditions } from '../../shared/conditions.ts';
-import { COUNTRIES } from '../../shared/countries.ts';
+import { COUNTRIES, countryName } from '../../shared/countries.ts';
 import { regionCountries, regionName } from '../../shared/country-lists.ts';
 import { countryMismatch, filterBlocked, filterGrades, filterTitle, levelHint, noRoleNote, placeLabel, rolesOf } from '../../shared/filters.ts';
 import { LINKEDIN_REGIONS, linkedinGeoId } from '../../shared/linkedin-places.ts';
@@ -80,7 +80,7 @@ export function filterPlacesContext(): string {
 }
 
 export const regionsContext = ({ regionEdits }: Conditions): string =>
-  REGIONS.map((r) => `${r.name} (${r.names.join(', ')}) — стран: ${regionCountries(r.key, regionEdits).length}`).join('\n');
+  REGIONS.map((r) => `${r.name} (${r.names.join(', ')}): ${regionCountries(r.key, regionEdits).map(countryName).join(', ')}`).join('\n');
 
 export function nextStoryCode(doc: string): string {
   const max = Math.max(0, ...storyCodes(doc).map((c) => Number(c.slice(3))));
