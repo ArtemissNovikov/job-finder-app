@@ -28,8 +28,10 @@ export async function screenCards(
     else droppedBefore.push(card.externalId);
   }
   repo.markSeen(db, sourceId, droppedBefore);
-  for (let from = 0; from < pending.length && kept.size < limit; from += TITLE_BATCH) {
+  for (let from = 0; from < pending.length; from += TITLE_BATCH) {
     const batch = pending.slice(from, from + TITLE_BATCH);
+    const ahead = cards.slice(0, cards.indexOf(batch[0]));
+    if (ahead.filter((c) => kept.has(c.externalId)).length >= limit) break;
     const outcome = await screen.screen(batch.map((c) => c.title), settings);
     if (outcome.kind !== 'ok') {
       throw new Error(`отбор по названию не прошёл: ${outcome.kind === 'limit' ? 'лимит подписки Claude — ' : ''}${outcome.message}`);
@@ -81,7 +83,10 @@ export async function runCheck(db: Db, sources: SourceModule[], titleScreen?: Ti
 
 function store(db: Db, source: SourceModule, outcome: PromiseSettledResult<RawPublication[]>, maxAgeMs: number): SourceResult {
   const result: SourceResult = { sourceId: source.id, name: source.name, newCount: 0, copies: 0, error: null };
-  if (source.needsLogin?.()) result.needsLogin = true;
+  const blocked = source.blocked?.();
+  if (blocked) result.blocked = blocked;
+  const warning = source.warning?.();
+  if (warning) result.warning = warning;
   if (outcome.status === 'rejected') {
     result.error = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
     log('warn', `источник ${source.id}: ошибка: ${result.error}`);

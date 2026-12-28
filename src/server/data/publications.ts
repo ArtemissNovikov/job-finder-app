@@ -1,8 +1,10 @@
 import type { Db } from '../db.ts';
 import { transaction } from '../db.ts';
 import type { DuplicateRow, SourceResult, TitleDroppedRow } from '../../shared/types.ts';
-import { isRecord, numberOrNull as finite, orNull, readable, record } from '../../shared/read.ts';
+import { LINKEDIN_BLOCKS } from '../../shared/types.ts';
+import { isRecord, numberOrNull as finite, oneOf, orNull, readable, record } from '../../shared/read.ts';
 import { enqueue } from './queue.ts';
+import { getSetting, setSetting } from './settings.ts';
 import { all, choice, json, now, number, numberOrNull, one, readAll, run, text, textOrNull } from './sql.ts';
 import type { Row } from './sql.ts';
 import { addEvent } from './status.ts';
@@ -211,6 +213,34 @@ export function restoredTitleCards(db: Db, sourceId: string, days = TITLE_DROPPE
   return readAll(rows, toTitleCard);
 }
 
+export const UNREAD_DAYS = 7;
+
+export interface UnreadCard {
+  id: string;
+  title: string;
+  company: string | null;
+  location: string | null;
+  postedAt: string | null;
+  search: string;
+  foundAt: string;
+}
+
+function readUnread(value: unknown): UnreadCard | null {
+  const r = record(value);
+  const [id, title, search, foundAt] = [orNull(r.id), orNull(r.title), orNull(r.search), orNull(r.foundAt)];
+  if (id === null || title === null || search === null || foundAt === null) return null;
+  return { id, title, company: orNull(r.company), location: orNull(r.location), postedAt: orNull(r.postedAt), search, foundAt };
+}
+
+export function unreadCards(db: Db, days = UNREAD_DAYS): UnreadCard[] {
+  const since = new Date(Date.now() - days * DAY_MS).toISOString();
+  return readable(getSetting(db, 'linkedinUnread'), readUnread).filter((c) => c.foundAt >= since);
+}
+
+export function saveUnreadCards(db: Db, cards: UnreadCard[]): void {
+  setSetting(db, 'linkedinUnread', cards);
+}
+
 export function startCheckRun(db: Db): number {
   return run(db, 'INSERT INTO check_runs (started_at) VALUES (?)', now()).id;
 }
@@ -230,7 +260,8 @@ function toSourceResult(value: unknown, checkedAt: string): SourceResult | null 
     newCount: finite(r.newCount) ?? 0,
     copies: finite(r.copies) ?? 0,
     error: orNull(r.error),
-    needsLogin: typeof r.needsLogin === 'boolean' ? r.needsLogin : undefined,
+    warning: orNull(r.warning) ?? undefined,
+    blocked: oneOf(LINKEDIN_BLOCKS, r.blocked) ?? (r.needsLogin === true ? 'needs_login' : undefined),
     titleDropped: finite(r.titleDropped) ?? undefined,
     checkedAt,
   };
@@ -252,7 +283,7 @@ export function latestSourceResults(db: Db): { finishedAt: string; results: Sour
 }
 
 export function lastSourceSuccessAt(db: Db, sourceId: string): string | null {
-  return finishedRuns(db, 50).find(({ results }) => results.some((r) => r.sourceId === sourceId && !r.error && !r.needsLogin))?.finishedAt ?? null;
+  return finishedRuns(db, 50).find(({ results }) => results.some((r) => r.sourceId === sourceId && !r.error && !r.warning && !r.blocked))?.finishedAt ?? null;
 }
 
 export function listDuplicates(db: Db): DuplicateRow[] {

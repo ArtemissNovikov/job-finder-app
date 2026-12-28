@@ -4,10 +4,22 @@ import { test } from 'node:test';
 import type { TitleScreen } from '../src/server/analysis/title-screen.ts';
 import * as repo from '../src/server/repo.ts';
 import { DEFAULT_ROLE } from '../src/shared/role.ts';
+import type { Role } from '../src/shared/role.ts';
 import { CHALLENGE, LOGIN, LOGIN_FORM, card, cards, filter, world } from './fake-linkedin.ts';
 
 const onePage = (count: number) => ({ search: ({ page }: { page: number }) => (page ? [] : cards(1, count)) });
 const endless = { search: ({ page }: { page: number }) => cards(page * 25 + 1, 25) };
+const fits = { fits: true, condition: '' };
+const ROLE: Role = { ...DEFAULT_ROLE, roles: [{ id: 'r1', name: 'Business analyst', aliases: [], grades: { intern: fits, junior: fits, middle: fits, senior: fits, lead: fits } }] };
+/** Подставная модель отбора: поваров отсекает, названия запоминает. */
+function noChefs() {
+  const asked: string[] = [];
+  const screen: TitleScreen['screen'] = async (titles) => {
+    asked.push(...titles);
+    return { kind: 'ok', model: 'haiku', verdicts: titles.map((title) => ({ decision: /chef/i.test(title) ? 'drop_role' : 'keep', role: null, grade: null })) };
+  };
+  return { asked, screen };
+}
 const fromJobs = (to: string) => ({ search: () => cards(1, 5), redirect: (url: string) => (url.includes('/jobs/') ? to : null) });
 
 test('DS-08: за проверку открывается не больше вакансий, чем в настройке; по умолчанию — 50', async (t) => {
@@ -28,14 +40,24 @@ test('ER-CHK-06: и сбор, и проверка фильтра листают 
   assert.equal(w.searches().length, 8);
 });
 
-test('DS-06: страница, где всё известно, останавливает листание; известные вакансии заново не открываются', async (t) => {
-  const w = world(t, { search: ({ page }) => (page < 3 ? cards(page * 25 + 1, 25) : []) }, { linkedinMaxReads: 200 });
+test('DS-06: две знакомые страницы подряд останавливают листание; известные вакансии заново не открываются', async (t) => {
+  const w = world(t, endless, { linkedinMaxReads: 200 });
   await w.check();
   const before = [w.searches().length, w.jobs().length];
-  assert.deepEqual(before, [4, 75]);
+  assert.deepEqual(before, [4, 100]);
   w.wait(1);
   await w.check();
-  assert.deepEqual([w.searches().length - before[0], w.jobs().length - before[1]], [1, 0]);
+  assert.deepEqual([w.searches().length - before[0], w.jobs().length - before[1]], [2, 0]);
+});
+
+test('DS-06: новая вакансия за знакомой страницей находится; знакомые страницы не подряд листание не останавливают', async (t) => {
+  let fresh: number[] = [];
+  const w = world(t, { search: ({ page }) => [...cards(page * 25 + 1, 24), card(fresh[page] ?? page * 25 + 25)] }, { linkedinMaxReads: 200 });
+  await w.check();
+  fresh = [25, 901, 75, 902];
+  w.wait(1);
+  await w.check();
+  assert.deepEqual(w.jobs().slice(100), ['901', '902']);
 });
 
 test('DS-06: период поиска — сутки после недавнего сбора, неделя после перерыва', async (t) => {
@@ -56,13 +78,8 @@ test('DS-09: выключенный фильтр, фильтр без номер
 });
 
 test('TR-03: отсеянные по названию не открываются', async (t) => {
-  const w = world(t, { search: ({ page }) => (page ? [] : [card(1), card(2, { title: 'Pastry Chef' }), card(3)]) });
-  const fits = { fits: true, condition: '' };
-  repo.updateSettings(w.db, { role: { ...DEFAULT_ROLE, roles: [{ id: 'r1', name: 'Business analyst', aliases: [], grades: { intern: fits, junior: fits, middle: fits, senior: fits, lead: fits } }] } });
-  const noChefs: TitleScreen = {
-    screen: async (titles) => ({ kind: 'ok', model: 'haiku', verdicts: titles.map((title) => ({ decision: /chef/i.test(title) ? 'drop_role' : 'keep', role: null, grade: null })) }),
-  };
-  await w.check(noChefs);
+  const w = world(t, { search: ({ page }) => (page ? [] : [card(1), card(2, { title: 'Pastry Chef' }), card(3)]) }, { role: ROLE });
+  await w.check(noChefs());
   assert.deepEqual(w.jobs(), ['1', '3']);
 });
 
@@ -83,13 +100,21 @@ test('ADR 0013: темп человека — даже при самых кор�
   assert.ok(Math.min(...gaps) >= 6000, `паузы: ${gaps.join(', ')}`);
 });
 
+test('ADR 0013: темп человека и тогда, когда тексты вакансий не читаются', async (t) => {
+  t.mock.method(Math, 'random', () => 0);
+  const w = world(t, { ...onePage(6), noText: () => true });
+  await w.check();
+  const gaps = w.opened.slice(1).map((o, i) => o.at - w.opened[i].at);
+  assert.equal(gaps.length, 6);
+  assert.ok(Math.min(...gaps) >= 6000, `паузы: ${gaps.join(', ')}`);
+});
+
 test('C-11: вход или проверка LinkedIn останавливают сбор на первой же странице', async (t) => {
-  for (const wall of [LOGIN, LOGIN_FORM, CHALLENGE]) {
+  for (const wall of [LOGIN, LOGIN_FORM, 'https://www.linkedin.com/checkpoint/lg/sign-in-another-account', CHALLENGE]) {
     await t.test(wall, async (t) => {
       const w = world(t, fromJobs(wall), { filters: [filter('one'), filter('two')] });
       const result = await w.check();
-      assert.equal(w.opened.length, 1);
-      assert.equal(result.needsLogin, true);
+      assert.deepEqual([w.opened.length, result.blocked], [1, wall === CHALLENGE ? 'challenge' : 'needs_login']);
     });
   }
 });
@@ -129,4 +154,227 @@ test('ER-LI-01: окно входа закрыто без входа — вхо�
 
 test('PF-01: у вакансий LinkedIn включён дешёвый отсев', (t) => {
   assert.equal(world(t, onePage(0)).source.prefilter, true);
+});
+
+test('DS-05: ни один поиск не прочитан — ошибка источника с причиной, а не «+0»; следующий поиск — за неделю', async (t) => {
+  const broken = { 'страница не открылась': { search: () => cards(1, 3), redirect: () => { throw new Error('net::ERR'); } }, 'страница не читается': { search: () => { throw new Error('net::ERR'); } } };
+  for (const [what, site] of Object.entries(broken)) {
+    await t.test(what, async (t) => {
+      const w = world(t, site, { filters: [filter('one'), filter('two')] });
+      const result = await w.check();
+      assert.match(result.error ?? '', /ни один фильтр не прочитан.*net::ERR/);
+      assert.equal(w.searches().length, 2, 'второй фильтр тоже пробовали');
+      await w.check();
+      assert.equal(w.searches().at(-1)?.get('f_TPR'), 'r604800');
+    });
+  }
+});
+
+test('DS-05: пусто во всех фильтрах — предупреждение, а не ошибка; следующий поиск — за неделю', async (t) => {
+  let found = 3;
+  const w = world(t, { search: (query) => onePage(found).search(query) }, { filters: [filter('one'), filter('two')] });
+  await w.check();
+  found = 0;
+  w.wait(20);
+  const empty = await w.check();
+  assert.deepEqual([empty.newCount, empty.error], [0, null]);
+  assert.match(empty.warning ?? '', /пусто во всех фильтрах/);
+  found = 3;
+  w.wait(20);
+  const known = await w.check();
+  assert.deepEqual([known.newCount, known.error, known.warning], [0, null, undefined], 'всё известно — обычный «+0»');
+  assert.deepEqual(w.searches().map((s) => s.get('f_TPR')), ['r604800', 'r604800', 'r86400', 'r86400', 'r604800', 'r604800']);
+});
+
+test('DS-05: часть фильтров не прочитана — остальное собрано, а человек видит, сколько не прочитано', async (t) => {
+  const w = world(t, { search: (query) => { if (query.keywords === 'two') throw new Error('страница зависла'); return onePage(3).search(query); } }, { filters: [filter('one'), filter('two')] });
+  const result = await w.check();
+  assert.deepEqual([result.newCount, result.error], [3, null]);
+  assert.match(result.warning ?? '', /не прочитано фильтров: 1 из 2/);
+});
+
+test('DS-05: вакансии открыты, а ни один текст не прочитан — ошибка с числами; ничего не теряется, следующий поиск — за неделю', async (t) => {
+  let broken = true;
+  const w = world(t, { ...onePage(4), noText: () => broken });
+  const result = await w.check();
+  assert.deepEqual([result.newCount, result.error], [0, 'открыто 4, прочитано 0 — LinkedIn, похоже, изменил страницу вакансии']);
+  broken = false;
+  w.wait(2);
+  const next = await w.check();
+  assert.deepEqual([next.newCount, next.error, next.warning], [4, null, undefined]);
+  assert.equal(w.searches().at(-1)?.get('f_TPR'), 'r604800');
+});
+
+test('DS-05: страницы вакансий не открываются — в ошибке настоящая причина, а не догадка про вёрстку', async (t) => {
+  const w = world(t, { ...onePage(4), redirect: (url) => { if (url.includes('/jobs/view/')) throw new Error('net::ERR'); return null; } });
+  assert.equal((await w.check()).error, 'открыто 4, прочитано 0 — net::ERR');
+});
+
+test('DS-05: часть вакансий не прочитана — предупреждение с числами, вместе с непрочитанным фильтром; сбор удачным не считается', async (t) => {
+  let broken = true;
+  const w = world(t, { search: (query) => { if (broken && query.keywords === 'two') throw new Error('страница зависла'); return onePage(4).search(query); }, noText: (id) => broken && id === '2' }, { filters: [filter('one'), filter('two')] });
+  const result = await w.check();
+  assert.deepEqual([result.newCount, result.error, result.warning], [3, null, 'не прочитано фильтров: 1 из 2 · прочитано вакансий: 3 из 4']);
+  broken = false;
+  w.wait(2);
+  const next = await w.check();
+  assert.deepEqual([next.newCount, next.warning, w.searches().at(-1)?.get('f_TPR')], [1, undefined, 'r604800']);
+});
+
+test('ADR 0013: ни один текст не прочитан — в следующую проверку пробуются три вакансии, и после перезапуска; прочиталась хоть одна — читаются все', async (t) => {
+  let readable: string[] = [];
+  const w = world(t, { ...onePage(10), noText: (id) => !readable.includes(id) });
+  await w.check();
+  assert.equal(w.jobs().length, 10);
+  w.restart();
+  for (const jobs of [13, 16]) {
+    w.wait(2);
+    assert.match((await w.check()).error ?? '', /^открыто 3, прочитано 0/);
+    assert.equal(w.jobs().length, jobs);
+  }
+  readable = ['3'];
+  w.wait(2);
+  const back = await w.check();
+  assert.deepEqual([back.newCount, back.error, back.warning, w.jobs().length], [1, null, 'прочитано вакансий: 1 из 10', 26]);
+  readable = [];
+  w.wait(2);
+  assert.match((await w.check()).error ?? '', /^открыто 9, прочитано 0/, 'прошлая проверка что-то прочитала — эта обычная');
+});
+
+test('ER-CHK-05: страница выдачи не читается — проверка фильтра это сбой, а не «ничего не найдено»', async (t) => {
+  const { got, error } = await world(t, { search: () => { throw new Error('страница зависла'); } }).preview('one');
+  assert.match(error, /не отдал выдачу/);
+  assert.deepEqual(got, []);
+});
+
+test('DS-07: взятое сверх предела дочитывается в следующие проверки, даже если из выдачи ушло, и один раз', async (t) => {
+  let found = cards(1, 10);
+  const w = world(t, { search: ({ page }) => (page ? [] : found) }, { linkedinMaxReads: 4, role: ROLE });
+  await w.check(noChefs());
+  found = [];
+  for (const jobs of [8, 10, 10]) {
+    w.wait(2);
+    await w.check(noChefs());
+    assert.equal(w.jobs().length, jobs);
+  }
+  assert.deepEqual(w.jobs(), found.concat(cards(1, 10)).map((c) => c.id));
+});
+
+test('DS-07: остаток живёт семь дней с первой встречи, даже если попался снова', async (t) => {
+  let found = cards(1, 10);
+  const w = world(t, { search: ({ page }) => (page ? [] : found) }, { linkedinMaxReads: 4, maxAgeDays: 60 });
+  await w.check();
+  w.wait(6 * 24);
+  await w.check();
+  assert.equal(w.jobs().length, 8);
+  found = [];
+  w.wait(2 * 24);
+  await w.check();
+  assert.equal(w.jobs().length, 8);
+});
+
+test('DS-07: до кого отбор по названию не дошёл, тот не теряется; сбой отбора ничего не теряет', async (t) => {
+  let found = (page: number) => cards(page * 25 + 1, 25);
+  const w = world(t, { search: ({ keywords, page }) => (keywords === 'two' ? found(page + 4) : found(page)) }, { linkedinMaxReads: 100, role: ROLE, filters: [filter('one'), filter('two')] });
+  const failed = await w.check({ screen: async () => ({ kind: 'limit', resetAt: null, message: 'resets 3:45pm' }) });
+  assert.match(failed.error ?? '', /лимит подписки Claude/);
+  found = () => [];
+  for (const jobs of [100, 200]) {
+    w.wait(2);
+    await w.check(noChefs());
+    assert.equal(w.jobs().length, jobs);
+    assert.equal(w.jobs().filter((id) => Number(id) <= 100).length, jobs / 2, 'отбор идёт по фильтрам по очереди');
+  }
+});
+
+test('DS-07: остаток выключенного фильтра не читается, пока фильтр не включат снова', async (t) => {
+  const w = world(t, { search: ({ keywords, page }) => (page ? [] : keywords === 'one' ? cards(100, 6) : cards(200, 1)) }, { linkedinMaxReads: 3, filters: [filter('one'), filter('two')] });
+  const enabled = (on: boolean) => repo.updateSettings(w.db, { filters: [filter('one', { enabled: on }), filter('two')] });
+  await w.check();
+  assert.deepEqual(w.jobs(), ['100', '200', '101']);
+  enabled(false);
+  w.wait(2);
+  await w.check();
+  assert.equal(w.jobs().length, 3);
+  enabled(true);
+  w.wait(2);
+  await w.check();
+  assert.deepEqual(w.jobs().slice(3), ['102', '103', '104']);
+});
+
+test('DS-08: предел делится между фильтрами поровну, свободные места достаются остальным', async (t) => {
+  const found: Record<string, number> = { one: 20, two: 2, three: 20 };
+  const filters = Object.keys(found).map((id) => filter(id));
+  const w = world(t, { search: ({ keywords, page }) => (page ? [] : cards((Object.keys(found).indexOf(keywords) + 1) * 100, found[keywords])) }, { linkedinMaxReads: 12, filters });
+  await w.check();
+  const read = (n: number) => w.jobs().filter((id) => id.startsWith(String(n))).length;
+  assert.deepEqual([read(1), read(2), read(3)], [5, 2, 5]);
+});
+
+test('DS-07: внутри фильтра сначала свежие — и среди остатка тоже; без даты — последними', async (t) => {
+  let found = [card(1, { posted: null }), card(2, { posted: '6 days ago' }), card(3, { posted: '2 days ago' }), card(4, { posted: '1 hour ago' })];
+  const w = world(t, { search: ({ page }) => (page ? [] : found) }, { linkedinMaxReads: 2 });
+  await w.check();
+  assert.deepEqual(w.jobs(), ['4', '3']);
+  found = [card(5, { posted: '5 hours ago' })];
+  w.wait(24);
+  await w.check();
+  assert.deepEqual(w.jobs().slice(2), ['5', '2']);
+  w.wait(2);
+  await w.check();
+  assert.deepEqual(w.jobs().slice(4), ['1']);
+});
+
+test('TR-04: взятый остаток не мешает отобрать по названию свежие', async (t) => {
+  let found = cards(1, 10);
+  const w = world(t, { search: ({ page }) => (page ? [] : found) }, { linkedinMaxReads: 2, role: ROLE });
+  await w.check(noChefs());
+  found = [card(50, { posted: '1 hour ago' }), card(51, { posted: '1 hour ago', title: 'Pastry Chef' })];
+  w.wait(2);
+  const { asked, screen } = noChefs();
+  await w.check({ screen });
+  assert.deepEqual(asked, ['Business Analyst 50', 'Pastry Chef']);
+  assert.deepEqual(w.jobs().slice(2), ['50', '3']);
+});
+
+test('TR-09: возвращённая карточка открывается первой, и когда она снова в выдаче', async (t) => {
+  const w = world(t, { search: ({ page }) => (page ? [] : [...cards(1, 3), card(77, { title: 'Pastry Chef' })]) }, { linkedinMaxReads: 1, role: ROLE });
+  await w.check(noChefs());
+  repo.restoreTitleDecision(w.db, 'linkedin', '77');
+  repo.updateSettings(w.db, { linkedinMaxReads: 10 });
+  w.wait(2);
+  await w.check(noChefs());
+  assert.deepEqual(w.jobs(), ['1', '77', '2', '3']);
+});
+
+test('ER-LI-07: LinkedIn просит проверку — это не «войдите заново»: вход остаётся, следующий удачный сбор снимает пометку', async (t) => {
+  let wall: string | null = CHALLENGE;
+  const w = world(t, { ...onePage(3), redirect: () => wall });
+  const result = await w.check();
+  assert.deepEqual([result.blocked, w.source.state(), repo.getSettings(w.db).linkedinLoggedIn], ['challenge', 'challenge', true]);
+  const { error } = await w.preview('one', 'two');
+  assert.match(error, /просит проверку/);
+  assert.doesNotMatch(error, /войти/);
+  assert.equal(w.opened.length, 2, 'после отказа новых обращений нет');
+  wall = null;
+  assert.deepEqual([(await w.check()).blocked, w.source.state()], [undefined, 'idle']);
+});
+
+test('ER-LI-01: окно закрыто на проверке LinkedIn — вход не потерян и не засчитан', async (t) => {
+  for (const linkedinLoggedIn of [true, false]) {
+    await t.test(linkedinLoggedIn ? 'вход был' : 'входа не было', async (t) => {
+      const w = world(t, { search: () => [], redirect: () => CHALLENGE }, { linkedinLoggedIn });
+      await w.run(w.source.openLoginWindow(() => assert.fail('входа нет')));
+      assert.deepEqual([w.source.state(), repo.getSettings(w.db).linkedinLoggedIn], ['challenge', linkedinLoggedIn]);
+    });
+  }
+});
+
+test('08 UX-23: «нужен вход» из прежней версии остаётся и за удачный сбор не считается', async (t) => {
+  const w = world(t, onePage(3));
+  const old = { sourceId: 'linkedin', name: 'LinkedIn', newCount: 0, copies: 0, error: null, needsLogin: true };
+  repo.finishCheckRun(w.db, repo.startCheckRun(w.db), [old]);
+  assert.equal(repo.latestSourceResults(w.db)?.results[0].blocked, 'needs_login');
+  await w.check();
+  assert.equal(w.searches()[0].get('f_TPR'), 'r604800');
 });

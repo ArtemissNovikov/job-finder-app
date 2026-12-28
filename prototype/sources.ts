@@ -73,7 +73,7 @@ export function createSources(db: Db): SourceModule[] {
     id: 'linkedin',
     name: 'LinkedIn',
     prefilter: true,
-    needsLogin: () => !loggedIn,
+    blocked: () => (loggedIn ? null : ('needs_login' as const)),
     state: () => state,
     async fetch(context: FetchContext) {
       if (!loggedIn) return [];

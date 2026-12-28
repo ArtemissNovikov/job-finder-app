@@ -2,11 +2,13 @@ import { configPaths } from '../config.ts';
 import { mkdirSync } from 'node:fs';
 import type { BrowserContext, Page } from '@playwright/test';
 import type { Db } from '../db.ts';
-import type { LinkedinState } from '../../shared/types.ts';
+import type { LinkedinBlock, LinkedinState } from '../../shared/types.ts';
+import { BLOCK_TEXT } from '../../shared/types.ts';
 import { filterTitle } from '../../shared/filters.ts';
 import type { FilterLevel } from '../../shared/filters.ts';
-import type { RawPublication, SourceModule } from './types.ts';
-import { getSettings, lastSourceSuccessAt, updateSettings } from '../repo.ts';
+import type { RawPublication, SourceModule, TitleCard } from './types.ts';
+import { getSetting, getSettings, lastSourceSuccessAt, saveUnreadCards, setSetting, unreadCards, updateSettings } from '../repo.ts';
+import type { UnreadCard } from '../repo.ts';
 import { log } from '../log.ts';
 import { hintsFromHeader, jobUrl, levelKept, parseAgo, readCardsInPage, readJobInPage, scrollListInPage, searchUrl } from './linkedin-page.ts';
 import type { JobCard } from './linkedin-page.ts';
@@ -15,6 +17,8 @@ import type { JobCard } from './linkedin-page.ts';
 
 export const PROFILE_DIR = configPaths().linkedinProfileDir;
 const MAX_PAGES = 4;
+const TRIAL_READS = 3;
+const NOTHING_READ = 'linkedinNothingRead';
 const DAY_MS = 86_400_000;
 
 const pause = (min: number, max: number) => new Promise((r) => setTimeout(r, min + Math.random() * (max - min)));
@@ -28,15 +32,33 @@ function step<T>(what: string, promise: Promise<T>, limit = 60_000): Promise<T> 
   ]);
 }
 
-class NeedsLogin extends Error {}
+class Blocked extends Error {
+  kind: LinkedinBlock;
 
-async function gate(page: Page): Promise<'ok' | 'login' | 'challenge'> {
-  const url = page.url();
-  if (/\/checkpoint\/|\/challenge/i.test(url)) return 'challenge';
-  if (/\/(login|authwall|signup|uas\/login)/i.test(url)) return 'login';
-  if (await page.locator('input[name="session_key"]').count().catch(() => 0)) return 'login';
-  return 'ok';
+  constructor(kind: LinkedinBlock) {
+    super(BLOCK_TEXT[kind].reason);
+    this.kind = kind;
+  }
 }
+
+async function gate(page: Page): Promise<LinkedinBlock | null> {
+  const { pathname } = new URL(page.url());
+  if (/\/(login|authwall|signup|uas\/login|checkpoint\/(lg|rm)\/)/i.test(pathname)) return 'needs_login';
+  if (/\/checkpoint\/|\/challenge/i.test(pathname)) return 'challenge';
+  return (await page.locator('input[name="session_key"]').count().catch(() => 0)) ? 'needs_login' : null;
+}
+
+const LOSES_LOGIN: Record<LinkedinBlock, boolean> = { needs_login: true, challenge: false };
+
+const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+function takeTurns<T>(queues: T[][]): T[] {
+  const longest = Math.max(0, ...queues.map((q) => q.length));
+  return Array.from({ length: longest }, (_, i) => queues.flatMap((q) => q.slice(i, i + 1))).flat();
+}
+
+const searchKey = (search: LinkedinSearchQuery): string => searchUrl(search, '', 0);
+const toTitleCard = (c: UnreadCard): TitleCard => ({ externalId: c.id, title: c.title, company: c.company, url: jobUrl(c.id) });
 
 async function launch(headless: boolean): Promise<BrowserContext> {
   mkdirSync(PROFILE_DIR, { recursive: true });
@@ -59,30 +81,44 @@ export interface LinkedinSearchQuery {
 
 export function createLinkedinSource(db: Db): LinkedinSource {
   let state: LinkedinState = 'idle';
-  let needsLogin = false;
+  let blocked: LinkedinBlock | null = null;
+  let warning: string | null = null;
   let busy = false;
+
+  function stop(kind: LinkedinBlock): void {
+    blocked = kind;
+    if (LOSES_LOGIN[kind]) updateSettings(db, { linkedinLoggedIn: false });
+  }
 
   async function open(page: Page, url: string): Promise<void> {
     await step('открытие страницы', page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 }));
     await pause(4000, 6500);
-    if ((await gate(page)) !== 'ok') throw new NeedsLogin('нужен вход');
+    const wall = await gate(page);
+    if (wall) throw new Blocked(wall);
   }
 
   async function readSearch(page: Page, search: LinkedinSearchQuery, tpr: string, isOld: (id: string) => boolean): Promise<JobCard[]> {
     const cards: JobCard[] = [];
+    let knownInRow = 0;
     for (let p = 0; p < MAX_PAGES; p++) {
       await open(page, searchUrl(search, tpr, p * 25));
       if (p === 0 && !levelKept(page.url(), search.level)) log('warn', `LinkedIn: уровень фильтра «${search.label}» не принят — поиск идёт без уровня`, page.url());
       const byId = new Map<string, JobCard>();
+      const readCards = () => step('карточки', page.evaluate(readCardsInPage));
       for (let i = 0; i < 6; i++) {
-        for (const c of await step('карточки', page.evaluate(readCardsInPage)).catch(() => [])) byId.set(c.id, c);
+        for (const c of await readCards().catch(() => [])) byId.set(c.id, c);
         await step('прокрутка', page.evaluate(scrollListInPage, 900 + Math.random() * 300), 15_000).catch(() => undefined);
         await pause(1500, 2800);
       }
-      for (const c of await step('карточки', page.evaluate(readCardsInPage)).catch(() => [])) byId.set(c.id, c);
+      const last = await readCards().catch((error) => {
+        if (byId.size === 0) throw error;
+        return [];
+      });
+      for (const c of last) byId.set(c.id, c);
       const pageCards = [...byId.values()];
       cards.push(...pageCards);
-      if (pageCards.length < 20 || pageCards.every((c) => isOld(c.id))) break;
+      knownInRow = pageCards.every((c) => isOld(c.id)) ? knownInRow + 1 : 0;
+      if (pageCards.length < 20 || knownInRow === 2) break;
       await pause(2500, 5000);
     }
     return cards;
@@ -92,7 +128,8 @@ export function createLinkedinSource(db: Db): LinkedinSource {
     id: 'linkedin',
     name: 'LinkedIn',
     prefilter: true,
-    needsLogin: () => needsLogin,
+    blocked: () => blocked,
+    warning: () => warning,
     state: () => state,
 
     async fetch(context) {
@@ -108,77 +145,95 @@ export function createLinkedinSource(db: Db): LinkedinSource {
 
       busy = true;
       state = 'collecting';
-      needsLogin = false;
+      blocked = null;
+      warning = null;
       const publications: RawPublication[] = [];
       let browser: BrowserContext | null = null;
       try {
         browser = await launch(true);
         const page = browser.pages()[0] ?? (await browser.newPage());
-        const fresh = new Map<string, JobCard>();
+        const now = Date.now();
+        const left = new Map(unreadCards(db).map((c) => [c.id, c]));
+        const fresh = new Map<string, UnreadCard>();
+        const failures: string[] = [];
+        let found = 0;
         for (const search of searches) {
           try {
-            for (const card of await readSearch(page, search, tpr, isOld)) if (!isOld(card.id) && !fresh.has(card.id)) fresh.set(card.id, card);
+            const cards = await readSearch(page, search, tpr, isOld);
+            found += cards.length;
+            for (const { id, title, company, location, posted } of cards) {
+              if (isOld(id) || fresh.has(id)) continue;
+              fresh.set(id, { id, title, company, location, postedAt: parseAgo(posted, now), search: searchKey(search), foundAt: left.get(id)?.foundAt ?? new Date(now).toISOString() });
+            }
           } catch (error) {
-            if (error instanceof NeedsLogin) throw error;
+            if (error instanceof Blocked) throw error;
+            failures.push(reasonOf(error));
             log('warn', `LinkedIn: поиск «${search.label}» не прочитан`, String(error));
           }
         }
+        if (failures.length === searches.length) throw new Error(`ни один фильтр не прочитан: ${failures[0]}`);
+        if (failures.length) warning = `не прочитано фильтров: ${failures.length} из ${searches.length}`;
+        else if (found === 0) warning = 'пусто во всех фильтрах';
 
-        const cards = [...fresh.values()];
-        const kept = new Set(
-          (await context.screenTitles(cards.map((c) => ({ externalId: c.id, title: c.title, company: c.company, url: jobUrl(c.id) })), settings.linkedinMaxReads)).map(
-            (c) => c.externalId,
-          ),
+        const unread = [...fresh.values(), ...[...left.values()].filter((c) => !fresh.has(c.id) && !isOld(c.id))];
+        saveUnreadCards(db, unread);
+        const restored = context.restoredCards().map((c) => ({ id: c.externalId, title: c.title, company: c.company, location: null, postedAt: null }));
+        const back = new Set(restored.map((c) => c.id));
+        const queues = searches.map((s) =>
+          unread.filter((c) => c.search === searchKey(s) && !back.has(c.id)).sort((a, b) => (b.postedAt ?? '').localeCompare(a.postedAt ?? '')),
         );
-        const restored: JobCard[] = context
-          .restoredCards()
-          .filter((c) => !fresh.has(c.externalId))
-          .map((c) => ({ id: c.externalId, title: c.title, company: c.company, location: null, posted: null }));
-        const toOpen: JobCard[] = [...restored, ...cards.filter((c) => kept.has(c.id))];
+        const kept = new Set((await context.screenTitles(takeTurns(queues).map(toTitleCard), settings.linkedinMaxReads)).map((c) => c.externalId));
+        const toOpen = [...restored, ...takeTurns(queues.map((q) => q.filter((c) => kept.has(c.id))))];
 
         const limited = toOpen.slice(0, settings.linkedinMaxReads);
+        const trial = getSetting(db, NOTHING_READ) === true;
+        let opened = 0;
+        let cause = 'LinkedIn, похоже, изменил страницу вакансии';
         for (const card of limited) {
+          if (trial && opened === TRIAL_READS && publications.length === 0) break;
+          opened++;
           try {
             await open(page, jobUrl(card.id));
             await page
               .waitForFunction(() => /\n(About the job|Об этой вакансии)\n/i.test(document.body.innerText), null, { timeout: 15_000 })
               .catch(() => undefined);
             const { description, header } = await step('страница вакансии', page.evaluate(readJobInPage));
-            if (description.length < 200) {
-              log('warn', `LinkedIn: у вакансии ${card.id} не прочитан текст (${description.length} симв.)`);
-              continue;
-            }
             const placeLine = header.find((l) => / · /.test(l) && /ago/i.test(l));
-            publications.push({
-              externalId: card.id,
-              url: jobUrl(card.id),
-              title: card.title,
-              company: card.company,
-              description: `${header.join('\n')}\n\n${description}`,
-              publishedAt: parseAgo(placeLine ?? card.posted),
-              hints: hintsFromHeader(header, card),
-            });
+            if (description.length < 200) log('warn', `LinkedIn: у вакансии ${card.id} не прочитан текст (${description.length} симв.)`);
+            else
+              publications.push({
+                externalId: card.id,
+                url: jobUrl(card.id),
+                title: card.title,
+                company: card.company,
+                description: `${header.join('\n')}\n\n${description}`,
+                publishedAt: parseAgo(placeLine ?? null) ?? card.postedAt,
+                hints: hintsFromHeader(header, card),
+              });
           } catch (error) {
-            if (error instanceof NeedsLogin) throw error;
+            if (error instanceof Blocked) throw error;
+            cause = reasonOf(error);
             log('warn', `LinkedIn: вакансия ${card.id} не прочитана`, String(error));
           }
           await pause(2500, 5000);
         }
         if (!getSettings(db).linkedinLoggedIn) updateSettings(db, { linkedinLoggedIn: true });
-        log('info', `LinkedIn: фильтров ${searches.length}, за ${tpr === 'r86400' ? 'сутки' : 'неделю'}; новых ${fresh.size}, взято по названию ${kept.size}, возвращено соискателем ${restored.length}, открыто ${limited.length}${toOpen.length > limited.length ? `, отложено ${toOpen.length - limited.length}` : ''}`);
+        log('info', `LinkedIn: фильтров ${searches.length}, за ${tpr === 'r86400' ? 'сутки' : 'неделю'}; новых ${fresh.size}, ждали с прошлых проверок ${unread.length - fresh.size}, взято по названию ${kept.size}, возвращено соискателем ${restored.length}, открыто ${opened}, прочитано ${publications.length}${toOpen.length > opened ? `, отложено ${toOpen.length - opened}` : ''}`);
+        if (opened) setSetting(db, NOTHING_READ, publications.length === 0);
+        if (opened && publications.length === 0) throw new Error(`открыто ${opened}, прочитано 0 — ${cause}`);
+        if (publications.length < opened) warning = [warning, `прочитано вакансий: ${publications.length} из ${opened}`].filter(Boolean).join(' · ');
         return publications;
       } catch (error) {
-        if (error instanceof NeedsLogin) {
-          needsLogin = true;
-          updateSettings(db, { linkedinLoggedIn: false });
-          log('info', 'LinkedIn: нужен вход — сбор ждёт соискателя');
+        if (error instanceof Blocked) {
+          stop(error.kind);
+          log('info', `${error.message} — сбор ждёт соискателя`);
           return publications;
         }
         throw error;
       } finally {
         await browser?.close().catch(() => undefined);
         busy = false;
-        state = needsLogin ? 'needs_login' : 'idle';
+        state = blocked ?? 'idle';
       }
     },
 
@@ -201,24 +256,20 @@ export function createLinkedinSource(db: Db): LinkedinSource {
             const unique = [...new Map(cards.map((c) => [c.id, c])).values()];
             emit(f.id, { cards: unique.map((c) => ({ externalId: c.id, title: c.title, company: c.company, url: jobUrl(c.id) })), truncated: cards.length >= MAX_PAGES * 20 });
           } catch (error) {
-            if (error instanceof NeedsLogin) throw error;
-            throw new Error(`LinkedIn не отдал выдачу: ${error instanceof Error ? error.message : String(error)}. Проверку фильтров LinkedIn стоит повторить позже`);
+            if (error instanceof Blocked) throw error;
+            throw new Error(`LinkedIn не отдал выдачу: ${reasonOf(error)}. Проверку фильтров LinkedIn стоит повторить позже`);
           }
           await pause(2500, 5000);
         }
-        needsLogin = false;
+        blocked = null;
         if (!getSettings(db).linkedinLoggedIn) updateSettings(db, { linkedinLoggedIn: true });
       } catch (error) {
-        if (error instanceof NeedsLogin) {
-          needsLogin = true;
-          updateSettings(db, { linkedinLoggedIn: false });
-          throw new Error('LinkedIn просит войти заново');
-        }
+        if (error instanceof Blocked) stop(error.kind);
         throw error;
       } finally {
         await browser?.close().catch(() => undefined);
         busy = false;
-        state = needsLogin ? 'needs_login' : 'idle';
+        state = blocked ?? 'idle';
       }
     },
 
@@ -228,6 +279,7 @@ export function createLinkedinSource(db: Db): LinkedinSource {
       state = 'login_window';
       let browser: BrowserContext | null = null;
       let ok = false;
+      let wall: LinkedinBlock = 'needs_login';
       try {
         browser = await launch(false);
         const page = browser.pages()[0] ?? (await browser.newPage());
@@ -236,19 +288,23 @@ export function createLinkedinSource(db: Db): LinkedinSource {
         while (Date.now() < until && !page.isClosed()) {
           await pause(3000, 3000);
           if (page.isClosed()) break;
-          if ((await gate(page).catch(() => 'login')) === 'ok' && /linkedin\.com\/(feed|jobs|in\/|mynetwork)/.test(page.url())) {
+          const now = await gate(page).catch(() => 'needs_login' as const);
+          if (now === null && /linkedin\.com\/(feed|jobs|in\/|mynetwork)/.test(page.url())) {
             ok = true;
             break;
           }
+          wall = now ?? 'needs_login';
         }
       } finally {
         await browser?.close().catch(() => undefined);
         busy = false;
-        needsLogin = !ok;
-        state = ok ? 'idle' : 'needs_login';
-        updateSettings(db, { linkedinLoggedIn: ok });
+        if (ok) {
+          blocked = null;
+          updateSettings(db, { linkedinLoggedIn: true });
+        } else stop(wall);
+        state = blocked ?? 'idle';
       }
-      log('info', ok ? 'LinkedIn: вход выполнен — запускаю сбор' : 'LinkedIn: окно входа закрыто без входа');
+      log('info', ok ? 'LinkedIn: вход выполнен — запускаю сбор' : `LinkedIn: окно закрыто без входа — ${BLOCK_TEXT[wall].chip}`);
       if (ok) onLoggedIn();
     },
   };

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { countryMismatch, filterBlocked, filterTitle, noRoleNote } from '../../shared/filters.ts';
 import type { Filter, FilterSource } from '../../shared/filters.ts';
 import type { HirifyStatus, LinkedinState, Settings, SourceInfo } from '../../shared/types.ts';
+import { BLOCK_TEXT } from '../../shared/types.ts';
 import { api } from '../api.ts';
 import { useBack } from '../common.tsx';
 
@@ -51,6 +52,14 @@ function FilterList({ settings, source, connected, busy, act, onAgent }: { setti
   );
 }
 
+const LINKEDIN_NOTE: Record<LinkedinState, string> = {
+  idle: '',
+  collecting: 'Идёт сбор.',
+  login_window: 'Окно входа открыто — войдите, оно закроется само.',
+  needs_login: BLOCK_TEXT.needs_login.advice,
+  challenge: BLOCK_TEXT.challenge.advice,
+};
+
 function LinkedinSettings({ settings, linkedin, busy, act, onAgent }: { settings: Settings; linkedin: LinkedinState; busy: boolean; act: (action: () => Promise<unknown>, done?: string) => void; onAgent: () => void }) {
   return (
     <>
@@ -58,15 +67,13 @@ function LinkedinSettings({ settings, linkedin, busy, act, onAgent }: { settings
       <div className="wide">
         <p className="muted">
           Правила LinkedIn запрещают автоматический сбор: аккаунт могут ограничить — надёжнее отдельный, не основной. Сбор — без окна, в профиле браузера приложения; вход и проверки LinkedIn — только вами, в окне.{' '}
-          {linkedin === 'needs_login' && <strong>Нужен вход. </strong>}
-          {linkedin === 'login_window' && <strong>Окно входа открыто — войдите, оно закроется само. </strong>}
-          {linkedin === 'collecting' && <strong>Идёт сбор. </strong>}
+          <strong>{LINKEDIN_NOTE[linkedin]}</strong>
         </p>
         <button type="button" disabled={busy || linkedin === 'collecting' || linkedin === 'login_window'} onClick={() => act(api.linkedinLogin)}>
           Открыть окно LinkedIn
         </button>
         <p className="muted">Фильтры — за сутки (за неделю, если прошлый сбор был давно):</p>
-        <FilterList settings={settings} source="linkedin" connected={settings.linkedinLoggedIn && linkedin !== 'needs_login'} busy={busy} act={act} onAgent={onAgent} />
+        <FilterList settings={settings} source="linkedin" connected={settings.linkedinLoggedIn} busy={busy} act={act} onAgent={onAgent} />
         <label className="inline-number">
           Не больше новых вакансий за проверку
           <input

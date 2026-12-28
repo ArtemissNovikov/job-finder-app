@@ -37,9 +37,7 @@ test('LinkedIn: дата из «N days ago» и подсказки из верх
   assert.equal(parseAgo('Belgrade Metropolitan Area · 2 days ago · 61 people clicked apply', now), '2026-11-04T12:00:00.000Z');
   assert.equal(parseAgo('5 hours ago', now), '2026-11-06T07:00:00.000Z');
   assert.equal(parseAgo('Reposted', now), null);
-  const hints = hintsFromHeader(['Chip Card', 'Business Analyst', 'Belgrade Metropolitan Area · 2 days ago · 61 people clicked apply', 'On-site', 'Full-time'], {
-    id: '1', title: 'Business Analyst', company: 'Chip Card', location: null, posted: null,
-  });
+  const hints = hintsFromHeader(['Chip Card', 'Business Analyst', 'Belgrade Metropolitan Area · 2 days ago · 61 people clicked apply', 'On-site', 'Full-time'], { location: null });
   assert.deepEqual(hints, { location: 'Belgrade Metropolitan Area', workplace: 'On-site', employment: 'Full-time' });
 });
 

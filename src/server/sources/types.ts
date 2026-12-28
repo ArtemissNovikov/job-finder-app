@@ -1,5 +1,5 @@
 import type { Filter } from '../../shared/filters.ts';
-import type { LinkedinState } from '../../shared/types.ts';
+import type { LinkedinBlock, LinkedinState } from '../../shared/types.ts';
 
 export interface RawPublication {
   externalId: string;
@@ -36,7 +36,8 @@ export interface SourceModule {
   name: string;
   fetch(context: FetchContext): Promise<RawPublication[]>;
   prefilter?: boolean;
-  needsLogin?(): boolean;
+  blocked?(): LinkedinBlock | null;
+  warning?(): string | null;
   state?(): LinkedinState;
   openLoginWindow?(onLoggedIn: () => void): Promise<void>;
   probe?(): Promise<string>;

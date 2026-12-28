@@ -71,7 +71,7 @@ export function parseAgo(text: string | null, now = Date.now()): string | null {
   return new Date(now - Number(m[1]) * UNIT_MS[m[2].toLowerCase()]).toISOString();
 }
 
-export function hintsFromHeader(header: string[], card: JobCard): Record<string, unknown> {
+export function hintsFromHeader(header: string[], card: Pick<JobCard, 'location'>): Record<string, unknown> {
   const placeLine = header.find((l) => / · /.test(l) && /ago|applicant|clicked/i.test(l));
   const workplace = header.find((l) => /^(on-site|hybrid|remote)$/i.test(l)) ?? null;
   const employment = header.find((l) => /^(full-time|part-time|contract|temporary|internship|volunteer)$/i.test(l)) ?? null;

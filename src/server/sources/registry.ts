@@ -10,7 +10,7 @@ export function createSources(db: Db): SourceModule[] {
   return [createHirifySource(db), createLinkedinSource(db)];
 }
 
-const OPTIONAL = ['needsLogin', 'state', 'openLoginWindow', 'probe', 'preview'];
+const OPTIONAL = ['blocked', 'warning', 'state', 'openLoginWindow', 'probe', 'preview'];
 const isSource = (value: unknown): value is SourceModule =>
   isRecord(value) &&
   typeof value.id === 'string' &&

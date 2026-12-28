@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AppState, VacancyRow } from '../shared/types.ts';
+import { linkedinNow } from '../shared/types.ts';
 import { api } from './api.ts';
 import { Applications } from './Applications.tsx';
 import { CalendarView } from './Calendar.tsx';
@@ -221,7 +222,7 @@ export function App() {
               <ProfileSettings settings={state.settings} onChanged={changed} ask={settingsAsk} />
               <ResumeHeaderForm settings={state.settings} onSaved={refresh} />
               <EditsJournal version={version} onChanged={changed} />
-              <SourcesSettings settings={state.settings} linkedinState={state.linkedin} onSaved={refresh} onAgent={() => setSettingsAsk({ text: 'Фильтры источников: ', nonce: Date.now() })} />
+              <SourcesSettings settings={state.settings} linkedinState={linkedinNow(state)} onSaved={refresh} onAgent={() => setSettingsAsk({ text: 'Фильтры источников: ', nonce: Date.now() })} />
               <SettingsForm settings={state.settings} onSaved={refresh} />
             </>
           )}

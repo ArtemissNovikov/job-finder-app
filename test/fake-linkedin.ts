@@ -38,6 +38,8 @@ export interface Site {
   search: (query: { keywords: string; tpr: string; page: number }) => JobCard[];
   /** Куда LinkedIn увёл с открытой страницы; исключение — страница не открылась. */
   redirect?: (url: string) => string | null;
+  /** Страница вакансии открылась, а текста на ней нет. */
+  noText?: (id: string) => boolean;
 }
 
 export function world(t: TestContext, site: Site, settings: Partial<Settings> = {}) {
@@ -60,12 +62,13 @@ export function world(t: TestContext, site: Site, settings: Partial<Settings> = 
     async evaluate(read: unknown) {
       const url = new URL(now);
       if (read === readCardsInPage) return site.search({ keywords: url.searchParams.get('keywords') ?? '', tpr: url.searchParams.get('f_TPR') ?? '', page: Number(url.searchParams.get('start') ?? 0) / 25 });
-      if (read === readJobInPage) return { description: `${'We are looking for a Business Analyst who knows BPMN and SQL. '.repeat(6)}${url.pathname}`, header: ['Belgrade · 3 hours ago · 10 applicants'] };
+      const text = site.noText?.(url.pathname.split('/')[3]) ? '' : `${'We are looking for a Business Analyst who knows BPMN and SQL. '.repeat(6)}${url.pathname}`;
+      if (read === readJobInPage) return { description: text, header: ['Belgrade · 3 hours ago · 10 applicants'] };
       return undefined;
     },
   };
   t.mock.method(firefox, 'launchPersistentContext', async () => ({ pages: () => [page], newPage: async () => page, close: async () => undefined }));
-  const source = createLinkedinSource(db);
+  let source = createLinkedinSource(db);
 
   /** Паузы проходят сразу: пока работа не кончилась, часы идут вперёд. */
   const run = async <T>(work: Promise<T>): Promise<T> => {
@@ -81,7 +84,11 @@ export function world(t: TestContext, site: Site, settings: Partial<Settings> = 
 
   return {
     db,
-    source,
+    get source() {
+      return source;
+    },
+    /** Приложение закрыли и открыли: осталось только то, что в базе. */
+    restart: () => (source = createLinkedinSource(db)),
     opened,
     run,
     check: async (screen?: TitleScreen) => (await run(runCheck(db, [source], screen)))[0],

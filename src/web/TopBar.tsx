@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AppState, LinkedinState, SourceProbe, SourceResult } from '../shared/types.ts';
+import { BLOCK_TEXT, linkedinNow } from '../shared/types.ts';
 import { Unanswered, api } from './api.ts';
 import { MOD, formatTime } from './common.tsx';
 
@@ -48,8 +49,8 @@ export function TopBar({ state, onChange, onAgent }: { state: AppState; onChange
       <div className="sources">
         {settings.enabledSources.length === 0 && <span className="muted small">источники не включены — «Настройки → Источники»</span>}
         {check.sources.map((s) => {
-          if (s.sourceId === 'linkedin' && state.linkedin !== 'idle') return <LinkedinChip key={s.sourceId} state={state.linkedin} run={run} />;
-          if (s.sourceId === 'linkedin' && s.needsLogin) return <LinkedinChip key={s.sourceId} state="needs_login" run={run} />;
+          const linkedin = linkedinNow(state);
+          if (s.sourceId === 'linkedin' && linkedin !== 'idle') return <LinkedinChip key={s.sourceId} state={linkedin} run={run} />;
           return <SourceChip key={s.sourceId} result={s} probe={check.probes[s.sourceId]} run={run} />;
         })}
       </div>
@@ -96,7 +97,7 @@ function SourceChip({ result, probe, run }: { result: SourceResult; probe?: Sour
   const probing = probeNewer && probe.ok === null;
   const failed = probeNewer ? probe.ok === false : !!result.error;
   const reason = probeNewer ? probe.detail : result.error;
-  const text = probing ? 'проверяю…' : failed ? (probeNewer ? 'нет доступа' : 'ошибка') : `+${result.newCount}${result.copies > 0 ? ` (копий ${result.copies})` : ''}`;
+  const text = probing ? 'проверяю…' : failed ? (probeNewer ? 'нет доступа' : 'ошибка') : `+${result.newCount}${result.copies > 0 ? ` (копий ${result.copies})` : ''}${result.warning ? ` · ${result.warning}` : ''}`;
   const hint = [probe?.ok ? `${probe.detail} · ${new Date(probe.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : null, result.titleDropped ? `отсеяно по названию: ${result.titleDropped}` : null]
     .filter(Boolean)
     .join(' · ');
@@ -108,18 +109,18 @@ function SourceChip({ result, probe, run }: { result: SourceResult; probe?: Sour
     );
   }
   return (
-    <span className={failed ? 'source problem' : 'source'} title={failed ? (reason ?? undefined) : hint || undefined}>
+    <span className={failed || (!probing && result.warning) ? 'source problem' : 'source'} title={failed ? (reason ?? undefined) : hint || undefined}>
       {result.name}: {text}
     </span>
   );
 }
 
-function LinkedinChip({ state, run }: { state: LinkedinState; run: (action: () => Promise<unknown>) => unknown }) {
+function LinkedinChip({ state, run }: { state: Exclude<LinkedinState, 'idle'>; run: (action: () => Promise<unknown>) => unknown }) {
   if (state === 'collecting') return <span className="source">LinkedIn: собираю…</span>;
   if (state === 'login_window') return <span className="source problem">LinkedIn: войдите в открытом окне</span>;
   return (
-    <span className="source problem">
-      LinkedIn: нужен вход{' '}
+    <span className="source problem" title={BLOCK_TEXT[state].advice}>
+      LinkedIn: {BLOCK_TEXT[state].chip}{' '}
       <button className="quiet" onClick={() => run(api.linkedinLogin)}>
         Открыть окно LinkedIn
       </button>

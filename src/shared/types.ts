@@ -320,7 +320,8 @@ export interface SourceResult {
   newCount: number;
   copies: number;
   error: string | null;
-  needsLogin?: boolean;
+  warning?: string;
+  blocked?: LinkedinBlock;
   titleDropped?: number;
   checkedAt?: string;
 }
@@ -331,7 +332,18 @@ export interface SourceProbe {
   at: string;
 }
 
-export type LinkedinState = 'idle' | 'collecting' | 'needs_login' | 'login_window';
+export const LINKEDIN_BLOCKS = ['needs_login', 'challenge'] as const;
+export type LinkedinBlock = (typeof LINKEDIN_BLOCKS)[number];
+export const BLOCK_TEXT: Record<LinkedinBlock, { chip: string; reason: string; advice: string }> = {
+  needs_login: { chip: 'нужен вход', reason: 'LinkedIn просит войти заново', advice: 'Нужен вход.' },
+  challenge: {
+    chip: 'просит проверку, подождите',
+    reason: 'LinkedIn просит проверку, подождите',
+    advice: 'LinkedIn просит проверку, сбор остановлен. Подождите и повторите позже; просит снова — пройдите проверку сами, в окне LinkedIn.',
+  },
+};
+
+export type LinkedinState = 'idle' | 'collecting' | 'login_window' | LinkedinBlock;
 
 export const PAUSE_REASONS = ['limit', 'cap'] as const;
 export type PauseReason = (typeof PAUSE_REASONS)[number];
@@ -361,6 +373,9 @@ export interface AppState {
   settings: Settings;
   setupPassed: boolean;
 }
+
+export const linkedinNow = ({ linkedin, check }: AppState): LinkedinState =>
+  linkedin === 'idle' ? (check.sources.find((s) => s.sourceId === 'linkedin')?.blocked ?? 'idle') : linkedin;
 
 export interface Settings {
   autoContinue: boolean;

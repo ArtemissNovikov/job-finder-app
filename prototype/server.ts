@@ -199,7 +199,7 @@ applications.markRejectedSeen(db, [idOf('mes')], true);
 const run = repo.startCheckRun(db);
 repo.finishCheckRun(db, run, [
   { sourceId: 'hirify', name: 'hirify', newCount: DEMO.filter((d) => d.source === 'hirify').length, copies: 0, error: null },
-  { sourceId: 'linkedin', name: 'LinkedIn', newCount: 0, copies: 0, error: null, needsLogin: true },
+  { sourceId: 'linkedin', name: 'LinkedIn', newCount: 0, copies: 0, error: null, blocked: 'needs_login' },
 ]);
 db.close();
 
