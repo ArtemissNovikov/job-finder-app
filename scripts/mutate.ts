@@ -36,7 +36,7 @@ function failed(out: string, line: RegExp, kind = ''): Verdict {
 async function check(dir: string, tests: string[]): Promise<Verdict> {
   const types = await run(dir, [join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '--noEmit']);
   if (!types.ok) return failed(types.out, /error TS\d+: .*/, 'типы: ');
-  const result = await run(dir, ['--test', '--disable-warning=ExperimentalWarning', ...tests.map((name) => `test/${name}.test.ts`)]);
+  const result = await run(dir, ['--test', '--test-global-setup=./test/temp-folder.ts', '--disable-warning=ExperimentalWarning', ...tests.map((name) => `test/${name}.test.ts`)]);
   return result.ok ? { ok: true, by: '' } : failed(result.out, /^✖ (?!failing).*/m);
 }
 

@@ -1,13 +1,13 @@
-import { cpSync, mkdtempSync } from 'node:fs';
+import { cpSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { freshDataDir } from './data-dir.ts';
 import * as interviews from '../src/server/interviews.ts';
 import { zonedParts, zonedToUtc } from '../src/shared/time.ts';
 import type { ContactType } from '../src/shared/types.ts';
 
-const dataDir = mkdtempSync(join(tmpdir(), 'jobfinder-prototype-'));
+process.env.JOBFINDER_PORT ??= '47822';
+const dataDir = freshDataDir('prototype', process.env.JOBFINDER_PORT);
 process.env.JOBFINDER_DATA_DIR = dataDir;
-process.env.JOBFINDER_PORT = process.env.JOBFINDER_PORT ?? '47822';
 process.env.JOBFINDER_CLAUDE = join(import.meta.dirname, 'fake-claude.ts');
 process.env.JOBFINDER_SOURCES = join(import.meta.dirname, 'sources.ts');
 process.env.JOBFINDER_WEB_DIR = join(import.meta.dirname, '..', 'dist', 'web-prototype');

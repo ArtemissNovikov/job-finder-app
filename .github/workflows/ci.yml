@@ -46,7 +46,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: >-
-          node --test --disable-warning=ExperimentalWarning
+          node --test --test-global-setup=./test/temp-folder.ts --disable-warning=ExperimentalWarning
           --test-reporter=spec --test-reporter-destination=stdout
           --test-reporter=./scripts/ci-annotations.ts --test-reporter-destination=stdout
           "test/**/*.test.ts"

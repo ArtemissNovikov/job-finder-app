@@ -1,15 +1,15 @@
 // Сервер для сквозных тестов (14 «Тестирование»): временная папка данных, несколько разобранных вакансий,
 // подставной Claude. Рабочая база соискателя не трогается.
-import { cpSync, mkdirSync, mkdtempSync } from 'node:fs';
+import { cpSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { freshDataDir } from '../prototype/data-dir.ts';
 import { migrate, openDb } from '../src/server/db.ts';
 import { ingest } from '../src/server/collector.ts';
 import * as repo from '../src/server/repo.ts';
 import { E2E_PORT, VACANCIES } from './data.ts';
 
 
-const dataDir = mkdtempSync(join(tmpdir(), 'jobfinder-e2e-'));
+const dataDir = freshDataDir('e2e', E2E_PORT);
 // Карта и истории — демо-профиль макета (вымышленный); условия, роль, шапка и источники не заданы — профиль настроен не полностью (08 TP-0).
 mkdirSync(join(dataDir, 'profile'));
 for (const name of ['proximity-map.md', 'stories.md']) cpSync(join(import.meta.dirname, '..', 'prototype', 'profile', name), join(dataDir, 'profile', name));
