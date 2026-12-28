@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { deflateRawSync } from 'node:zlib';
 import { migrate, openDb } from '../src/server/db.ts';
 import * as repo from '../src/server/repo.ts';
-import { decodeText, docxText, extractResume, findContacts, resumeLang, stripContacts } from '../src/server/resume-file.ts';
+import { decodeText, docxText, extractResume, findContacts, resumeLang, stripContacts, withoutContacts } from '../src/server/resume-file.ts';
 import * as resumeUpload from '../src/server/resume-upload.ts';
 
 const RESUME = `Alex Demin
@@ -105,6 +105,9 @@ test('ON-04: текст из PDF, DOCX и текстового файла в л�
 
   assert.equal(docxText(docxOf(['Алекс Демин', 'Lumen Pay & Shopline'])), 'Алекс Демин\nLumen Pay & Shopline');
   assert.equal((await extractResume(docxOf(['x']), 'cv.docx')).kind, 'docx');
+  for (const [bytes, file] of [[docxOf(['li\u2011an@second\u00admail.example.org']), 'cv.docx'], [Buffer.from('li\u2011an@second\u00admail.example.org', 'utf8'), 'cv.txt']] as const) {
+    assert.equal((await extractResume(bytes, file)).text, 'li-an@second-mail.example.org', 'неразрывный и мягкий дефис — обычный: иначе контакт не найти');
+  }
 
   const cp1251 = new Uint8Array([0xc0, 0xeb, 0xe5, 0xea, 0xf1]); // «Алекс» в Windows-1251
   assert.equal(decodeText(cp1251), 'Алекс');
@@ -141,6 +144,33 @@ test('25 FL-06: период работы и круглое число — не 
   for (const line of ['01.2019 - 03.2021 Lumen Pay', '2019-01 - 2021-03 Lumen Pay', '01/2019 - 03/2021 Lumen Pay', 'Processed 1 500 000 000 payments']) assert.equal(findContacts(line).phone, '', line);
   for (const phone of ['8 (900) 123-45-67', '+374 55 000 000', '+1 500 000 0000', '374 55 012 345']) assert.equal(findContacts(`тел. ${phone}`).phone, phone);
   assert.equal(findContacts('01.2019 - 03.2021 Lumen Pay\n+374 55 000 000').phone, '+374 55 000 000', 'телефон ниже периода находится');
+  for (const near of ['01.2019 - 03.2021 8 (900) 123-45-67', 'Lumen Pay, 03.2021\n8 (900) 123-45-67', '8 (900) 123-45-67\n2019 - 2021 Lumen Pay', '8 (900) 123-45-67 2019 - 2021', '03.2021 8 (900) 123-45-67']) {
+    assert.equal(findContacts(near).phone, '8 (900) 123-45-67', `телефон рядом с датами: ${near}`);
+  }
+});
+
+test('NFR-35: контакт вырезается и там, где его написание неудобно; опыт рядом остаётся целым', () => {
+  const known = [{ name: 'Li An', email: 'li.an@example.com', linkedin: 'linkedin.com/in/demo-alex', telegram: '@demo_alex' }];
+  const left = (text: string) => withoutContacts(text, known).text;
+  for (const contact of [
+    'LinkedIn: in/demo-second', '(in/demo-second)', '+374 55 000 000  li.an@example.com  in/demo-second  @demo_alex', 'L I  A N', 'd e m o - a l e x', 'd e m o _ a l e x',
+    'linkedin.com/in/demo-\nalex', 'li.an@example.\ncom', '+374 55 000\n000', '+374 55 00‑00‑00', '8 (900) 123-45-67\n8 (900) 765-43-21', 'li.an@second.example.org', 'linkedin.com/in/lian-1a2b3c',
+    'li.an@example.com@second_nick', '+374 55 000 000|@second_nick', '•@second_nick', `+374 55 123 456${' '.repeat(90)}`,
+  ]) assert.equal(left(contact).replace(/[()\s]/g, ''), '', contact);
+  for (const kept of [
+    'Compliance and reliance on alliance', 'Calls: in/outbound\nLed outbound sales, outbound share 40%', 'Site: example.in/portfolio\nPortfolio management', 'Log in/sign up flow',
+    'Credential 1234 5678 9012 3456', 'Growth 10 20 30 40 50 60 70 80 90', 'User base: 2022 - 15 000 users, 2023 - 40 000 users', '01.2019 - 03.2021 120 500 000 AMD', '05.2019 - 08.21 Lumen Pay',
+    '2019-2020 2020-2021 2021-2022 2022-2023', 'In 2021 2 000 000 clients',
+    'Обслуживал 15 000 — 20 000 клиентов', 'бюджет 100 000 — 150 000 AMD', 'Команда 12\n2019 — 2021 Lumen Pay', 'ГОСТ 34.602 — 2020', 'Cash flow (in/export), traffic (in/egress)',
+  ]) assert.equal(left(kept), kept);
+  assert.equal(left(`+374 55 123 456${' '.repeat(90)}2019 Lumen Pay`).trim(), '2019 Lumen Pay', 'между телефоном и годом — отступ пробелами');
+  assert.equal(left('+374 55 123 456 (12.05.1990)'), '(12.05.1990)');
+});
+
+test('NFR-35: чистка длинного текста не зависает', () => {
+  const started = performance.now();
+  for (const text of ['1' + ' '.repeat(39_998) + '2', 'linkedin' + ' '.repeat(39_990), '5 ' + '2019-01-2020 '.repeat(3000) + '7', '7'.repeat(10_000), '12 34\n'.repeat(6600)]) withoutContacts(text, []);
+  assert.ok(performance.now() - started < 2000);
 });
 
 test('25 FL-06: контакт вырезается по сути, а не по написанию — ник, цифры телефона, регистр', () => {

@@ -1,13 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import type { SKRSContext2D } from '@napi-rs/canvas';
 import type { PageViewport } from 'pdfjs-dist';
 import type { Db } from './db.ts';
 import * as repo from './repo.ts';
 import { STYLE_CHOICES, STYLE_KEYS, STYLE_PRESETS, nextStyle, readStyle } from '../shared/resume-style.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
 import { isRecord, record, text } from '../shared/read.ts';
-import { pdfRows } from './resume-file.ts';
+import { nameIsText, pageRows, rowsWithContacts } from './resume-file.ts';
+import type { FoundContacts } from './resume-file.ts';
 import { readStructured, runClaude } from './analysis/claude.ts';
 import { log } from './log.ts';
 
@@ -39,45 +41,73 @@ export function setDesign(db: Db, design: ResumeDesign): void {
 
 // pdf.js просит холст страницы, но рисует и на холсте @napi-rs/canvas.
 interface Painter {
-  render(options: { canvas: { width: number; height: number } | null; canvasContext?: { fillStyle: unknown }; viewport: PageViewport }): { promise: Promise<void> };
+  render(options: { canvas: { width: number; height: number } | null; canvasContext?: { fillStyle: unknown }; viewport: PageViewport; annotationMode?: number }): { promise: Promise<void> };
 }
 
-// A4 при 96 dpi
-const PAGE_WIDTH_PX = 794;
+const A4_WIDTH_PX = 794;
 
-export async function maskedFirstPage(pdfBytes: Uint8Array, mask: string[]): Promise<{ png: Buffer; scale: number } | null> {
+const isLevel = ([along, up, , rise]: unknown[]) => Number(along) > 0 && Number(rise) > 0 && Math.abs(Number(up)) < Number(along) / 100;
+
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+// Ширина строки в PDF бывает меньше нарисованной: полоса тянется вправо, пока рядом есть буквы.
+function inkRight(ctx: SKRSContext2D, box: Box): number {
+  const [x, y, width, height] = [box.x + box.width, box.y, ctx.canvas.width - box.x - box.width, box.height].map(Math.floor);
+  if (width < 1 || height < 1) return 0;
+  const { data } = ctx.getImageData(x, y, width, height);
+  let end = 0;
+  for (let column = 0; column < width && column - end <= height; column++) {
+    let [low, high] = [255, 0];
+    for (let row = 0; row < height; row++) {
+      const at = (row * width + column) * 4;
+      const light = (data[at] + data[at + 1] + data[at + 2]) / 3;
+      [low, high] = [Math.min(low, light), Math.max(high, light)];
+    }
+    if (high - low > 40) end = column + 1;
+  }
+  return end && end + 2;
+}
+
+export async function maskedFirstPage(pdfBytes: Uint8Array, known: Partial<FoundContacts>[]): Promise<{ png: Buffer; scale: number } | null> {
   const napi = await import('@napi-rs/canvas').catch(() => null);
   if (!napi) return null;
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const fonts = join(dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json')), 'standard_fonts').split('\\').join('/') + '/';
-  const task = pdfjs.getDocument({ data: new Uint8Array(pdfBytes), standardFontDataUrl: fonts, verbosity: 0 });
+  const task = pdfjs.getDocument({ data: new Uint8Array(pdfBytes), standardFontDataUrl: fonts, verbosity: 0, maxImageSize: 0 });
   try {
     const doc = await task.promise;
     const page = await doc.getPage(1);
+    const content = await page.getTextContent();
+    if (content.items.some((item) => 'str' in item && item.str.trim() && !isLevel(item.transform))) return null;
+    const rows = pageRows(content);
+    if (page.rotate || !nameIsText(rows, known[0]?.name)) return null;
     const base = page.getViewport({ scale: 1 });
-    const scale = PAGE_WIDTH_PX / base.width;
+    const scale = A4_WIDTH_PX / base.width;
     const viewport = page.getViewport({ scale });
     const canvas = napi.createCanvas(Math.round(viewport.width), Math.round(viewport.height));
     const ctx = canvas.getContext('2d');
     const painter: Painter = page;
-    await painter.render({ canvas, canvasContext: ctx, viewport }).promise;
-    const values = mask.map((v) => v.trim().toLowerCase()).filter((v) => v.length >= 3);
-    const rows = pdfRows(await page.getTextContent());
-    ctx.fillStyle = '#9a9a9a';
-    for (const parts of rows.values()) {
-      const line = parts.map((p) => p.str).join(' ').toLowerCase();
-      const compact = line.replace(/\s+/g, '');
-      if (!values.some((v) => line.includes(v) || compact.includes(v.replace(/\s+/g, '')))) continue;
+    await painter.render({ canvas, canvasContext: ctx, viewport, annotationMode: pdfjs.AnnotationMode.DISABLE }).promise;
+    const contacts = rowsWithContacts(rows, known);
+    const boxes = rows.filter((_, i) => contacts[i]).map(({ parts }): Box => {
       const left = Math.min(...parts.map((p) => p.x));
       const right = Math.max(...parts.map((p) => p.x + p.width));
-      const bottom = Math.min(...parts.map((p) => p.y));
+      const bottom = Math.min(...parts.map((p) => p.y - p.height / 4));
       const top = Math.max(...parts.map((p) => p.y + (p.height || 10)));
       const [ta, tb, tc, td, te, tf] = viewport.transform;
       const at = (x: number, y: number) => [ta * x + tc * y + te, tb * x + td * y + tf];
-      const [x1, y1] = at(left, bottom - 2);
+      const [x1, y1] = at(left, bottom);
       const [x2, y2] = at(right, top + 2);
-      ctx.fillRect(Math.min(x1, x2) - 2, Math.min(y1, y2) - 2, Math.abs(x2 - x1) + 4, Math.abs(y2 - y1) + 4);
-    }
+      const box = { x: Math.min(x1, x2) - 2, y: Math.min(y1, y2) - 2, width: Math.abs(x2 - x1) + 4, height: Math.abs(y2 - y1) + 4 };
+      return { ...box, width: box.width + inkRight(ctx, box) };
+    });
+    ctx.fillStyle = '#9a9a9a';
+    for (const { x, y, width, height } of boxes) ctx.fillRect(x, y, width, height);
     return { png: await canvas.encode('png'), scale };
   } finally {
     await task.destroy();
@@ -123,12 +153,12 @@ const INSTRUCTIONS = `Перед тобой первая страница рез
 
 export async function analyzeDesign(
   options: { db: Db; sandboxDir: string; command?: string; run?: typeof runClaude },
-  upload: { path: string; fileName: string; mask: string[] },
+  upload: { path: string; fileName: string; contacts: Partial<FoundContacts>[] },
 ): Promise<ResumeDesign | null> {
   const { db, sandboxDir } = options;
-  const page = await maskedFirstPage(readFileSync(upload.path), upload.mask);
+  const page = await maskedFirstPage(readFileSync(upload.path), upload.contacts);
   if (!page) {
-    log('warn', 'оформление резюме: страница PDF не отрисована — нет @napi-rs/canvas');
+    log('warn', 'оформление резюме: страницу PDF не показать модели — нет @napi-rs/canvas, на странице повёрнутый текст или имя не текстом');
     return null;
   }
   const settings = repo.getSettings(db);

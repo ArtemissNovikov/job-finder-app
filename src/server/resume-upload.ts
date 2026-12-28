@@ -21,7 +21,6 @@ export interface Upload {
   pages: number | null;
   bytes: Uint8Array;
   path: string;
-  confirmed: ResumeContacts | null;
   at: number;
 }
 
@@ -71,7 +70,6 @@ export async function receive(profileDir: string, bytes: Uint8Array, fileName: s
     pages,
     bytes,
     path: join(profileDir, `resume-source.${ext}`),
-    confirmed: null,
     at: Date.now(),
   };
   uploads.set(upload.id, upload);
@@ -91,7 +89,7 @@ const shortLink = (value: string) => value.trim().replace(/^https?:\/\/(www\.)?/
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: ResumeLang): { upload: Upload; message: string; text: string } {
+export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: ResumeLang): { upload: Upload; message: string; text: string; known: Partial<ResumeContacts>[] } {
   const upload = uploads.get(id);
   if (!upload) throw new ActionError('загрузка устарела — загрузите резюме ещё раз');
   const clean: ResumeContacts = {
@@ -104,7 +102,8 @@ export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: Resu
   const settings = repo.getSettings(db);
   const filled: Partial<ResumeHeader> = {};
   for (const key of CONTACT_FIELDS) if (clean[key]) filled[key] = clean[key];
-  const { text } = withoutContacts(upload.text, [clean, contacts, upload.found, settings.resumeHeaders.en, settings.resumeHeaders.ru]);
+  const known = [clean, contacts, upload.found, settings.resumeHeaders.en, settings.resumeHeaders.ru].filter((set) => set !== null);
+  const { text } = withoutContacts(upload.text, known);
   writeFileSync(upload.path, upload.bytes);
   const contactsManual = CONTACT_FIELDS.filter((k) => clean[k] && !same(clean[k], k === 'linkedin' ? shortLink(upload.found[k]) : upload.found[k]));
   repo.updateSettings(db, {
@@ -113,6 +112,5 @@ export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: Resu
     resumeFile: { fileName: upload.fileName, lang, pages: upload.pages, uploadedAt: new Date().toISOString() },
     contactsManual,
   });
-  upload.confirmed = clean;
-  return { upload, message: `Моё резюме из файла, контакты убраны приложением:\n\n${text}`, text };
+  return { upload, message: `Моё резюме из файла, контакты убраны приложением:\n\n${text}`, text, known };
 }

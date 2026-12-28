@@ -55,7 +55,7 @@ export async function sendMessage(deps: AgentDeps, vacancyId: number | null, tex
     `<resume_rules>\n${JSON.stringify(settings.resumeRules)}\n</resume_rules>`,
     `<message_rules>\n${JSON.stringify(settings.messageRules)}\n</message_rules>`,
     `<resume_style>\n${JSON.stringify(styleOf(settings.resumeStyle))}${settings.resumeStyle ? '' : ' (не выбрано — действует «Классическое»)'}\n</resume_style>`,
-    design ? `<resume_design>\n${JSON.stringify(design)}\n</resume_design>` : '',
+    design ? `<resume_design>\n${JSON.stringify({ style: design.style, notes: design.notes })}\n</resume_design>` : '',
     `<applications>\n${applicationsContext(db, settings.timeZone) || 'активных откликов нет'}\n</applications>`,
     `<filters>\n${filtersContext(settings, connectedSources(db), deps.filterNumbers)}\n</filters>`,
     `<filter_places>\n${filterPlacesContext()}\n</filter_places>`,

@@ -65,8 +65,6 @@ const queryOf = (request: { query: unknown }) => record(request.query);
 const param = (request: { params: unknown }, name = 'id') => text(record(request.params)[name]);
 const id = (request: { params: unknown }) => Number(param(request));
 
-const RESUME_CONTACTS = ['name', 'email', 'phone', 'linkedin', 'telegram'] as const;
-
 const integer = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) ? value : null);
 const langOf = (value: unknown) => (value === 'ru' ? 'ru' : 'en');
 
@@ -537,10 +535,9 @@ export function buildApp(deps: AppDeps) {
   );
   app.post('/api/resume-upload/:id/confirm', async (request, reply) => {
     const { contacts, lang } = bodyOf(request);
-    const { message, upload } = resumeUpload.confirm(db, param(request), resumeContacts(contacts), langOf(lang));
+    const { message, upload, known } = resumeUpload.confirm(db, param(request), resumeContacts(contacts), langOf(lang));
     if (upload.kind === 'pdf') {
-      const mask = [upload.confirmed, upload.found].flatMap((c) => RESUME_CONTACTS.map((field) => c?.[field] ?? '')).filter(Boolean);
-      resumeDesign.analyzeDesign({ db, sandboxDir: deps.sandboxDir }, { path: upload.path, fileName: upload.fileName, mask }).catch((error) => log('warn', 'оформление резюме: сбой', error));
+      resumeDesign.analyzeDesign({ db, sandboxDir: deps.sandboxDir }, { path: upload.path, fileName: upload.fileName, contacts: known }).catch((error) => log('warn', 'оформление резюме: сбой', error));
     }
     const outcome = await agent.sendMessage(agentDeps, null, message);
     if (outcome.kind === 'limit') return reply.code(429).send(outcome.conversation);
