@@ -940,4 +940,25 @@ export function toVerdict(value: unknown): Verdict | null {
     to: '(?<![\\\\w/-])${esc(nick)}',
     tests: ['resume-file'],
   },
+  {
+    what: 'RV-09: сборка на другом языке удаляет прежние версии',
+    file: 'src/server/resume.ts',
+    from: '    const list = repo.resumeVersions(db, vacancyId);\n    repo.deleteResumeVersions(db, list.slice(',
+    to: '    repo.deleteResumeVersions(db, repo.resumeVersions(db, vacancyId).filter((v) => v.lang !== lang));\n    const list = repo.resumeVersions(db, vacancyId);\n    repo.deleteResumeVersions(db, list.slice(',
+    tests: ['resume'],
+  },
+  {
+    what: 'RV-09: десять версий — на каждый язык свои',
+    file: 'src/server/resume.ts',
+    from: 'repo.resumeVersions(db, vacancyId).slice(0, -MAX_VERSIONS)',
+    to: 'repo.resumeVersions(db, vacancyId).filter((v) => v.lang === lang).slice(0, -MAX_VERSIONS)',
+    tests: ['resume'],
+  },
+  {
+    what: 'RV-09: язык резюме — вакансии, а не версии, к которой вернулись',
+    file: 'src/server/resume.ts',
+    from: 'const lang = current?.lang ?? failed?.lang ?? vacancyLang(card);',
+    to: 'const lang = failed?.lang ?? vacancyLang(card);',
+    tests: ['resume'],
+  },
 ];

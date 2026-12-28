@@ -97,17 +97,32 @@ test('08 TP-3b: состояния — не к чему собирать, не �
   assert.equal(view.draft?.stale, true, 'RV-12: шапка изменилась — «могло устареть»');
 });
 
-test('08 RV-03: язык — язык вакансии; другой язык заменяет резюме целиком', () => {
+test('08 RV-03, RV-09: язык — язык вакансии; пересобрали на другом — правленное руками возвращает стрелка, вместе с языком', async () => {
   const { db, id } = setup('ok', 'Системный аналитик');
+  repo.updateSettings(db, { resumeHeaders: { en: header, ru: { ...header, name: 'А Н' } } });
   assert.equal(resume.getView(db, id).lang, 'ru', 'русское название — русская вакансия');
   resume.saveDraft(db, id, 'en', doc('english'));
-  resume.saveDraft(db, id, 'en', doc('english 2'));
+  resume.editDraft(db, id, doc('правка руками'));
   assert.equal(resume.getView(db, id).lang, 'en', 'язык — язык текущего резюме');
   resume.saveDraft(db, id, 'ru', resume.withFixed(body('русское'), 'ru', fixed));
-  const view = resume.getView(db, id);
-  assert.equal(view.lang, 'ru');
-  assert.equal(view.history.total, 1, 'английские версии удалены вместе с историей');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM resumes WHERE vacancy_id = ?').get(id)?.n, 1);
+  const now = () => {
+    const { lang, draft, history } = resume.getView(db, id);
+    return [lang, draft?.doc.summary, draft?.edited, history.index, history.total];
+  };
+  assert.deepEqual(now(), ['ru', 'русское', false, 3, 3]);
+
+  resume.step(db, id, -1);
+  assert.deepEqual(now(), ['en', 'правка руками', true, 2, 3]);
+  assert.equal(resume.getView(db, id).header?.name, 'A N', 'шапка — на языке версии');
+  resume.step(db, id, 1);
+  assert.deepEqual(now(), ['ru', 'русское', false, 3, 3], 'случайный шаг назад — вернуть вперёд');
+
+  resume.step(db, id, -1);
+  resume.editDraft(db, id, doc('ещё правка'));
+  assert.deepEqual(now(), ['en', 'ещё правка', true, 3, 3], 'правка после шага назад — на языке той версии, русская «будущая» удалена');
+
+  for (let i = 0; i < 12; i++) resume.saveDraft(db, id, i % 2 ? 'ru' : 'en', doc(`сборка ${i}`));
+  assert.deepEqual(now(), ['ru', 'сборка 11', false, resume.MAX_VERSIONS, resume.MAX_VERSIONS], 'десять последних — на оба языка вместе');
 });
 
 test('08 RV-08, RV-09: история версий — сборки и правки, назад и вперёд, новая правка обрезает «будущее», последние 10', () => {

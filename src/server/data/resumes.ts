@@ -92,7 +92,3 @@ export function replaceCurrentResume(db: Db, vacancyId: number, doc: ResumeDoc):
 export function deleteResumeVersions(db: Db, versions: Pick<ResumeVersion, 'id'>[]): void {
   run(db, `DELETE FROM resumes WHERE id IN (${marks(versions)})`, ...versions.map((v) => v.id));
 }
-
-export function deleteResumesNotIn(db: Db, vacancyId: number, lang: ResumeLang): void {
-  run(db, 'DELETE FROM resumes WHERE vacancy_id = ? AND lang != ?', vacancyId, lang);
-}

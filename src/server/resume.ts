@@ -89,7 +89,6 @@ export function getView(db: Db, vacancyId: number): ResumeView {
 function addVersion(db: Db, vacancyId: number, lang: ResumeLang, doc: ResumeDoc, edited: boolean): void {
   const settings = repo.getSettings(db);
   transaction(db, () => {
-    repo.deleteResumesNotIn(db, vacancyId, lang);
     repo.deleteResumeError(db, vacancyId);
     const list = repo.resumeVersions(db, vacancyId);
     repo.deleteResumeVersions(db, list.slice(list.findIndex((v) => v.current) + 1));
@@ -141,7 +140,7 @@ export function describeForAgent(db: Db, vacancyId: number): string {
   }
   const d = view.draft.doc;
   return [
-    `Язык: ${view.lang}${view.draft.edited ? '; соискатель правил вручную — пересборка эти правки сотрёт' : ''}`,
+    `Язык: ${view.lang}${view.draft.edited ? '; соискатель правил вручную — пересборка заменит эти правки, вернуть можно стрелкой ↶' : ''}`,
     `Сводка: ${d.summary}`,
     ...d.places.map((p) => `${p.company} — ${p.title}\n${p.bullets.map((b) => `  - ${b}`).join('\n')}`),
     `Навыки: ${d.skills.map((g) => `${g.group}: ${g.items.join(', ')}`).join(' | ')}`,
