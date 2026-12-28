@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as agent from '../src/server/agent.ts';
+import { isThinking } from '../src/server/agent-setup.ts';
 import { ingest } from '../src/server/collector.ts';
 import { syncHirify } from '../src/server/filters.ts';
 import { findMapEntry, listProximityMap, upsertMapEntry } from '../src/server/profile.ts';
 import * as repo from '../src/server/repo.ts';
 import type { AgentActionType } from '../src/shared/types.ts';
-import { editIdOf } from './support.ts';
+import { editIdOf, serverOf } from './support.ts';
 import { act, filter, hirifyAccount, wait, world } from './setup-world.ts';
 
 type World = ReturnType<typeof world>;
@@ -180,3 +181,81 @@ test('ADR 0012: страницу обновили, пока агент отве�
     assert.deepEqual([now().answering, now().interrupted, now().messages.at(-1)?.text], [false, true, 'ещё вопрос'], 'реплика записана, ответ упал — «Повторить»');
   }
 });
+
+test('ADR 0012: две реплики в одном разговоре — короткий ответ не снимает «агент отвечает» с долгого', async () => {
+  const w = world();
+  const answers: ((reply: string) => void)[] = [];
+  const run: agent.AgentDeps['run'] = async () => {
+    const reply = await new Promise<string>((resolve) => answers.push(resolve));
+    return { kind: 'ok', stdout: JSON.stringify({ structured_output: { reply, actions: [] } }) };
+  };
+  const long = agent.sendMessage({ ...w.agent, run }, null, 'долгий вопрос');
+  const short = agent.sendMessage({ ...w.agent, run }, null, 'короткий вопрос');
+  await wait();
+  const now = () => [agent.getConversation(w.db, null).answering, agent.isBusy(w.db)];
+  answers[1]('Короткий ответ.');
+  await short;
+  assert.deepEqual(now(), [true, true], 'долгий ещё в работе — это видно и в чате, и перед выключением');
+  answers[0]('Долгий ответ.');
+  await long;
+  assert.deepEqual(now(), [false, false]);
+});
+
+test('ADR 0012: отмена удаления записи карты возвращает её и рядом с двойником в другом регистре; двойник не тронут', async () => {
+  const w = world();
+  upsertMapEntry(w.db, entry('SQL', 'Postgres'));
+  repo.addMapEntry(w.db, entry('sql'));
+  const id = await w.edit('map_delete', { subject: 'SQL' });
+  const rows = () => listProximityMap(w.db).map((e) => [e.subject, e.aliases]);
+  assert.deepEqual(rows(), [['sql', null]]);
+  await w.undo(id);
+  assert.deepEqual(rows(), [['sql', null], ['SQL', 'Postgres']]);
+
+  const again = await w.edit('map_delete', { subject: 'SQL' });
+  repo.addMapEntry(w.db, entry('SQL', 'моя'));
+  await assert.rejects(w.undo(again), /«SQL» с тех пор меняли/, 'запись с тем же названием завели заново — она остаётся');
+  assert.deepEqual(rows(), [['sql', null], ['SQL', 'моя']]);
+});
+
+for (const scope of [null, repo.stepScope('role')]) {
+  test(`ADR 0012: «да» словами — о том, что на экране: предложение новее него не записывается (${scope ?? 'общий чат'})`, async () => {
+    const [url, body] = scope ? ['/api/onboarding/say', { step: 'role' }] : ['/api/agent/settings', {}];
+    const start = async () => {
+      const w = world();
+      if (scope) w.at('role', ['resume']);
+      else repo.updateSettings(w.db, { onboarding: { ...repo.getSettings(w.db).onboarding, done: true } });
+      const convId = repo.openConversation(w.db, null, scope);
+      /** Агент сказал и, может быть, предложил (`proposal` — что заменяет); ответ — номер его сообщения. */
+      const says = async (...offers: { params: object; proposal?: number }[]) => {
+        const data = await agent.handleActions(w.agent, { convId, vacancyId: null }, offers.map(({ params, proposal = null }) => ({ ...act('role_set', params, 'propose'), proposal })));
+        assert.deepEqual(data.errors, []);
+        repo.addMessage(w.db, convId, 'agent', 'Показать подробнее?', data);
+        return repo.storedMessages(w.db, convId).at(-1)!.id;
+      };
+      const app = serverOf(w.db, w.agent.dataDir, w.agent.sandboxDir, [], w.agent.run);
+      const yes = async (seen?: number) => {
+        const { statusCode, payload } = await app.inject({ method: 'POST', url, headers: { host: '127.0.0.1' }, payload: { ...body, text: 'да', seen } });
+        assert.equal(statusCode, 200, payload);
+        while (isThinking('role')) await wait(5);
+        const { name, memoRules } = repo.getSettings(w.db).role;
+        return [name, ...memoRules];
+      };
+      return { says, yes };
+    };
+    const name = { params: { name: 'новое' } };
+    const rule = (add: string) => ({ params: { memoRules: { add: [add], remove: [] } } });
+    for (const told of [true, false]) {
+      const w = await start();
+      const question = await w.says();
+      await w.says(name);
+      assert.deepEqual(await w.yes(told ? question : undefined), ['повар'], 'на экране — только вопрос агента');
+    }
+    const w = await start();
+    const shown = await w.says(name, rule('прежнее'));
+    await w.says({ ...rule('исправленное'), proposal: 2 });
+    await w.says();
+    assert.deepEqual(await w.yes(shown), ['новое'], 'в другой вкладке второе предложение исправили и спросили о другом: на экране осталось первое');
+    const all = await start();
+    assert.deepEqual(await all.yes(await all.says(name, rule('прежнее'))), ['новое', 'прежнее']);
+  });
+}

@@ -5,6 +5,7 @@ import type { Db } from './db.ts';
 import * as repo from './repo.ts';
 import { EMPTY_HEADER, RESUME_LANGS } from '../shared/resume.ts';
 import type { ResumeLang } from '../shared/resume.ts';
+import { RESUME_SAID } from '../shared/setup.ts';
 import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import { CONTACT_FIELDS, MAX_RESUME_CHARS, extractResume, findContacts, nameIsIn, resumeLang, withoutContacts } from './resume-file.ts';
 import type { PdfLine, ResumeKind } from './resume-file.ts';
@@ -117,5 +118,5 @@ export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: Resu
     resumeFile: { fileName: upload.fileName, lang, pages: upload.pages, uploadedAt: new Date().toISOString() },
     contactsManual,
   });
-  return { upload, message: `Моё резюме из файла, контакты убраны приложением:\n\n${text}`, text, known };
+  return { upload, message: `${RESUME_SAID}\n\n${text}`, text, known };
 }

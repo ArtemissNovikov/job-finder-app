@@ -27,7 +27,8 @@ if ('plan' in properties) {
   if (/не торопись/.test(said)) {
     delay = 8000;
     output = { reply: 'Ответ на долгий вопрос.', actions: [] };
-  } else if (/предложи две записи/.test(said)) output = { reply: 'Предлагаю две записи карты.', actions: [map('Redpanda'), map('Temporal')] };
+  } else if (/предложи записать Pulsar/.test(said)) output = { reply: 'Предлагаю запись карты.', actions: [map('Pulsar')] };
+  else if (/предложи две записи/.test(said)) output = { reply: 'Предлагаю две записи карты.', actions: [map('Redpanda'), map('Temporal')] };
   else output = /уточни основание/.test(said) ? { reply: 'Предлагаю.', actions: [longer] } : { reply: 'Тестовый ответ агента.', actions: [] };
 } else {
   process.stdout.write(JSON.stringify({ is_error: true, result: 'подставной Claude не умеет этот вызов' }));

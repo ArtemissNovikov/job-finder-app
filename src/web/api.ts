@@ -110,7 +110,7 @@ export const api = {
   searchPeople: (id: number) => request<CompanyPeople & { dropped: number }>('POST', `/api/vacancies/${id}/people/search`),
   conversation: (vacancyId: number | null) => request<Conversation>('GET', `/api/agent/${vacancyId ?? 'settings'}`),
   // 429 — тоже разговор: в нём время сброса лимита.
-  say: (vacancyId: number | null, text: string) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}`, { text }, [429]),
+  say: (vacancyId: number | null, text: string, seen: number) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}`, { text, seen }, [429]),
   retryAnswer: (vacancyId: number | null) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}/retry`, undefined, [429]),
   sayYes: (vacancyId: number | null, agreed: AgentProposal[]) => request<Conversation>('POST', `/api/agent/${vacancyId ?? 'settings'}/confirm`, { proposals: shown(agreed) }),
   resumePreview: () => request<{ doc: ResumeDoc; header: ResumeHeader | null; lang: 'en' | 'ru'; style: ResumeStyle }>('GET', '/api/resume-preview'),
@@ -125,7 +125,7 @@ export const api = {
   onboarding: () => request<OnboardingView>('GET', '/api/onboarding'),
   onbStep: (step: OnbStep) => request<OnboardingView>('POST', '/api/onboarding/step', { step }),
   onbClose: (step: OnbStep) => request<OnboardingView & { finished: boolean }>('POST', '/api/onboarding/close', { step }),
-  onbSay: (step: OnbStep, text: string) => request<OnboardingView>('POST', '/api/onboarding/say', { step, text }),
+  onbSay: (step: OnbStep, text: string, seen: number) => request<OnboardingView>('POST', '/api/onboarding/say', { step, text, seen }),
   onbYes: (step: OnbStep, agreed: AgentProposal[]) => request<OnboardingView>('POST', '/api/onboarding/confirm', { step, proposals: shown(agreed) }),
   onbRetry: (step: OnbStep) => request<OnboardingView>('POST', '/api/onboarding/retry', { step }),
   onbResume: (id: string, contacts: ResumeContacts, lang: 'en' | 'ru') => request<OnboardingView>('POST', `/api/onboarding/resume/${id}/confirm`, { contacts, lang }),

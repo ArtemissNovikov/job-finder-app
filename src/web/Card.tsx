@@ -99,22 +99,24 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
   };
 
   const [, once] = useOnce();
+  const decided = ({ event }: Done, text: string) => {
+    onChanged();
+    onToast({
+      text,
+      undo: async () => {
+        const still = onStay();
+        await api.undo(id, event);
+        onChanged();
+        if (still()) onOpen(id);
+      },
+    });
+    if (alive.current) goNext();
+  };
   const act = (action: () => Promise<Done>, text: string) =>
     once(async () => {
       setError(null);
       try {
-        const { event } = await action();
-        onChanged();
-        onToast({
-          text,
-          undo: async () => {
-            const still = onStay();
-            await api.undo(id, event);
-            onChanged();
-            if (still()) onOpen(id);
-          },
-        });
-        if (alive.current) goNext();
+        decided(await action(), text);
       } catch (e) {
         fail(e);
       }
@@ -215,7 +217,7 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
             picked={picked}
             onReload={() => load()}
             onChat={onChat}
-            onApplied={(done) => act(() => Promise.resolve(done), 'Отклик отмечен')}
+            onApplied={(done) => decided(done, 'Отклик отмечен')}
           />
         )}
 
@@ -338,7 +340,7 @@ function ApplyFlow(props: {
     });
   }, [props.picked]);
   const { warnings, unchecked } = useApplyCheck(card.row.id, contacts, card.warnings);
-  const [busy, setBusy] = useState(false);
+  const [busy, once] = useOnce();
   const { error, setError, fail } = useFailure(`Отклик не отмечен: «${card.row.title}»`);
 
   const defaultFormat: MessageFormat = factsContact && guessContactType(factsContact) === 'telegram' ? 'telegram' : 'email';
@@ -377,17 +379,16 @@ function ApplyFlow(props: {
       <button
         className="primary"
         disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          setError(null);
-          try {
-            props.onApplied(await api.apply(card.row.id, contacts.filter((c) => c.value.trim())));
-          } catch (e) {
-            fail(e);
-          } finally {
-            setBusy(false);
-          }
-        }}
+        onClick={() =>
+          once(async () => {
+            setError(null);
+            try {
+              props.onApplied(await api.apply(card.row.id, contacts.filter((c) => c.value.trim())));
+            } catch (e) {
+              fail(e);
+            }
+          })
+        }
       >
         Я откликнулся
       </button>

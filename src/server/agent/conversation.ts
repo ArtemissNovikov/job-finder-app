@@ -5,21 +5,22 @@ import type { Conversation } from '../../shared/types.ts';
 import { record, text } from '../../shared/read.ts';
 import { headline } from '../../shared/text.ts';
 
-const answering = new WeakMap<Db, Set<number>>();
+const answering = new WeakMap<Db, Set<{ convId: number }>>();
 
 export async function whileAnswering<T>(db: Db, convId: number, work: () => Promise<T>): Promise<T> {
   const open = answering.get(db) ?? new Set();
-  answering.set(db, open.add(convId));
+  const turn = { convId };
+  answering.set(db, open.add(turn));
   try {
     return await work();
   } finally {
-    open.delete(convId);
+    open.delete(turn);
   }
 }
 
 export const isBusy = (db: Db): boolean => (answering.get(db)?.size ?? 0) > 0;
 
-const isAnswering = (db: Db, convId: number | null): boolean => convId !== null && answering.get(db)?.has(convId) === true;
+const isAnswering = (db: Db, convId: number | null): boolean => [...(answering.get(db) ?? [])].some((turn) => turn.convId === convId);
 
 export function isInterrupted(db: Db, convId: number | null): boolean {
   return convId !== null && !isAnswering(db, convId) && repo.storedMessages(db, convId).at(-1)?.role === 'user';

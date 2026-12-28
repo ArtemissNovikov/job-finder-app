@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import type { ReviewBrief } from '../shared/review.ts';
 import type { ApplicationMessage, MessageFormat } from '../shared/types.ts';
 import { oneOf, orNull, readable, record, text } from '../shared/read.ts';
 import { api } from './api.ts';
@@ -103,6 +104,24 @@ export function settleSent(name: string, messages: { role: string; text: string;
     if (last?.text === said && Date.parse(last.createdAt) >= at - CLOCK_SLACK_MS) writeDraft(sentName(name), '');
     else returnToDraft(name);
   });
+}
+
+const transcriptName = (interviewId: number) => `transcript.${interviewId}`;
+
+export async function sendTranscript(interviewId: number, fileName: string, text: string): Promise<void> {
+  const why = await api.uploadTranscript(interviewId, fileName, text).then(() => null, (e: unknown) => (e instanceof Error ? e.message : String(e)));
+  writeDraft(transcriptName(interviewId), why === null ? '' : JSON.stringify({ fileName, text, why }));
+}
+
+export function useUnsentTranscript(interviewId: number, brief: ReviewBrief | null) {
+  const name = transcriptName(interviewId);
+  const { fileName, text: said, why } = readJson(useDraft(name));
+  const unsent = typeof fileName === 'string' && typeof said === 'string' ? { fileName, text: said, why: text(why) } : null;
+  const settle = (now: ReviewBrief | null) => {
+    if (unsent && now && now.state !== 'none' && now.state !== 'unparsed') writeDraft(name, '');
+  };
+  useEffect(() => settle(brief), [name, brief?.state, unsent !== null]);
+  return { unsent, settle };
 }
 
 const EDIT_STATES = ['typed', 'failed', 'saved'] as const;

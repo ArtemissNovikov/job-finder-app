@@ -138,10 +138,10 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
   const tz = settings.timeZone;
   const [shift, setShift] = useState(0);
   const { data, failed, reload } = useLoaded('Календарь', api.interviews, version);
-  const [picked, setPicked] = useState<Map<string, Slot>>(new Map());
+  const [picked, setPicked] = useState<Slot[]>([]);
   const [targetTz, setTargetTz] = useState('Europe/Belgrade');
   const [lang, setLang] = useState<'en' | 'ru'>('en');
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const now = new Date();
@@ -152,19 +152,15 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
   const weekEnd = weekStart + 7 * DAY_MS;
   const inWeek = all.filter((i) => Date.parse(i.startsAt) >= weekStart && Date.parse(i.startsAt) < weekEnd && i.outcome !== 'declined');
 
-  const toggleSlot = (slot: Slot) => {
-    setCopied(false);
-    setPicked((m) => {
-      const next = new Map(m);
-      if (next.has(slot.key)) next.delete(slot.key);
-      else next.set(slot.key, slot);
-      return next;
-    });
-  };
-  const text = slotsText([...picked.values()], targetTz, lang);
+  const free = (week: Day[]) => (data && !failed ? week.flatMap((day) => freeSlots(day, all, settings, now)) : []);
+  const isPicked = (slot: Slot) => picked.some((p) => p.start < slot.end && slot.start < p.end);
+  const weeks = new Map(picked.map((p) => weekOf(p.start, tz, 0)).map((week) => [week[0].start.getTime(), week]));
+  const marked = [...weeks.values()].flatMap(free).filter(isPicked);
+  const toggleSlot = (slot: Slot) => setPicked(isPicked(slot) ? marked.filter((m) => m.key !== slot.key) : [...marked, slot]);
+  const text = slotsText(marked, targetTz, lang);
   const copy = async () => {
     await navigator.clipboard.writeText(text);
-    setCopied(true);
+    setCopied(text);
   };
 
   const [, once] = useOnce();
@@ -238,10 +234,10 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
                   {WEEKDAYS[day.weekday - 1]} {day.day}
                 </div>
                 <div className="week-col" style={{ height: (GRID_TO - GRID_FROM) * HOUR_PX }}>
-                  {(data && !failed ? freeSlots(day, all, settings, now) : []).map((slot) => (
+                  {free([day]).map((slot) => (
                     <button
                       key={slot.key}
-                      className={picked.has(slot.key) ? 'free picked' : 'free'}
+                      className={isPicked(slot) ? 'free picked' : 'free'}
                       style={{ top: top(slot.start), height: height((slot.end.getTime() - slot.start.getTime()) / 60_000) }}
                       title="Свободно — отметить для слотов HR"
                       onClick={() => toggleSlot(slot)}
@@ -274,14 +270,14 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
           <div className="row-gap">
             <b>Слоты для HR</b>
             <span className="muted small">пояс получателя</span>
-            <select value={targetTz} onChange={(e) => (setTargetTz(e.target.value), setCopied(false))}>
+            <select value={targetTz} onChange={(e) => setTargetTz(e.target.value)}>
               {TIME_ZONES.map((z) => (
                 <option key={z.id} value={z.id}>
                   {z.label}
                 </option>
               ))}
             </select>
-            <select value={lang} onChange={(e) => (setLang(oneOf(SLOT_LANGS, e.target.value) ?? lang), setCopied(false))}>
+            <select value={lang} onChange={(e) => setLang(oneOf(SLOT_LANGS, e.target.value) ?? lang)}>
               <option value="en">English</option>
               <option value="ru">Русский</option>
             </select>
@@ -291,9 +287,9 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
               <pre className="slots-text">{text}</pre>
               <div className="row-gap">
                 <button className="primary" onClick={copy}>
-                  {copied ? 'Скопировано' : 'Скопировать'}
+                  {copied === text ? 'Скопировано' : 'Скопировать'}
                 </button>
-                <button className="quiet" onClick={() => setPicked(new Map())}>
+                <button className="quiet" onClick={() => setPicked([])}>
                   Сбросить
                 </button>
               </div>

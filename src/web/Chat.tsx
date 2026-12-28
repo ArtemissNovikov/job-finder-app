@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { AgentProposal, ChatMessage, Conversation, VacancyStatus, Verdict } from '../shared/types.ts';
+import { RESUME_SAID } from '../shared/setup.ts';
 import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import { oneOf } from '../shared/read.ts';
 import { RESUME_LANGS } from '../shared/resume.ts';
 import { FoundInFile, disagreeText, keysOf, useBack, useFailure, useOnce } from './common.tsx';
 import { ACTIVE_STATUSES, isPositiveVerdict, standingVerdict } from '../shared/types.ts';
-import { Applied, ProposalList, awaitingOf } from './Proposals.tsx';
+import { Applied, ProposalList, awaitingOf, lastShown } from './Proposals.tsx';
 import { api } from './api.ts';
 import { WAVE_BARS, clock, useDictation } from './dictation.ts';
 import { addToDraft, readDraft, sendDraft, settleSent, useDraft, writeDraft } from './drafts.ts';
@@ -77,6 +78,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
   const field = useRef<HTMLTextAreaElement | null>(null);
 
   const [upload, setUpload] = useState<ResumeUploadBrief | null>(null);
+  const resumeAfter = useRef(Infinity);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
   const [context, setContext] = useState<HintContext | null>(null);
@@ -105,6 +107,10 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
     asked.current++;
     setConversation(next);
     settleSent(draft, next.messages);
+    if (!next.messages.some((m) => m.id > resumeAfter.current && m.text.startsWith(RESUME_SAID))) return;
+    resumeAfter.current = Infinity;
+    setUpload(null);
+    onChanged();
   };
   const load = async () => {
     const turn = asked.current;
@@ -127,7 +133,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
     }
   };
 
-  const follow = async (answer: Promise<Conversation>): Promise<Conversation | null> => {
+  const follow = async (answer: Promise<Conversation>): Promise<void> => {
     setWaiting(true);
     setError(null);
     try {
@@ -135,12 +141,10 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       show(next);
       const last = next.messages[next.messages.length - 1];
       if (last?.applied.length) onChanged();
-      return next;
     } catch (e) {
       if (alive.current || !onScreen.has(draft)) fail(e);
       const now = await api.conversation(vacancyId).catch(() => null);
       if (now) show(now);
-      return now;
     } finally {
       setWaiting(false);
     }
@@ -151,7 +155,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
     if (!said || waiting || saving) return;
     setConversation((c) => (c ? { ...c, messages: [...c.messages, localMessage(said)] } : c));
     setSuggested('');
-    await follow(awaited(vacancyId, sendDraft(draft, said, () => api.say(vacancyId, said))));
+    await follow(awaited(vacancyId, sendDraft(draft, said, () => api.say(vacancyId, said, lastShown(conversation)))));
   };
 
   const sayYes = async (agreed: AgentProposal[]) => {
@@ -173,11 +177,8 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
 
   const sendResume = async (contacts: ResumeContacts, lang: 'en' | 'ru') => {
     if (!upload || waiting) return;
-    const before = conversation?.messages.length ?? 0;
-    const next = await follow(awaited(vacancyId, api.confirmResume(upload.id, contacts, lang)));
-    if (!next || next.messages.length <= before) return;
-    setUpload(null);
-    onChanged();
+    resumeAfter.current = lastShown(conversation);
+    await follow(awaited(vacancyId, api.confirmResume(upload.id, contacts, lang)));
   };
 
   const clear = async () => {

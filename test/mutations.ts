@@ -2993,10 +2993,10 @@ export function toVerdict(value: unknown): Verdict | null {
     from: `  try {
     return await work();
   } finally {
-    open.delete(convId);
+    open.delete(turn);
   }`,
     to: `  const done = await work();
-  open.delete(convId);
+  open.delete(turn);
   return done;`,
     tests: ['agent-leftovers'],
   },
@@ -3112,5 +3112,68 @@ export function toVerdict(value: unknown): Verdict | null {
     from: `if (analyzing === file) analyzing = '';`,
     to: '',
     tests: ['design-offer'],
+  },
+  {
+    what: 'ADR 0012: «да» записывает предложение, которого страница не показала',
+    file: 'src/server/agent/proposals.ts',
+    from: '.filter((p) => !unseen.some((u) => u.id === p.id));\n  return awaiting.some',
+    to: ';\n  return awaiting.some',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: 'ADR 0012: «да» — о последнем ответе в базе, а не на экране',
+    file: 'src/server/agent/proposals.ts',
+    from: `m.role === 'agent' && m.id <= seen)`,
+    to: `m.role === 'agent')`,
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: 'ADR 0012: «Агент» не смотрит, что показала страница',
+    file: 'src/server/app.ts',
+    from: 'said, numberOrNull(seen) ?? 0)',
+    to: 'said)',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: 'ADR 0012: шаг настройки не смотрит, что показала страница',
+    file: 'src/server/app.ts',
+    from: 'text(said.text), numberOrNull(said.seen) ?? 0)',
+    to: 'text(said.text))',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: 'ADR 0012: короткий ответ снимает «агент отвечает» с долгого',
+    file: 'src/server/agent/conversation.ts',
+    from: 'open.delete(turn);',
+    to: 'for (const other of open) if (other.convId === convId) open.delete(other);',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: '08: «Проверено» — конец той проверки, что началась последней',
+    file: 'src/server/data/publications.ts',
+    from: '(run.finishedAt > last ? run.finishedAt : last)',
+    to: '(last || run.finishedAt)',
+    tests: ['small-rules'],
+  },
+  {
+    what: '08: источники в верхней строке — по концу проверки, а не по началу',
+    file: 'src/server/data/publications.ts',
+    from: 'finished_at IS NOT NULL ORDER BY id DESC',
+    to: 'finished_at IS NOT NULL ORDER BY finished_at DESC',
+    tests: ['small-rules'],
+  },
+  {
+    what: 'ADR 0012: двойник в другом регистре не даёт вернуть удалённую запись карты',
+    file: 'src/server/agent/actions/map.ts',
+    from: 'if (findMapSubject(db, before.subject)?.subject === before.subject) throw',
+    to: 'if (findMapSubject(db, before.subject)) throw',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: 'ADR 0012: отмена удаления затирает двойника в другом регистре',
+    file: 'src/server/agent/actions/map.ts',
+    from: 'repo.addMapEntry(db, before);',
+    to: 'upsertMapEntry(db, before);',
+    tests: ['agent-leftovers'],
   },
 ];

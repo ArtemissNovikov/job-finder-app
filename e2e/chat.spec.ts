@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import type { ProximityEntry } from '../src/shared/types.ts';
 import { VACANCIES } from './data.ts';
-import { idOf } from './page.ts';
+import { chatField, idOf } from './page.ts';
 
 test('25 ER-MOD: приложение закрыли, пока агент отвечал, — реплика на месте, «Повторить» приносит ответ', async ({ page }) => {
   await page.goto('/');
@@ -100,4 +101,30 @@ test('NFR-35: пустой чат предупреждает, что конта�
   await page.locator('.card').getByRole('button', { name: /Агент/ }).click();
   await expect(log).toContainText('контакты и личные данные писать не нужно');
   await expect(log).not.toContainText('файлом');
+});
+
+test('ADR 0012: «да» словами — о том, что на экране: предложение из другой вкладки не записывается, показанное — записывается', async ({ page, context }) => {
+  const map = async () => {
+    const entries: ProximityEntry[] = await (await page.request.get('/api/profile/map')).json();
+    return entries.map((e) => e.subject);
+  };
+  await page.request.delete('/api/agent/settings');
+  const other = await context.newPage();
+  const say = async (at: Page, text: string, answers: number) => {
+    await chatField(at).fill(text);
+    await at.getByRole('button', { name: 'Отправить', exact: true }).click();
+    await expect(at.locator('.chat .msg.agent')).toHaveCount(answers);
+  };
+  for (const at of [page, other]) {
+    await at.goto('/');
+    await at.getByRole('button', { name: /Агент/ }).first().click();
+  }
+  await say(page, 'сколько у меня откликов?', 1);
+  await say(other, 'предложи записать Pulsar', 2);
+  await say(page, 'да', 3);
+  expect(await map()).not.toContain('Pulsar');
+  await say(page, 'предложи записать Pulsar', 4);
+  await say(page, 'да', 5);
+  expect(await map()).toContain('Pulsar');
+  await page.request.delete('/api/agent/settings');
 });

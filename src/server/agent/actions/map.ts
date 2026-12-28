@@ -1,6 +1,7 @@
 import type { Db } from '../../db.ts';
 import { KIND_LABEL, LEVEL_LABEL, deleteMapEntry, findMapEntry, findMapSubject, levelFor, upsertMapEntry } from '../../profile.ts';
 import type { MapEntryInput } from '../../profile.ts';
+import * as repo from '../../repo.ts';
 import { orNull, readable, record, strings } from '../../../shared/read.ts';
 import { MAP_SECTIONS } from '../../../shared/setup.ts';
 import type { ProximityEntry, ProximityKind, ProximityLevel } from '../../../shared/types.ts';
@@ -30,7 +31,12 @@ const undo: Undo<MapChange> = {
   places: ({ before, after }) => [after, before].flatMap((entry) => (entry ? [`map:${entry.subject.trim().toLowerCase()}`] : [])),
   revert(deps, { before, after }) {
     const { db } = deps;
-    const subject = after?.subject ?? before?.subject ?? '';
+    if (before && !after) {
+      if (findMapSubject(db, before.subject)?.subject === before.subject) throw touched(`запись карты «${before.subject}»`);
+      repo.addMapEntry(db, before);
+      return [() => exportFile(deps, 'map')];
+    }
+    const subject = after?.subject ?? '';
     requireLeft(`запись карты «${subject}»`, storedEntry(findMapEntry(db, subject)), after);
     const renamed = before && after && before.subject.toLowerCase() !== after.subject.toLowerCase();
     if (renamed && findMapEntry(db, before.subject)) throw touched(`запись карты «${before.subject}»`);

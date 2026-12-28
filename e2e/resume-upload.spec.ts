@@ -91,3 +91,48 @@ test('NFR-41: резюме не записалось — форма на мес�
   await page.request.put('/api/settings', { data: { resumeHeaders: { en: null, ru: null } } });
   await page.request.delete('/api/agent/settings');
 });
+
+test('NFR-41: резюме отправлено, приложение пропало до ответа и вернулось — записанное второй раз не просит, незаписанное ждёт в форме', async ({ page }) => {
+  await page.request.delete('/api/agent/settings');
+  await page.goto('/');
+  await page.getByRole('button', { name: /Агент/ }).first().click();
+  const chat = page.locator('.chat');
+  const send = chat.getByRole('button', { name: 'Отправить агенту' });
+  const pick = () => chat.locator('input[type=file]').setInputFiles({ name: 'cv.txt', mimeType: 'text/plain', buffer: Buffer.from(`Alex Demin\nalex.demo@example.com\n\n${EXPERIENCE}`, 'utf8') });
+  await pick();
+  await send.click();
+  await expect(chat.locator('.msg.agent')).toHaveCount(1);
+  await expect(send).toHaveCount(0);
+  await pick();
+  let down = false;
+  let recorded = false;
+  await page.route('**/api/**', async (route) => {
+    if (!down && !route.request().url().endsWith('/confirm')) return route.fallback();
+    if (!down && recorded) await route.fetch();
+    down = true;
+    await route.abort('connectionreset');
+  });
+  const crash = async () => {
+    await send.click();
+    await expect(chat.locator('.chat-input .warn-text')).toContainText('приложение не отвечает');
+    await expect(page.locator('.offline')).toBeVisible();
+    const back = page.waitForResponse((r) => r.url().endsWith('/api/agent/settings') && r.ok());
+    down = false;
+    await back;
+    await expect(page.locator('.offline')).toHaveCount(0);
+  };
+  await crash();
+  await expect(chat.locator('.msg.user')).toHaveCount(1);
+  await expect(send, 'сервер новое резюме не получил — форма на месте, хотя прежнее в ленте есть').toBeVisible();
+  await chatField(page).fill('вопрос, пока форма открыта');
+  await chat.getByRole('button', { name: 'Отправить', exact: true }).click();
+  await expect(chat.locator('.msg.agent')).toHaveCount(2);
+  await expect(send).toBeVisible();
+  recorded = true;
+  await crash();
+  await expect(chat.locator('.msg.user')).toHaveCount(3);
+  await expect(send).toHaveCount(0);
+  await expect(chat.getByRole('button', { name: '📎 Резюме' })).toBeEnabled();
+  await page.request.put('/api/settings', { data: { resumeHeaders: { en: null, ru: null } } });
+  await page.request.delete('/api/agent/settings');
+});

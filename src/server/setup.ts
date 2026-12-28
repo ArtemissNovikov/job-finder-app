@@ -194,13 +194,13 @@ function guardTalk(deps: SetupDeps, step: OnbStep): void {
   if (isThinking(step)) throw new ActionError('агент ещё отвечает — дождитесь ответа');
 }
 
-export async function say(deps: SetupDeps, step: OnbStep, text: string): Promise<void> {
+export async function say(deps: SetupDeps, step: OnbStep, text: string, seen = Infinity): Promise<void> {
   const { db } = deps;
   guardTalk(deps, step);
   const clean = text.trim();
   if (!clean) throw new ActionError('пустая реплика');
   const convId = repo.findConversation(db, null, repo.stepScope(step));
-  const agreed = convId === null ? [] : agreedTo(db, convId, clean);
+  const agreed = convId === null ? [] : agreedTo(db, convId, clean, seen);
   if (agreed.length) return confirm(deps, step, agreed, clean);
   addUserMessage(db, step, clean);
   turn(deps, step, 'reply');

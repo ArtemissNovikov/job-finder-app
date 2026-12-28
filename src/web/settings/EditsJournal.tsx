@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { api } from '../api.ts';
-import { useLoaded } from '../common.tsx';
+import { useLoaded, useOnce } from '../common.tsx';
 import { Applied } from '../Proposals.tsx';
 
 export function EditsJournal({ version, onChanged }: { version: string; onChanged: () => void }) {
   const { data: edits, failed } = useLoaded('Журнал правок', api.edits, version);
   const [error, setError] = useState<string | null>(null);
+  const [, once] = useOnce();
   if (!edits) return failed && <div className="settings">{failed}</div>;
   const undo = async (id: number) => {
     setError(null);
@@ -45,7 +46,7 @@ export function EditsJournal({ version, onChanged }: { version: string; onChange
                     {e.undoneAt ? (
                       <span className="muted small">отменено</span>
                     ) : (
-                      <button className="link" onClick={() => undo(e.id)}>
+                      <button className="link" onClick={() => once(() => undo(e.id))}>
                         Отменить
                       </button>
                     )}

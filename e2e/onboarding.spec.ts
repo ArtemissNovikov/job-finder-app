@@ -1,9 +1,11 @@
 // Первичная настройка по шагам (22, разделы 4–5; 25 UC-01…UC-19): пустой профиль проходит шесть шагов до «Входящих».
 // Сервер — e2e/server-empty.ts: подставной агент и источники макета. Один тест: шаги идут подряд на одном профиле.
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { sanitizeFilters } from '../src/shared/filters.ts';
+import { STEP_BUTTON, STEP_TITLE } from '../src/shared/setup.ts';
 import type { FilterRow, OnboardingView } from '../src/shared/setup.ts';
+import type { Conversation } from '../src/shared/types.ts';
 import { pdfOf } from '../test/pdf.ts';
 import { E2E_EMPTY_PORT } from './data.ts';
 import { caughtUp } from './fixtures.ts';
@@ -29,7 +31,7 @@ test('NFR-41: настройка — приложение пропало и ве
 });
 
 /** Шаг настройки с подставленным содержимым; часы стоят — второй щелчок приходит сразу после ответа. */
-async function atStep(page: Page, step: OnboardingView['openStep'], content: (view: OnboardingView) => Partial<OnboardingView>) {
+async function atStep(page: Page, step: OnboardingView['openStep'], content: (view: OnboardingView) => Partial<OnboardingView>, ready = '.onb-object') {
   await page.route('**/api/onboarding', async (route) => {
     const response = await route.fetch();
     const view: OnboardingView = await response.json();
@@ -38,7 +40,7 @@ async function atStep(page: Page, step: OnboardingView['openStep'], content: (vi
   });
   await page.clock.install();
   await page.goto('/');
-  await expect(page.locator('.onb-object')).toBeVisible();
+  await expect(page.locator(ready)).toBeVisible();
   await page.clock.pauseAt(Date.now() + 60_000);
 }
 
@@ -96,6 +98,62 @@ test('UX-26: второй щелчок не убирает следующую с
   await click();
   await caughtUp(page);
   expect(asked).toBe(1);
+});
+
+/** Второй щелчок — в ту же точку, что бы там ни оказалось. */
+async function twice(page: Page, name: string | RegExp, between: () => Promise<unknown>): Promise<void> {
+  const box = await page.locator('.onb-pane').getByRole('button', { name, exact: true }).boundingBox();
+  if (!box) throw new Error('кнопки нет на экране');
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.click(x, y);
+  await between();
+  await page.mouse.click(x, y);
+  await caughtUp(page);
+}
+
+test('UX-26: второй щелчок по кнопке шага «Резюме» не закрывает шаг «Роль»', async ({ page }) => {
+  let openStep: OnboardingView['openStep'] = 'resume';
+  let shown: Partial<OnboardingView> = {};
+  const asked: string[] = [];
+  await page.route('**/api/onboarding/close', async (route) => {
+    const { step } = route.request().postDataJSON();
+    asked.push(step);
+    openStep = step === 'resume' ? 'role' : 'did';
+    await route.fulfill({ json: { ...shown, openStep } });
+  });
+  await atStep(page, 'resume', (view) => {
+    const steps = view.steps.map((s) => ({ ...s, available: true, closed: true, canClose: true, blocker: null }));
+    shown = { ...view, openStep, far: 'sources', steps, resume: { fileName: 'cv.pdf', lang: 'en', pages: 1, uploadedAt: '2026-12-01T10:00:00Z' } };
+    return shown;
+  }, '.onb-drop');
+  await twice(page, STEP_BUTTON.resume, () => expect(page.locator('.onb-head h1')).toHaveText(STEP_TITLE.role));
+  expect(asked).toEqual(['resume']);
+  await expect(page.locator('.onb-head h1')).toHaveText(STEP_TITLE.role);
+  await page.clock.runFor(700);
+  await page.getByRole('button', { name: STEP_BUTTON.role, exact: true }).click();
+  await expect.poll(() => asked).toEqual(['resume', 'role']);
+});
+
+test('UX-26, ADR 0012: второй щелчок по «Да» не соглашается с предложением, вставшим на его место; «да» словами — с номером последнего показанного', async ({ page }) => {
+  let shown = 1;
+  const talk = (): Conversation => ({
+    vacancyId: null, historyLimit: 30, interrupted: false, answering: false, awaiting: [shown],
+    messages: [{ id: 40 + shown, role: 'agent', text: 'Записать?', proposals: [{ id: shown, type: 'role_set', summary: 'Роль', detail: `Роль ${shown}`, params: {} }], applied: [], errors: [], recheck: null, createdAt: '2026-12-01T10:00:00Z' }],
+  });
+  const agreed: number[] = [];
+  const said: unknown[] = [];
+  const answer = async (route: Route) => {
+    shown++;
+    await route.fulfill({ json: {} });
+  };
+  await page.route('**/api/onboarding/confirm', (route) => (agreed.push(route.request().postDataJSON().proposals[0].id), answer(route)));
+  await page.route('**/api/onboarding/say', (route) => (said.push(route.request().postDataJSON()), answer(route)));
+  await atStep(page, 'role', () => ({ conversation: talk(), thinking: false, agentFailed: false }));
+  await twice(page, 'Да', () => expect(page.locator('.onb-proposal')).toContainText('Роль 2'));
+  expect(agreed).toEqual([1]);
+  await page.getByRole('textbox', { name: 'Ответ агенту' }).fill('да');
+  await page.getByRole('button', { name: 'Ответить' }).click();
+  await expect.poll(() => said).toEqual([{ step: 'role', text: 'да', seen: 42 }]);
 });
 
 test('25: пустой профиль проходит настройку — резюме, роль, опыт, условия, источники — и попадает во «Входящие»', async ({ page }) => {
@@ -170,11 +228,13 @@ test('25: пустой профиль проходит настройку — р
   await expect(next('Роль готова, дальше')).toBeEnabled();
   await page.evaluate(() => {
     const button = () => document.querySelector<HTMLButtonElement>('.onb-foot button');
-    button()?.click();
+    // detail: 1 — щелчок мышью; у click() он 0, как у клавиатуры.
+    const click = () => button()?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    click();
     return new Promise<void>((done) => {
       const again = () => {
         if (!button()?.textContent?.includes('Список верен') || button()?.disabled) return void requestAnimationFrame(again);
-        button()?.click();
+        click();
         done();
       };
       again();

@@ -1,10 +1,11 @@
 // Правила экрана: данные подставлены ответом сервера, смотрим на то, что видит человек.
 import { expect, test } from '@playwright/test';
-import type { Page, Route } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 import type { Filter } from '../src/shared/filters.ts';
 import type { ResumeDoc, ResumeView } from '../src/shared/resume.ts';
 import type { ReviewView } from '../src/shared/review.ts';
 import type { AppState, ApplicationRow, Reason, TitleDroppedRow, VacancyFacts, VacancyRow, VacancyStatus } from '../src/shared/types.ts';
+import { held } from './page.ts';
 import { briefOf, caughtUp, meeting, peopleOf, row, tab, withList, withState } from './fixtures.ts';
 
 const titles = (page: Page) => page.locator('tr.row .row-title');
@@ -82,6 +83,85 @@ test('UX-26: второй щелчок не решает следующее в �
   expect(asked).toEqual(['Первая', 'отказ 1', 'отказ 2']);
 });
 
+/** Двойной щелчок мышью: второй приходит в ту же точку, что бы там ни оказалось. */
+async function twice(page: Page, button: Locator, between: () => Promise<unknown>): Promise<void> {
+  const box = await button.boundingBox();
+  if (!box) throw new Error('кнопки нет на экране');
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await page.mouse.click(x, y);
+  await between();
+  await page.mouse.click(x, y);
+  await caughtUp(page);
+}
+
+test('UX-26: «Я откликнулся» дважды — отклик записан один, на следующую вакансию второй щелчок не действует', async ({ page }) => {
+  await page.addInitScript(() => ['message', 'resume'].forEach((id) => localStorage.setItem(`jf.fold.${id}`, 'closed')));
+  await withList(page, [row(1, { working: ['message'] }), row(2, { working: ['message'] })]);
+  const applied: string[] = [];
+  await page.route('**/api/vacancies/*/apply', (r) => (applied.push(r.request().url().split('/').at(-2) ?? ''), r.fulfill({ json: { event: 1 } })));
+  await page.route('**/apply-check', (r) => r.fulfill({ json: [] }));
+  await page.route('**/people', (r) => r.fulfill({ json: null }));
+  await page.route('**/resume', (r) => r.fulfill({ status: 409, json: { error: 'нет данных' } }));
+  await stopClock(page);
+  await page.locator('tr', { hasText: 'Вакансия 1' }).click();
+  const button = page.getByRole('button', { name: 'Я откликнулся' });
+  await expect(button).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.panel.apply')).toContainText('нет данных');
+  await page.clock.runFor(1000);
+  await twice(page, button, async () => {
+    await expect(page.locator('.card h2')).toContainText('Вакансия 2');
+    await expect(button).toBeInViewport({ ratio: 1 });
+  });
+  expect(applied).toEqual(['1']);
+  await expect(page.locator('.toast')).toContainText('Отклик отмечен');
+  await expect(page.locator('.card h2')).toContainText('Вакансия 2');
+  await page.clock.runFor(700);
+  await button.click();
+  await expect.poll(() => applied).toEqual(['1', '2']);
+});
+
+test('UX-26: с клавиатуры соседняя кнопка срабатывает сразу после первой', async ({ page }) => {
+  await withList(page, [row(1, { status: 'applied' })]);
+  await page.route('**/people', (r) => r.fulfill({ json: peopleOf() }));
+  await page.route('**/apply-check', (r) => r.fulfill({ json: [] }));
+  const added: string[] = [];
+  await page.route('**/contacts', (r) => (added.push(String(r.request().postDataJSON().value)), r.fulfill({ json: { event: 1 } })));
+  await stopClock(page);
+  await page.locator('tr', { hasText: 'Вакансия 1' }).click();
+  for (const [name, value] of [['Telegram', '@demo_found'], ['почта', 'demo@example.com']] as const) {
+    await page.getByRole('button', { name: `Написал — добавить: ${name}` }).press('Enter');
+    await expect(page.locator('.toast')).toContainText(value);
+  }
+  expect(added).toEqual(['@demo_found', 'demo@example.com']);
+});
+
+test('UX-26: второй щелчок не запускает разбор ещё раз и не отменяет отменённое — отказа на экране нет', async ({ page }) => {
+  const asked: string[] = [];
+  const once = (name: string) => (r: Route) => (asked.push(name), r.fulfill(asked.filter((x) => x === name).length > 1 ? { status: 409, json: { error: `отказ: ${name}` } } : { json: {} }));
+  const { analysis: _, turns: __, durationSec: ___, myShare: ____, ...brief } = ready;
+  const interviews = [meeting(5, '2026-11-30T10:00:00Z'), meeting(6, '2026-12-01T10:00:00Z'), meeting(7, '2026-12-02T10:00:00Z')];
+  await withList(page, [row(1, { status: 'screen' })], 'inbox', { interviews });
+  const reviews = '**/api/vacancies/*/reviews';
+  await page.route(reviews, (r) => r.fulfill({ json: [briefOf(5, { state: 'who', speakers: ready.speakers }), briefOf(6), brief] }));
+  await page.route('**/api/interviews/5/review/me', once('это я'));
+  await page.route('**/api/interviews/6/review/run', once('разобрать'));
+  await page.route('**/api/interviews/7/review', (r) => r.fulfill({ json: ready }));
+  await page.route('**/api/interviews/7/review/run', once('заново'));
+  await page.route('**/api/edits', (r) => r.fulfill({ json: [{ id: 3, kind: 'settings', summary: 'Настройки', createdAt: '2026-12-01T10:00:00Z', undoneAt: null, vacancyTitle: null }] }));
+  await page.route('**/api/edits/3/undo', once('отменить'));
+  await stopClock(page);
+  await page.locator('tr', { hasText: 'Вакансия 1' }).click();
+  for (const name of [/^Анна/, 'Разобрать']) await twice(page, page.locator('.card-interviews').getByRole('button', { name, exact: true }), () => page.waitForResponse(reviews));
+  await page.getByRole('button', { name: 'Открыть разбор' }).click();
+  await twice(page, page.getByRole('button', { name: 'Разобрать заново' }), () => page.waitForResponse('**/api/interviews/7/review'));
+  await tab(page, /^Настройки/);
+  const undo = page.locator('.settings').getByRole('button', { name: 'Отменить', exact: true });
+  await undo.scrollIntoViewIfNeeded();
+  await twice(page, undo, () => page.waitForResponse('**/api/edits'));
+  expect(asked).toEqual(['это я', 'разобрать', 'заново', 'отменить']);
+  await expect(page.getByText(/отказ:/)).toHaveCount(0);
+});
+
 const REFUSED = 'разбор уже идёт';
 const ready: ReviewView = { interviewId: 7, state: 'ready', message: null, fileName: 'созвон.txt', diarized: true, speakers: [{ name: 'Анна', turns: 1 }, { name: 'Борис', turns: 1 }], me: 'Анна', hasAnalysis: true, questions: 0, weak: 0, analysis: { summary: 'Итог разговора', questions: [], mismatches: [], learned: [], nextSteps: [], proposals: [] }, turns: [], durationSec: null, myShare: null };
 
@@ -106,6 +186,8 @@ test('UX-26: разбор интервью — отказ остаётся на 
   }
   await page.unroute('**/api/interviews/7/review/*', refuse);
   await page.route('**/api/interviews/7/review/*', (r) => r.fulfill({ json: brief }));
+  // Раньше 0,6 с — второй щелчок двойного, а не новое действие.
+  await page.waitForTimeout(700);
   await page.getByRole('button', { name: 'Разобрать заново' }).click();
   await expect(error).toHaveCount(0);
 });
@@ -190,6 +272,103 @@ test('NFR-41, UX-27: новое интервью записано, а транс
   expect(sent).toEqual(['Анна: добрый день', 'Анна: добрый день']);
 });
 
+/** Карточка с прошедшим интервью 7; новое записывается, а его транскрипт сервер не берёт, пока не сказано `work()`. */
+async function unsentCard(page: Page) {
+  const interviews = [meeting(7, '2026-12-01T10:00:00Z')];
+  const states = new Map<number, 'none' | 'loaded'>([[7, 'loaded']]);
+  await withList(page, [row(1, { status: 'screen' }), row(2)], 'inbox', { interviews });
+  await page.route('**/api/vacancies/*/reviews', (r) => r.fulfill({ json: interviews.map((i) => briefOf(i.id, { state: states.get(i.id) ?? 'none' })) }));
+  await page.route('**/api/vacancies/*/interviews/past', (r) => {
+    const id = interviews.length + 7;
+    interviews.push(meeting(id, `2026-12-0${id - 3}T10:00:00Z`));
+    return r.fulfill({ json: { interviewId: id } });
+  });
+  const sent: string[] = [];
+  let works = false;
+  await page.route('**/api/interviews/*/transcript', (r) => {
+    const id = Number(r.request().url().split('/').at(-2));
+    sent.push(`${id}: ${r.request().postDataJSON().text}`);
+    if (!works) return r.fulfill({ status: 500, json: { error: 'диск занят' } });
+    states.set(id, 'loaded');
+    return r.fulfill({ json: briefOf(id) });
+  });
+  await page.route('**/api/interviews/7/review', (r) => r.fulfill({ json: { ...ready, state: 'loaded', analysis: null, hasAnalysis: false } }));
+  const open = () => page.locator('tr', { hasText: 'Вакансия 1' }).click();
+  await page.goto('/');
+  await open();
+  const add = async (text: string) => {
+    await page.getByRole('button', { name: /интервью, которого здесь нет/ }).click();
+    const form = page.locator('.interview-box.unrecorded');
+    await form.locator('input[type=date]').fill('2026-12-05');
+    await form.getByRole('button', { name: 'или вставить текст' }).click();
+    await form.locator('textarea').fill(text);
+    await form.getByRole('button', { name: 'Загрузить', exact: true }).click();
+    await form.getByRole('button', { name: 'Записать и разобрать' }).click();
+    await expect(form).toHaveCount(0);
+  };
+  const section = page.locator('.card-interviews');
+  return { sent, add, open, section, again: section.getByRole('button', { name: 'Загрузить ещё раз' }), work: (now = true) => (works = now) };
+}
+
+test('NFR-41: незагруженный транскрипт — у своего интервью: второе интервью, чужой разбор, другая вакансия и обновление страницы его не стирают', async ({ page }) => {
+  const { sent, add, open, section, again, work } = await unsentCard(page);
+  await add('ПЕРВЫЙ');
+  await expect(section).toContainText('транскрипт не загружен: диск занят');
+  await add('ВТОРОЙ');
+  await expect(again).toHaveCount(2);
+  work();
+  await add('ТРЕТИЙ');
+  await expect(section.locator('.interview-box')).toHaveCount(4);
+  await expect(again).toHaveCount(2);
+
+  await section.getByRole('button', { name: 'Открыть разговор' }).first().click();
+  await page.getByRole('button', { name: '← к отклику' }).click();
+  await expect(again).toHaveCount(2);
+  await page.locator('tr', { hasText: 'Вакансия 2' }).click();
+  await expect(page.locator('.card h2')).toContainText('Вакансия 2');
+  await open();
+  await expect(again).toHaveCount(2);
+  await page.reload();
+  await open();
+  await expect(again).toHaveCount(2);
+
+  sent.length = 0;
+  for (const left of [1, 0]) {
+    await again.first().click();
+    await expect(again).toHaveCount(left);
+    await page.waitForTimeout(700);
+  }
+  expect(sent).toEqual(['8: ПЕРВЫЙ', '9: ВТОРОЙ']);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('transcript')))).toEqual([]);
+});
+
+test('NFR-41: у интервью загрузили другой транскрипт — прежний незагруженный не предлагается и новый не затирает', async ({ page }) => {
+  const { sent, add, section, again, work } = await unsentCard(page);
+  await add('СТАРЫЙ');
+  await expect(again).toBeVisible();
+  await section.getByRole('button', { name: 'или вставить текст' }).click();
+  const paste = section.locator('.transcript-paste');
+  await paste.locator('textarea').fill('НОВЫЙ');
+  work();
+  await page.route('**/api/vacancies/*/reviews', (r) => r.fulfill({ status: 409, json: { error: 'база занята' } }));
+  await paste.getByRole('button', { name: 'Загрузить', exact: true }).click();
+  await expect(section.locator('.load-failed')).toBeVisible();
+  await expect(again).toHaveCount(0);
+  expect(sent).toEqual(['8: СТАРЫЙ', '8: НОВЫЙ']);
+});
+
+test('NFR-41: транскрипт у интервью уже есть — незагруженный убирается, в браузере его тоже нет', async ({ page }) => {
+  const { add, again, open } = await unsentCard(page);
+  await add('СТАРЫЙ');
+  await expect(again).toBeVisible();
+  await page.route('**/api/vacancies/*/reviews', (r) => r.fulfill({ json: [briefOf(7), briefOf(8)] }));
+  await page.reload();
+  await open();
+  await expect(page.locator('.interview-box[data-review=loaded]')).toHaveCount(2);
+  await expect(again).toHaveCount(0);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('transcript')))).toEqual([]);
+});
+
 test('BR-06: отказ обоих видов — в «По условию»; «Отметить все просмотренными» есть только у этой группы', async ({ page }) => {
   const no = (assessment: Reason['assessment']): Reason => ({ level: 'refusal', requirement: String(assessment), quote: '', assessment });
   const refused = (id: number, reasons: Reason[]): VacancyRow => row(id, { status: 'rejected', verdict: 'no', seen: false, reasons });
@@ -241,6 +420,71 @@ test('IV-08: интервью не загрузились — свободные
   works = true;
   await notice.getByRole('button', { name: 'Повторить' }).click();
   await expect(page.locator('.free')).toHaveText(['11:00–12:00', '13:00–18:00']);
+});
+
+/** Понедельник, 11:00; интервью и сбой меняются на ходу, `reread` — календарь перечитывается. */
+async function liveCalendar(page: Page) {
+  await page.clock.setFixedTime(new Date('2027-01-04T11:00:00Z'));
+  const now = { interviews: [meeting(1, '2027-01-04T12:00:00.000Z')], fails: false, inbox: 1 };
+  await withState(page, (state) => ({ counts: { ...state.counts, inbox: now.inbox }, settings: { timeZone: 'UTC', workHours: { days: [1], from: 10, to: 18 } } }));
+  await page.route('**/api/interviews*', (r) => r.fulfill(now.fails ? { status: 409, json: { error: 'диск занят' } } : { json: { interviews: now.interviews, next: now.interviews, pending: [] } }));
+  const reread = async (change: Partial<typeof now>) => {
+    Object.assign(now, change);
+    now.inbox++;
+    await page.waitForResponse('**/api/interviews');
+  };
+  return { reread, free: page.locator('.free'), text: page.locator('.slots-text'), failed: page.locator('.load-failed') };
+}
+
+test('IV-08: ответа ещё нет или календарь не перечитался — окон нет; прежние интервью под сообщением остаются', async ({ page }) => {
+  const { reread, free, failed } = await liveCalendar(page);
+  const answer = await held(page, '**/api/interviews', 'GET');
+  await page.goto('/');
+  await tab(page, /^Календарь/);
+  await expect(page.locator('.week')).toBeVisible();
+  await caughtUp(page);
+  await expect(free).toHaveCount(0);
+  await expect(failed).toHaveCount(0);
+  answer();
+  await expect(free).toHaveText(['11:00–12:00', '13:00–18:00']);
+  await reread({ fails: true });
+  await expect(failed).toContainText('Ниже — прежние данные');
+  await expect(page.locator('.event')).toHaveCount(1);
+  await expect(free).toHaveCount(0);
+});
+
+test('IV-08, IV-09: текст для HR — отмеченные окна минус нынешние интервью; календарь не загрузился — текста нет, вернулся — отметки на месте', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => undefined } }));
+  const { reread, free, text, failed } = await liveCalendar(page);
+  await page.goto('/');
+  await tab(page, /^Календарь/);
+  await page.locator('.slots select').first().selectOption('Europe/London');
+  await free.nth(1).click();
+  const lines = async (...slots: string[]) => {
+    await expect(page.locator('.free.picked')).toHaveText(slots);
+    await expect.poll(async () => (await text.count()) ? (await text.innerText()).match(/\d\d:\d\d–\d\d:\d\d/g) : []).toEqual(slots);
+  };
+  await lines('13:00–18:00');
+  await page.getByRole('button', { name: 'Скопировать' }).click();
+  await expect(page.getByRole('button', { name: 'Скопировано' })).toBeVisible();
+
+  const first = meeting(1, '2027-01-04T12:00:00.000Z');
+  await reread({ interviews: [first, meeting(2, '2027-01-04T14:00:00.000Z')] });
+  await lines('13:00–14:00', '15:00–18:00');
+  await expect(page.getByRole('button', { name: 'Скопировать' }), 'скопирован был прежний текст').toBeVisible();
+
+  await reread({ fails: true });
+  await expect(failed).toBeVisible();
+  await expect(text).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Скопир/ })).toHaveCount(0);
+  await reread({ fails: false });
+  await lines('13:00–14:00', '15:00–18:00');
+
+  await free.nth(1).click();
+  await lines('15:00–18:00');
+  await reread({ interviews: [first, meeting(2, '2027-01-04T13:00:00.000Z'), meeting(3, '2027-01-04T15:00:00.000Z', { durationMin: 180 })] });
+  await expect(free).toHaveText(['11:00–12:00', '14:00–15:00']);
+  await expect(text).toHaveCount(0);
 });
 
 const NO_FACTS: VacancyFacts = { language: null, roleType: null, grade: null, teamLeadRequired: null, workFormat: null, country: null, remoteRestriction: null, relocation: null, salary: null, publisher: null, agencyClient: null, contact: null };

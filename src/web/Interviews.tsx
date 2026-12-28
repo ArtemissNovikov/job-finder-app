@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useMemo, useRef, useState } from 'react';
 import type { DragEvent, ReactNode } from 'react';
 import type { Interview, InterviewStage, Settings, VacancyCard } from '../shared/types.ts';
 import { INTERVIEW_STAGES, INTERVIEW_STAGE_LABEL, interviewTitle } from '../shared/types.ts';
@@ -10,6 +10,7 @@ import { oneOf } from '../shared/read.ts';
 import { api } from './api.ts';
 import { CalendarActions, when } from './Calendar.tsx';
 import { useLoaded, useOnce } from './common.tsx';
+import { sendTranscript, useUnsentTranscript } from './drafts.ts';
 
 const MAX_FILE = 3 * 1024 * 1024;
 
@@ -75,6 +76,8 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   const [replace, setReplace] = useState(false);
+  const [, once] = useOnce();
+  const { unsent, settle } = useUnsentTranscript(i.id, brief);
   const review = brief ?? NO_REVIEW;
   const state = brief ? review.state : null;
 
@@ -93,7 +96,8 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
       onChanged();
     }
   };
-  const upload = (fileName: string, text: string) => run(() => api.uploadTranscript(i.id, fileName, text));
+  const upload = (fileName: string, text: string) => run(async () => settle(await api.uploadTranscript(i.id, fileName, text)));
+  const analyze = () => once(() => run(() => api.reviewRun(i.id)));
   const drop = (e: DragEvent) => {
     e.preventDefault();
     setOver(false);
@@ -101,7 +105,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
     if (!file || !state || state === 'running') return;
     void run(async () => {
       const read = await readFile(file);
-      await api.uploadTranscript(i.id, read.fileName, read.text);
+      settle(await api.uploadTranscript(i.id, read.fileName, read.text));
     });
   };
   const loose = !review.diarized && state !== 'none' && state !== 'unparsed' ? ' · говорящие не разделены — точность ниже' : '';
@@ -140,7 +144,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
           </div>
           <div className="row-gap small">
             {review.speakers.map((s) => (
-              <button key={s.name} disabled={busy} onClick={() => run(() => api.reviewMe(i.id, s.name))}>
+              <button key={s.name} disabled={busy} onClick={() => once(() => run(() => api.reviewMe(i.id, s.name)))}>
                 {s.name} · {countOf(s.turns, 'реплика', 'реплики', 'реплик')}
               </button>
             ))}
@@ -153,7 +157,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
             {review.fileName} · разбора нет{loose}
           </div>
           <div className="row-gap small">
-            <button disabled={busy} onClick={() => run(() => api.reviewRun(i.id))}>
+            <button disabled={busy} onClick={analyze}>
               Разобрать
             </button>
             <button className="link" onClick={() => onOpenReview(i.id)}>
@@ -186,7 +190,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
             {state === 'limit' ? review.message : `разбор не удался: ${review.message}`}
           </div>
           <div className="row-gap small">
-            <button disabled={busy} onClick={() => run(() => api.reviewRun(i.id))}>
+            <button disabled={busy} onClick={analyze}>
               Повторить
             </button>
             {review.hasAnalysis && (
@@ -225,7 +229,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
         <>
           <div className="warn-text small">разбор устарел: транскрипт или «кто вы» сменились{loose}</div>
           <div className="row-gap small">
-            <button disabled={busy} onClick={() => run(() => api.reviewRun(i.id))}>
+            <button disabled={busy} onClick={analyze}>
               Разобрать заново
             </button>
             <button className="link" onClick={() => onOpenReview(i.id)}>
@@ -235,17 +239,20 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
         </>
       )}
       {replace && <TranscriptInput label="Выбрать файл" busy={busy} onText={upload} />}
+      {unsent && (
+        <p className="warn-text small">
+          Интервью записано, но транскрипт не загружен: {unsent.why}.{' '}
+          <button className="link" onClick={() => once(() => sendTranscript(i.id, unsent.fileName, unsent.text).then(onChanged))}>
+            Загрузить ещё раз
+          </button>
+        </p>
+      )}
       {error && <p className="warn-text small">{error}</p>}
     </div>
   );
 }
 
-interface Unsent {
-  why: string;
-  send: () => Promise<unknown>;
-}
-
-function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number; tz: string; onDone: (unsent: Unsent | null) => void; onCancel: () => void }) {
+function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number; tz: string; onDone: () => void; onCancel: () => void }) {
   const today = useMemo(() => {
     const p = zonedParts(new Date(), tz);
     return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
@@ -255,7 +262,7 @@ function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [source, setSource] = useState<{ fileName: string; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, once] = useOnce();
   const [error, setError] = useState<string | null>(null);
 
   const take = (fileName: string, text: string) => {
@@ -267,15 +274,13 @@ function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number
   const ready = !!source && !!date && (stage !== 'other' || !!stageName.trim());
   const submit = async () => {
     if (!source) return;
-    setBusy(true);
     setError(null);
     try {
       const { interviewId } = await api.addPastInterview(vacancyId, { stage, stageName: stage === 'other' ? stageName.trim() : null, date, time: time || null });
-      const send = () => api.uploadTranscript(interviewId, source.fileName, source.text);
-      onDone(await send().then(() => null, (e: unknown) => ({ why: e instanceof Error ? e.message : String(e), send })));
+      await sendTranscript(interviewId, source.fileName, source.text);
+      onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-      setBusy(false);
     }
   };
 
@@ -320,7 +325,7 @@ function UnrecordedForm({ vacancyId, tz, onDone, onCancel }: { vacancyId: number
         <TranscriptInput label="Выбрать файл" busy={busy} onText={take} />
       )}
       <div className="row-gap small">
-        <button className="primary" disabled={!ready || busy} onClick={submit}>
+        <button className="primary" disabled={!ready || busy} onClick={() => once(submit)}>
           Записать и разобрать
         </button>
         <button className="link" onClick={onCancel}>
@@ -342,20 +347,12 @@ interface CardInterviewsProps {
 
 export function CardInterviews({ card, settings, version, onChanged, onOpenReview }: CardInterviewsProps) {
   const [adding, setAdding] = useState(false);
-  const [unsent, setUnsent] = useState<Unsent | null>(null);
-  const [, once] = useOnce();
   const vacancyId = card.row.id;
   const { data: briefs, failed, reload } = useLoaded('Разборы интервью', () => api.reviews(vacancyId), `${vacancyId}-${version}-${card.interviews.length}`);
-  useEffect(() => setUnsent(null), [vacancyId]);
 
   const now = Date.now();
   const list = [...card.interviews].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   const changed = () => (reload(), onChanged());
-  const resend = ({ send }: Unsent) =>
-    send().then(
-      () => (setUnsent(null), changed()),
-      (e: unknown) => setUnsent({ why: e instanceof Error ? e.message : String(e), send }),
-    );
   return (
     <section className="card-interviews">
       {list.length > 0 && <h3>Интервью</h3>}
@@ -383,21 +380,13 @@ export function CardInterviews({ card, settings, version, onChanged, onOpenRevie
         );
       })}
       {adding ? (
-        <UnrecordedForm vacancyId={vacancyId} tz={settings.timeZone} onCancel={() => setAdding(false)} onDone={(left) => (setAdding(false), setUnsent(left), changed())} />
+        <UnrecordedForm vacancyId={vacancyId} tz={settings.timeZone} onCancel={() => setAdding(false)} onDone={() => (setAdding(false), changed())} />
       ) : (
         <div>
           <button className="link small" onClick={() => setAdding(true)}>
             + Загрузить транскрипт интервью, которого здесь нет
           </button>
         </div>
-      )}
-      {unsent && (
-        <p className="warn-text small">
-          Интервью записано, но транскрипт не загружен: {unsent.why}.{' '}
-          <button className="link" onClick={() => once(() => resend(unsent))}>
-            Загрузить ещё раз
-          </button>
-        </p>
       )}
     </section>
   );
@@ -434,6 +423,7 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
   const [error, setError] = useState<string | null>(null);
   const [only, setOnly] = useState(false);
   const [opened, setOpened] = useState<Set<number>>(new Set());
+  const [, once] = useOnce();
 
   const title = interviewTitle(i);
   const analysis = view?.analysis ?? null;
@@ -462,6 +452,8 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
     reload();
     onChanged();
   };
+
+  const rerun = () => once(() => act(() => api.reviewRun(i.id)));
 
   const notes = (heading: string, list: ReviewNote[], agent = false) =>
     list.length > 0 && (
@@ -595,7 +587,7 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
           </button>
           <span className="spacer" />
           {view?.state === 'ready' && (
-            <button className="link small" onClick={() => act(() => api.reviewRun(i.id))}>
+            <button className="link small" onClick={rerun}>
               Разобрать заново
             </button>
           )}
@@ -628,7 +620,7 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
         {view?.state === 'stale' && (
           <p className="banner warn">
             Разбор устарел: транскрипт или «кто вы» сменились ·{' '}
-            <button className="link" onClick={() => act(() => api.reviewRun(i.id))}>
+            <button className="link" onClick={rerun}>
               Разобрать заново
             </button>
           </p>
@@ -636,7 +628,7 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
         {view?.state === 'loaded' && (
           <p className="banner">
             Разбора нет ·{' '}
-            <button className="link" onClick={() => act(() => api.reviewRun(i.id))}>
+            <button className="link" onClick={rerun}>
               Разобрать
             </button>
           </p>
@@ -644,7 +636,7 @@ export function InterviewReview({ interview: i, settings, version, onBack, onCha
         {(view?.state === 'limit' || view?.state === 'error') && (
           <p className="banner warn">
             {view.state === 'limit' ? view.message : `Разбор не удался: ${view.message}`} ·{' '}
-            <button className="link" onClick={() => act(() => api.reviewRun(i.id))}>
+            <button className="link" onClick={rerun}>
               Повторить
             </button>
           </p>

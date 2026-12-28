@@ -119,11 +119,12 @@ function recheckable(db: Db, vacancyId: number): boolean {
   return !!v && RECHECK_STATUSES.includes(v.status);
 }
 
-export function agreedTo(db: Db, convId: number, text: string): AgentProposal[] {
+export function agreedTo(db: Db, convId: number, text: string, seen: number): AgentProposal[] {
   if (!isYes(text)) return [];
   const history = repo.storedMessages(db, convId);
-  const last = history.findLast((m) => m.role === 'agent')?.data.proposals ?? [];
-  const awaiting = awaitingProposals(history.map((m) => m.data));
+  const last = history.findLast((m) => m.role === 'agent' && m.id <= seen)?.data.proposals ?? [];
+  const unseen = history.filter((m) => m.id > seen).flatMap((m) => m.data.proposals ?? []);
+  const awaiting = awaitingProposals(history.map((m) => m.data)).filter((p) => !unseen.some((u) => u.id === p.id));
   return awaiting.some((p) => last.some((l) => l.id === p.id)) ? awaiting : [];
 }
 

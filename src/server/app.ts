@@ -466,7 +466,8 @@ export function buildApp(deps: AppDeps) {
     return { ...view(), finished };
   });
   app.post('/api/onboarding/say', async (request) => {
-    await setup.say(setupDeps, stepOf(request), text(bodyOf(request).text));
+    const said = bodyOf(request);
+    await setup.say(setupDeps, stepOf(request), text(said.text), numberOrNull(said.seen) ?? 0);
     return view();
   });
   app.post('/api/onboarding/confirm', async (request) => {
@@ -519,9 +520,10 @@ export function buildApp(deps: AppDeps) {
   app.get('/api/agent/:target', async (request) => agent.getConversation(db, chatTarget(request)));
 
   app.post('/api/agent/:target', async (request, reply) => {
-    const said = text(bodyOf(request).text).trim();
+    const { text: typed, seen } = bodyOf(request);
+    const said = text(typed).trim();
     if (!said) throw new applications.ActionError('пустая реплика');
-    const outcome = await agent.sendMessage(agentDeps, chatTarget(request), said);
+    const outcome = await agent.sendMessage(agentDeps, chatTarget(request), said, numberOrNull(seen) ?? 0);
     if (outcome.kind === 'limit') return reply.code(429).send(outcome.conversation);
     return outcome.conversation;
   });

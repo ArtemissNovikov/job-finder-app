@@ -237,6 +237,7 @@ export interface FilterRow {
 }
 
 export const MAX_RESUME_MB = 15;
+export const RESUME_SAID = 'Моё резюме из файла, контакты убраны приложением:';
 export const MAX_TRANSCRIPT_MB = 8;
 
 export interface OnboardingView {

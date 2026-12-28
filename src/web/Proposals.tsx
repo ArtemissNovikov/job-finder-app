@@ -46,6 +46,8 @@ export function awaitingOf(conversation: Conversation | null): AgentProposal[] {
   return conversation.messages.flatMap((m) => m.proposals).filter((p) => conversation.awaiting.includes(p.id));
 }
 
+export const lastShown = (conversation: Conversation | null): number => Math.max(0, ...(conversation?.messages ?? []).map((m) => m.id));
+
 interface ProposalListProps {
   proposals: AgentProposal[];
   awaiting: AgentProposal[];

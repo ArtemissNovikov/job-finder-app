@@ -12,7 +12,7 @@ import { FoundInFile, useOnce } from './common.tsx';
 import { MAP_SECTIONS, MARK_LABEL, STEP_BUTTON, STEP_HINT, STEP_TITLE, WELCOME, hasAgent } from '../shared/setup.ts';
 import type { FilterRow, OnbStep, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import type { AgentProposal, ChatMessage } from '../shared/types.ts';
-import { Applied, ProposalList, awaitingOf } from './Proposals.tsx';
+import { Applied, ProposalList, awaitingOf, lastShown } from './Proposals.tsx';
 
 const CONTACT_FIELDS: { key: keyof ResumeContacts; label: string }[] = [
   { key: 'name', label: 'Имя' },
@@ -179,6 +179,7 @@ function ResumeStep({ view, busy, act, setError }: { view: OnboardingView; busy:
   const [contacts, setContacts] = useState<ResumeContacts>(view.contacts);
   const [reading, setReading] = useState(false);
   const [over, setOver] = useState(false);
+  const [, once] = useOnce();
   const input = useRef<HTMLInputElement | null>(null);
   const pending = useRef<string | null>(null);
 
@@ -291,7 +292,7 @@ function ResumeStep({ view, busy, act, setError }: { view: OnboardingView; busy:
         <span className="muted small">
           {!file ? 'Сначала загрузите резюме' : upload && view.resume ? 'Новый файл заменит прежний; роль, опыт и условия не сбрасываются' : 'Текст резюме без контактов сохранится в приложении'}
         </span>
-        <button type="button" className="primary" disabled={!file || busy || reading} onClick={confirm}>
+        <button type="button" className="primary" disabled={!file || busy || reading} onClick={() => once(confirm)}>
           {STEP_BUTTON.resume}
         </button>
       </footer>
@@ -625,6 +626,7 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
   const draft = `setup.${step}`;
   const input = useDraft(draft);
   const mic = useDictation(draft, (said) => addToDraft(draft, said), setError);
+  const [, once] = useOnce();
   const bottom = useRef<HTMLDivElement | null>(null);
   const messages = view.conversation?.messages ?? [];
   const awaiting = awaitingOf(view.conversation);
@@ -642,14 +644,14 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
   const send = async () => {
     const clean = input.trim();
     if (!clean || busy || view.thinking) return;
-    await act(() => sendDraft(draft, clean, () => api.onbSay(step, clean)));
+    await act(() => sendDraft(draft, clean, () => api.onbSay(step, clean, lastShown(view.conversation))));
   };
 
   return (
     <>
       <div className="onb-chat" aria-live="polite">
         {messages.map((m) => (
-          <ChatLine key={m.id} message={m} awaiting={awaiting} busy={busy || view.thinking} onYes={(agreed) => act(() => api.onbYes(step, agreed))} />
+          <ChatLine key={m.id} message={m} awaiting={awaiting} busy={busy || view.thinking} onYes={(agreed) => once(() => act(() => api.onbYes(step, agreed)))} />
         ))}
         {view.thinking && <p className="muted small">Агент отвечает…</p>}
         {view.agentFailed && !view.thinking && messages.findLast((m) => m.role !== 'event')?.role !== 'app' && <p className="onb-app warn-text small">Ответ агента прервался. Всё сказанное сохранено — нажмите «Повторить».</p>}

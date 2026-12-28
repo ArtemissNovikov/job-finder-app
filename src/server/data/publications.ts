@@ -279,7 +279,8 @@ export function latestSourceResults(db: Db): { finishedAt: string; results: Sour
   if (!runs.length) return null;
   const bySource = new Map<string, SourceResult>();
   for (const result of runs.flatMap((r) => r.results)) if (!bySource.has(result.sourceId)) bySource.set(result.sourceId, result);
-  return { finishedAt: runs[0].finishedAt, results: [...bySource.values()] };
+  const finishedAt = runs.reduce((last, run) => (run.finishedAt > last ? run.finishedAt : last), '');
+  return { finishedAt, results: [...bySource.values()] };
 }
 
 export function lastSourceSuccessStart(db: Db, sourceId: string): string | null {

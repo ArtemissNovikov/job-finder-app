@@ -142,3 +142,17 @@ test('19 RS-18: правил резюме до 30 — лишние, пустые
   const rules = Array.from({ length: 40 }, (_, i) => `Правило ${i + 1}`);
   assert.deepEqual(cleanRules([' ', rules[0], ...rules]), rules.slice(0, 30));
 });
+
+test('08, верхняя строка: «Проверено» — конец последней проверки, хотя началась она раньше соседней; порядок источников прежний', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-04T10:00:00Z') });
+  const db = memory();
+  const result = (sourceId: string) => ({ sourceId, name: sourceId, newCount: 0, copies: 0, error: null });
+  const [long, short] = [repo.startCheckRun(db), repo.startCheckRun(db)];
+  t.mock.timers.tick(60_000);
+  repo.finishCheckRun(db, short, [result('linkedin')]);
+  t.mock.timers.tick(540_000);
+  repo.finishCheckRun(db, long, [result('hirify'), result('linkedin')]);
+  const last = repo.latestSourceResults(db);
+  assert.equal(last?.finishedAt, '2027-01-04T10:10:00.000Z');
+  assert.deepEqual(last?.results.map((r) => [r.sourceId, r.checkedAt]), [['linkedin', '2027-01-04T10:01:00.000Z'], ['hirify', '2027-01-04T10:10:00.000Z']]);
+});

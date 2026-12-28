@@ -24,11 +24,11 @@ import { GENERAL } from './registry.ts';
 
 export type SendOutcome = { kind: 'ok'; conversation: Conversation } | { kind: 'limit'; message: string; conversation: Conversation };
 
-export async function sendMessage(deps: AgentDeps, vacancyId: number | null, text: string): Promise<SendOutcome> {
+export async function sendMessage(deps: AgentDeps, vacancyId: number | null, text: string, seen = Infinity): Promise<SendOutcome> {
   const { db } = deps;
   if (vacancyId !== null) applications.getCard(db, vacancyId);
   const convId = repo.openConversation(db, vacancyId);
-  const agreed = agreedTo(db, convId, text);
+  const agreed = agreedTo(db, convId, text, seen);
   if (agreed.length) return { kind: 'ok', conversation: await confirmProposals(deps, vacancyId, agreed, { said: text.trim() }) };
   repo.addMessage(db, convId, 'user', text.trim());
   return respond(deps, vacancyId, convId);
