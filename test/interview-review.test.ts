@@ -161,6 +161,8 @@ test('интервью сегодня без времени — не «в буд
   assert.equal(at('2026-11-04T09:00:00Z'), '2026-11-05T12:00:00.000Z', 'завтра — остаётся в будущем, запись откажет');
   assert.equal(interviews.pastStart('2026-11-05', '08:15', tz)!.toISOString(), '2026-11-05T08:15:00.000Z');
   assert.equal(interviews.pastStart('05.11.2026', null, tz), null);
+  assert.equal(interviews.pastStart('2026-02-31', null, tz), null, 'такой даты нет');
+  assert.equal(interviews.pastStart('2026-03-29', null, 'Asia/Beirut')?.toISOString(), '2026-03-29T09:00:00.000Z', 'в этот день нет полуночи — дата есть');
 });
 
 test('два разбора по одному отклику: огонёк и счётчик «идёт» живут до конца обоих (UI-01)', async () => {

@@ -115,7 +115,7 @@ export function planFilters(settings: Settings, inputs: FilterInput[], working: 
     if (input.place !== undefined || !existing) {
       const parsed = parsePlace(input.place);
       if (!parsed) {
-        ops.push({ kind: 'skip', note: `«${keywords}»: не знаю места «${String(input.place)}» — назовите страну или регион из справочника` });
+        ops.push({ kind: 'skip', note: `«${keywords}»: не знаю места «${typeof input.place === 'string' ? input.place : JSON.stringify(input.place)}» — назовите страну или регион из справочника` });
         continue;
       }
       place = parsed;

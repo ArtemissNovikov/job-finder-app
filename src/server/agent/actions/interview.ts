@@ -22,7 +22,7 @@ function interviewInput({ db, vacancyId }: Context, params: Params): interviews.
   if (!stage) throw new ActionFailure(`неизвестный этап: ${String(params.stage)}`);
   const tz = isTimeZone(params.tz) ? params.tz : repo.getSettings(db).timeZone;
   const startsAt = parseLocal(str(params.local), tz);
-  if (!startsAt) throw new ActionFailure(`непонятное время: ${String(params.local)}`);
+  if (!startsAt) throw new ActionFailure(`такой даты или времени нет: ${String(params.local)} — уточни у соискателя`);
   const durationMin = Number(params.duration_min);
   if (!Number.isInteger(durationMin) || durationMin <= 0) throw new ActionFailure('нет длительности интервью — спросите у соискателя');
   return {

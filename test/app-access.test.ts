@@ -141,6 +141,8 @@ test('ADR 0017: запрос не того вида — понятный отк�
       ['POST', '/api/vacancies/1/messages', { format: 'constructor' }, /неизвестный формат сообщения/],
       ['PUT', '/api/vacancies/1/status', { status: 'готово' }, /такой статус вручную не ставится/],
       ['POST', '/api/vacancies/1/interviews/past', { stage: 'other', stageName: 7, date: '2026-12-01', time: '10:00' }, /назовите этап/],
+      ['POST', '/api/vacancies/1/interviews/past', { stage: 'screen', date: '2026-02-31', time: null }, /такой даты или времени нет: 2026-02-31/],
+      ['POST', '/api/vacancies/1/interviews/past', { stage: 'screen', date: '', time: null }, /укажите дату интервью/],
       ['POST', '/api/agent/settings', { text: 5 }, /пустая реплика/],
       ['POST', '/api/onboarding/countries', { op: 'restore', list: 'нигде', country: 'RS' }, /неизвестное действие со страной/],
       ['PUT', '/api/sources/hirify/key', { key: ['ключ'] }, /пустой ключ/],

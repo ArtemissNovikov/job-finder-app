@@ -1974,4 +1974,242 @@ export function toVerdict(value: unknown): Verdict | null {
     to: '  const o =',
     tests: ['setup'],
   },
+  {
+    what: '25 UC-16: фильтр удаляется во время проверки',
+    file: 'src/server/setup.ts',
+    from: `export async function removeFilter(deps: SetupDeps, id: string): Promise<void> {
+  const { db, check } = deps;
+  guardOpen(db);
+  guardCheck(deps);`,
+    to: `export async function removeFilter(deps: SetupDeps, id: string): Promise<void> {
+  const { db, check } = deps;
+  guardOpen(db);`,
+    tests: ['setup-lock'],
+  },
+  {
+    what: '25 UC-16: во время проверки агенту можно ответить и подтвердить предложение',
+    file: 'src/server/setup.ts',
+    from: `  guardOpen(deps.db);
+  guardCheck(deps);
+  if (!hasAgent(step)) throw`,
+    to: `  guardOpen(deps.db);
+  if (!hasAgent(step)) throw`,
+    tests: ['setup-lock'],
+  },
+  {
+    what: '25 UC-16: во время проверки грейд меняется щелчком',
+    file: 'src/server/setup.ts',
+    from: `  guardCheck(deps);
+  const s = repo.getSettings(db);
+  const row =`,
+    to: `  const s = repo.getSettings(db);
+  const row =`,
+    tests: ['setup-lock'],
+  },
+  {
+    what: '25 UC-16: во время проверки страна убирается щелчком',
+    file: 'src/server/setup.ts',
+    from: `  guardCheck(deps);
+  const s = repo.getSettings(db);
+  const c =`,
+    to: `  const s = repo.getSettings(db);
+  const c =`,
+    tests: ['setup-lock'],
+  },
+  {
+    what: '25 UC-16: во время проверки шаг закрывается',
+    file: 'src/server/setup.ts',
+    from: `  guardCheck(deps);
+  recheckSteps(db);`,
+    to: '  recheckSteps(db);',
+    tests: ['setup-lock'],
+  },
+  {
+    what: '25 UC-16: новый запрос экрана настройки — без замка',
+    file: 'src/server/app.ts',
+    from: `  app.post('/api/onboarding/retry',`,
+    to: `  app.post('/api/onboarding/skip', async () => ({ ok: true }));
+  app.post('/api/onboarding/retry',`,
+    tests: ['setup-lock'],
+  },
+  {
+    what: '25 ER-MOD-05: о лимите сказано как об обычном сбое',
+    file: 'src/server/agent-setup.ts',
+    from: `Лимит подписки исчерпан\${read.resetAt ? \`, сбросится в \${resetTime(read.resetAt)}\` : ''}. Всё сделанное сохранено`,
+    to: 'Агент не ответил. Всё сделанное сохранено',
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 ER-INT-05: агент отвечает по несверенному списку фильтров',
+    file: 'src/server/agent/contexts.ts',
+    from: `    await syncHirify(deps.db, key);
+`,
+    to: '',
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 UC-15: поиска в новом аккаунте нет, а фильтр прежний',
+    file: 'src/server/filters.ts',
+    from: `{ ...f, approved: false, reset: { reason: 'hirify_missing', note: 'поиска нет в этом аккаунте hirify' } }`,
+    to: 'f',
+    tests: ['setup-rules'],
+  },
+  {
+    what: '22: после смены ключа отметка у фильтра остаётся',
+    file: 'src/server/filters.ts',
+    from: `{ ...f, approved: false, reset: { reason: 'hirify_missing'`,
+    to: `{ ...f, reset: { reason: 'hirify_missing'`,
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 UC-15: «поиска нет» остаётся, когда поиск нашёлся',
+    file: 'src/server/filters.ts',
+    from: `reset: f.reset?.reason === 'hirify_missing' ? null : f.reset };`,
+    to: 'reset: f.reset };',
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 UC-17: «✕» не удаляет поиск в hirify',
+    file: 'src/server/filters.ts',
+    from: `if (target.feed.name && op.filter.reset?.reason !== 'hirify_missing') await removeFeed(access, target.feed.name);`,
+    to: 'if (!target.feed.name) await removeFeed(access, target.feed.name);',
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 UC-18: прежний поиск остаётся в аккаунте',
+    file: 'src/server/filters.ts',
+    from: `if (old && old !== name && op.kind === 'change'`,
+    to: `if (old && old === name && op.kind === 'change'`,
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 ER-HIR-07: поиск не удалился, а строка пропала',
+    file: 'src/server/filters.ts',
+    from: `if (failed.length) throw new Error(\`удаление не прошло: \${failed[0]}\`);`,
+    to: `if (failed.length > 1) throw new Error(\`удаление не прошло: \${failed[0]}\`);`,
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 UC-02: открытый шаг не запоминается',
+    file: 'src/server/setup.ts',
+    from: 'if (o.openStep !== step) save(db, { ...o, openStep: step });',
+    to: '',
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 UC-03: агент убрал обязательное, а шаг закрыт',
+    file: 'src/server/setup.ts',
+    from: 'stepTurn(agentDeps(deps, step), step, reason, () => recheckSteps(deps.db))',
+    to: 'stepTurn(agentDeps(deps, step), step, reason)',
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 UC-06: после замены резюме шаг «чего не делали» молчит',
+    file: 'src/server/setup.ts',
+    from: `markStale(db, ['role', 'did', 'didnt']);`,
+    to: `markStale(db, ['role', 'did']);`,
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 FL-02: отметки фильтра нет в разговоре',
+    file: 'src/server/setup.ts',
+    from: `addEvent(db, 'sources', \`\${approved ? 'Вы отметили подходящим'`,
+    to: `void (\`\${approved ? 'Вы отметили подходящим'`,
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 UC-17: удаления фильтра нет в разговоре',
+    file: 'src/server/setup.ts',
+    from: `addEvent(db, 'sources', \`Вы удалили фильтр`,
+    to: `void (\`Вы удалили фильтр`,
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 UC-17: агенту не сказано не предлагать удалённое',
+    file: 'src/server/agent-setup.ts',
+    from: ' Удалённый им фильтр снова не предлагай.',
+    to: '',
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 FL-01: шаг дальше дальнего закрывается',
+    file: 'src/server/setup.ts',
+    from: `  const o = repo.getSettings(db).onboarding;
+  if (!stepAvailable(o, step)) throw new ActionError(\`сначала закройте шаг «\${STEP_TITLE[farStep(o)]}»\`);
+  const blocker`,
+    to: `  const o = repo.getSettings(db).onboarding;
+  const blocker`,
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 FL-05: о снятой из-за стран отметке нет строки в «Источниках»',
+    file: 'src/server/setup.ts',
+    from: `снята отметка «Подходит»\`;
+    addEvent(db, from, text);
+    if (from !== 'sources') addEvent(db, 'sources', text);`,
+    to: `снята отметка «Подходит»\`;
+    addEvent(db, from, text);`,
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 FL-05: о снятой из-за стран отметке нет строки в «Условиях»',
+    file: 'src/server/setup.ts',
+    from: `снята отметка «Подходит»\`;
+    addEvent(db, from, text);
+    if (from !== 'sources')`,
+    to: `снята отметка «Подходит»\`;
+    if (from !== 'sources')`,
+    tests: ['setup-rules'],
+  },
+  {
+    what: '25 ER-CHK-03: не сказано, что не проверено',
+    file: 'src/server/setup.ts',
+    from: 'const failed = summary.failed.length ?',
+    to: 'const failed = summary.failed.length < 0 ?',
+    tests: ['setup-rules'],
+  },
+  {
+    what: '08 IV-03: 31 февраля становится 3 марта',
+    file: 'src/shared/time.ts',
+    from: 'p.month === mo && p.day === d && ',
+    to: '',
+    tests: ['agent'],
+  },
+  {
+    what: '08 IV-03: пропавший при переводе часов час становится соседним',
+    file: 'src/shared/time.ts',
+    from: ' && p.hour === h && p.minute === mi ? date',
+    to: ' ? date',
+    tests: ['agent'],
+  },
+  {
+    what: '08 IV-03: форма не говорит, что даты нет',
+    file: 'src/server/app.ts',
+    from: `\`такой даты или времени нет: \${[date, time].filter(Boolean).join(' ')}\``,
+    to: `'укажите дату интервью'`,
+    tests: ['app-access'],
+  },
+  {
+    what: 'IR-03: в день без полуночи интервью не записать',
+    file: 'src/server/interviews.ts',
+    from: 'if (!noon || noon',
+    to: `if (!noon || !parseLocal(\`\${date}T00:00\`, tz)) return null;
+  if (noon`,
+    tests: ['interview-review'],
+  },
+  {
+    what: '05 DS-09: место без названия становится «весь мир»',
+    file: 'src/shared/filters.ts',
+    from: `  if (typeof name !== 'string' && name !== undefined && name !== null) return null;
+  const text = name?.trim() ?? '';`,
+    to: `  const text = typeof name === 'string' ? name.trim() : '';`,
+    tests: ['filters'],
+  },
+  {
+    what: '05 DS-09: сохранённый фильтр без страны ищет по всему миру',
+    file: 'src/shared/filters.ts',
+    from: `return kind === 'anywhere' ? { kind } : { kind: 'other', label: 'место не распознано' };`,
+    to: `return { kind: 'anywhere' };`,
+    tests: ['filters'],
+  },
 ];

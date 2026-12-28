@@ -618,8 +618,10 @@ export function buildApp(deps: AppDeps) {
     const stage = oneOf(INTERVIEW_STAGES, body.stage);
     if (!stage) throw new applications.ActionError('выберите этап');
     const tz = repo.getSettings(db).timeZone;
-    const startsAt = interviews.pastStart(text(body.date), orNull(body.time), tz);
-    if (!startsAt) throw new applications.ActionError('укажите дату интервью');
+    const [date, time] = [text(body.date), orNull(body.time)];
+    if (!date) throw new applications.ActionError('укажите дату интервью');
+    const startsAt = interviews.pastStart(date, time, tz);
+    if (!startsAt) throw new applications.ActionError(`такой даты или времени нет: ${[date, time].filter(Boolean).join(' ')}`);
     return { interviewId: interviews.addPast(db, { vacancyId: id(request), stage, stageName: text(body.stageName).trim() || null, startsAt, employerTz: tz }) };
   });
 

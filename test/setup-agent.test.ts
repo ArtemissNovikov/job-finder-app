@@ -1,74 +1,15 @@
 // Агент настройки и агент в чате: что записано после его правки и что видно, когда ответ не пришёл. Claude и hirify подставные, данные вымышленные.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { extractTitlePrompt } from '../src/server/analysis/title-screen.ts';
 import * as agent from '../src/server/agent.ts';
-import { resetTurns } from '../src/server/agent-setup.ts';
-import { migrate, openDb } from '../src/server/db.ts';
 import type { Db } from '../src/server/db.ts';
-import { createFilterCheck } from '../src/server/filter-check.ts';
 import * as repo from '../src/server/repo.ts';
 import * as setup from '../src/server/setup.ts';
-import type { SourceModule } from '../src/server/sources/types.ts';
-import type { Filter } from '../src/shared/filters.ts';
-import { DEFAULT_ROLE, sanitizeRole, withRole, withRoleIds } from '../src/shared/role.ts';
+import { withRole } from '../src/shared/role.ts';
 import type { OnbStep } from '../src/shared/setup.ts';
-import type { AgentActionType } from '../src/shared/types.ts';
-import { editIdOf } from './support.ts';
-
-const act = (type: AgentActionType, params: unknown, op = 'do') => ({ op, type, proposal: null, summary: type, params_json: JSON.stringify(params) });
-const filter = (more: Partial<Filter> = {}): Filter => {
-  const base = { id: 'f1', source: 'linkedin', roleIds: ['r1'], keywords: 'line cook', place: { kind: 'country', code: 'RS' }, remote: false, level: null, approved: false, enabled: false, reset: null, countryFlagged: false, geoId: '101855366', feed: null } satisfies Filter;
-  return Object.assign(base, more);
-};
-const source: SourceModule = {
-  id: 'linkedin', name: 'LinkedIn', fetch: async () => [],
-  preview: async (filters, emit) => filters.forEach((f) => emit(f.id, { cards: [{ externalId: '1', title: 'Line Cook', company: 'Acme', url: null }], truncated: false })),
-};
-const wait = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function world(replies: { reply: string; actions: unknown[] }[] = []) {
-  resetTurns();
-  const dir = mkdtempSync(join(tmpdir(), 'jf-agent-'));
-  const path = join(dir, 'jobfinder.db');
-  const db = openDb(path);
-  migrate(db);
-  const heard: { system: string; prompt: string }[] = [];
-  let hang = false;
-  const depsOf = (at: Db): agent.AgentDeps => ({
-    db: at, sandboxDir: dir, dataDir: dir, proximityMapPath: join(dir, 'map.md'), storiesPath: join(dir, 'stories.md'), hirifyKey: async () => null, wake: () => undefined,
-    run: async ({ systemPrompt = '', prompt }) => {
-      heard.push({ system: systemPrompt, prompt });
-      if (hang) return new Promise(() => undefined);
-      return { kind: 'ok', stdout: JSON.stringify({ structured_output: replies.shift() ?? { reply: 'Хорошо.', actions: [] } }) };
-    },
-  });
-  const setupOf = (at: Db): setup.SetupDeps => ({ db: at, agent: depsOf(at), check: createFilterCheck({ db: at, sources: [source] }), startCheck: () => undefined });
-  const role = { ...DEFAULT_ROLE, ...sanitizeRole({ name: 'повар', roles: [{ name: 'Line cook', aliases: ['Grill cook'], grades: {} }], foreignProfessions: ['pastry chef'] }) };
-  repo.updateSettings(db, { role: { ...role, roles: withRoleIds(role.roles, []) } });
-  const at = (openStep: OnbStep, closed: OnbStep[]) => {
-    const { onboarding } = repo.getSettings(db);
-    const steps = { ...onboarding.steps };
-    for (const step of closed) steps[step] = { closed: true, stale: false, greeted: true };
-    steps[openStep] = { ...steps[openStep], greeted: true };
-    repo.updateSettings(db, { resumeFile: { fileName: 'cv.txt', lang: 'en', pages: null, uploadedAt: 'x' }, profileText: 'Line cook.', onboarding: { ...onboarding, started: true, steps, openStep } });
-  };
-  /** Приложение закрыли и открыли снова: база та же, память процесса пуста. */
-  const restart = () => {
-    resetTurns();
-    hang = false;
-    return openDb(path);
-  };
-  const edit = async (type: AgentActionType, params: unknown) => {
-    const done = await agent.handleActions(depsOf(db), { convId: repo.openConversation(db, null), vacancyId: null }, [act(type, params)], { allowed: [type], immediate: [type] });
-    assert.deepEqual(done.errors, []);
-    return editIdOf({ undone: false, ...done.applied![0] });
-  };
-  return { db, deps: setupOf(db), agent: depsOf(db), depsOf, setupOf, heard, at, restart, edit, undo: (id: number) => agent.undoEdit(depsOf(db), id), hang: () => (hang = true) };
-}
+import { act, filter, hirifyAccount, wait, world } from './setup-world.ts';
 
 test('25 FL-05: фильтр сброшен правкой роли — новая проверка снимает «!», числа видны, фильтр можно отметить', async () => {
   const w = world();
@@ -108,11 +49,7 @@ test('05 DS-09: поиска нет в аккаунте hirify — агент с
   const missing = filter({ source: 'hirify', level: null, geoId: null, reset: { reason: 'hirify_missing', note: 'поиска нет в этом аккаунте hirify' }, feed: { id: 7, name: 'Прежний', criteria: { q: 'cook' } } });
   const w = world();
   repo.updateSettings(w.db, { filters: [missing] });
-  const account: string[] = [];
-  t.mock.method(globalThis, 'fetch', async (_: unknown, init?: { method?: string; body?: string }) => {
-    if (init?.method === 'POST') account.push(JSON.parse(init.body ?? '{}').name);
-    return new Response(JSON.stringify({ ok: true, data: account.map((name, i) => ({ id: 70 + i, name, criteria: { q: 'cook' } })) }), { headers: { 'content-type': 'application/json' } });
-  });
+  const account = hirifyAccount(t);
   w.agent.hirifyKey = async () => 'ключ';
   const convId = repo.openConversation(w.db, null);
   const offered = await agent.handleActions(w.agent, { convId, vacancyId: null }, [act('filters_set', { filters: [{ id: 'f1', keywords: 'line cook', criteria: { q: 'cook' } }] }, 'propose')]);
@@ -120,8 +57,8 @@ test('05 DS-09: поиска нет в аккаунте hirify — агент с
   repo.addMessage(w.db, convId, 'agent', 'Создать?', offered);
   await agent.confirmProposals(w.agent, null, offered.proposals ?? []);
   const [f] = repo.getSettings(w.db).filters;
-  assert.equal(account.length, 1);
-  assert.deepEqual([f.id, f.reset, f.feed?.id, f.feed?.name], ['f1', null, 70, account[0]]);
+  assert.equal(account.feeds.length, 1);
+  assert.deepEqual([f.id, f.reset, f.feed], ['f1', null, account.feeds[0]]);
 });
 
 test('25 FL-02: роль поменял агент — строка о сбросе фильтров стоит в разговоре этого шага и «Источников»', async () => {

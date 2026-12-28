@@ -58,6 +58,27 @@ test('05 DS-09: фильтр LinkedIn строит приложение — ро
   assert.match(searchUrl({ keywords: world.keywords, geoId: world.geoId, remote: world.remote }, 'r86400', 0), /keywords=sous%20chef&geoId=92000000&f_TPR=r86400&sortBy=DD&f_WT=2$/);
 });
 
+test('05 DS-09: место фильтра не понято — это не «весь мир»: новый фильтр не создаётся и сказано почему, у сохранённого это видно', () => {
+  const role = roleOf([{ name: 'Line cook', grades: { middle: true } }]);
+  const s: Settings = { ...settingsOf(), role };
+  const ask = { source: 'linkedin', role: 'Line cook', keywords: 'line cook' };
+  for (const place of [{ kind: 'country' }, { kind: 'country', code: 'RS' }, ['Сербия'], 688, 'Нарния']) {
+    const [op] = created(s, [{ ...ask, place }]);
+    assert.equal(op.kind, 'skip', JSON.stringify(place));
+    assert.match(op.kind === 'skip' ? op.note : '', /«line cook»: не знаю места «.+» — назовите страну или регион/);
+    assert.doesNotMatch(op.kind === 'skip' ? op.note : '', /\[object/);
+  }
+  for (const place of ['', null, 'весь мир']) assert.equal(created(s, [{ ...ask, place }])[0].kind, 'create', String(place));
+  const stored = { id: 'f1', source: 'linkedin', roleIds: [], keywords: 'line cook', remote: false, approved: true, enabled: true };
+  for (const place of [{ kind: 'country' }, { kind: 'region', key: 5 }, 'RS', undefined]) {
+    const [f] = sanitizeFilters([{ ...stored, place }]);
+    assert.deepEqual(f.place, { kind: 'other', label: 'место не распознано' });
+    assert.match(filterTitle(role, f), /место не распознано/);
+    assert.ok(filterBlocked(f, { linkedin: true, hirify: true }), 'LinkedIn по нему не ищет');
+  }
+  assert.deepEqual(sanitizeFilters([{ ...stored, place: { kind: 'anywhere' } }])[0].place, { kind: 'anywhere' });
+});
+
 test('05 DS-09: уровень LinkedIn — Entry-level только роли с Intern или Junior; общий фильтр без уровня', () => {
   const role = roleOf([
     { name: 'Line cook', grades: { intern: false, junior: false, middle: true, senior: true, lead: false } },

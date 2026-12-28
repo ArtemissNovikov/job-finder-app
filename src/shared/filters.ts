@@ -64,7 +64,8 @@ export const placeLabel = (place: FilterPlace, lang: 'ru' | 'en' = 'ru'): string
         : place.label;
 
 export function parsePlace(name: unknown): FilterPlace | null {
-  const text = typeof name === 'string' ? name.trim() : '';
+  if (typeof name !== 'string' && name !== undefined && name !== null) return null;
+  const text = name?.trim() ?? '';
   if (!text || /^(worldwide|anywhere|global|весь мир|без привязки( к стране)?|откуда угодно)$/i.test(text)) return { kind: 'anywhere' };
   const region = findRegion(text);
   if (region) return { kind: 'region', key: region.key };
@@ -191,7 +192,7 @@ function readStoredPlace(value: unknown): FilterPlace {
   if (kind === 'country' && typeof code === 'string') return { kind, code };
   if (kind === 'region' && typeof key === 'string') return { kind, key };
   if (kind === 'other' && typeof label === 'string') return { kind, label };
-  return { kind: 'anywhere' };
+  return kind === 'anywhere' ? { kind } : { kind: 'other', label: 'место не распознано' };
 }
 
 function readReset(value: unknown): Filter['reset'] {

@@ -518,6 +518,21 @@ test('08 IV-03: пояса — стенные часы ↔ момент, лет�
   assert.equal(parseLocal('завтра', 'Asia/Yerevan'), null);
 });
 
+test('08 IV-03: даты нет в календаре или час пропал при переводе часов — это не время; агент говорит об этом и не предлагает соседнее', async () => {
+  for (const [local, tz] of [['2027-02-31T12:00', 'UTC'], ['2027-02-29T12:00', 'UTC'], ['2027-04-31T09:00', 'Asia/Yerevan'], ['2027-03-28T02:30', 'Europe/Belgrade'], ['2027-03-28T00:00', 'Asia/Beirut']]) assert.equal(parseLocal(local, tz), null, `${local} ${tz}`);
+  assert.equal(parseLocal('2028-02-29T12:00', 'UTC')?.toISOString(), '2028-02-29T12:00:00.000Z');
+  assert.equal(parseLocal('2027-03-28T03:30', 'Europe/Belgrade')?.toISOString(), '2027-03-28T01:30:00.000Z');
+  assert.ok(parseLocal('2027-10-31T02:30', 'Europe/Belgrade'), 'час, который идёт дважды, есть');
+
+  const ctx = setup();
+  const id = analyzed(ctx.db, 1, 'ok', 'SQL');
+  app.apply(ctx.db, id, []);
+  const { deps } = fakeAgent(ctx, [{ reply: 'Предлагаю.', actions: [action('propose', 'interview_set', { vacancy_id: id, interview_id: null, stage: 'tech', stage_name: null, local: '2027-02-31T12:00', tz: 'UTC', duration_min: 60, link: null, in_calendar: false })] }]);
+  const last = (await agent.sendMessage(deps, null, 'интервью 31 февраля в 12')).conversation.messages.at(-1);
+  assert.deepEqual(last?.proposals, []);
+  assert.match(last?.errors[0] ?? '', /такой даты или времени нет: 2027-02-31T12:00/);
+});
+
 test('ADR 0012: предложение применяется один раз — повторное «да» ничего не меняет', async () => {
   const ctx = setup();
   const id = analyzed(ctx.db, 1, 'no', 'Salesforce');

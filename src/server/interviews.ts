@@ -5,7 +5,7 @@ import { ACTIVE_STATUSES, AFTER_APPLY_STATUSES, INTERVIEW_STAGES, STAGE_STATUS, 
 import { ActionError, setStatus, undoStatusEvent } from './applications.ts';
 import * as repo from './repo.ts';
 import type { InterviewFields } from './repo.ts';
-import { parseLocal } from '../shared/time.ts';
+import { isoDate, parseLocal } from '../shared/time.ts';
 
 export { interviewsOf, listInterviews } from './repo.ts';
 export type { InterviewFields } from './repo.ts';
@@ -85,9 +85,7 @@ export function pastStart(date: string, time: string | null, tz: string, now = n
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   if (time && /^\d{2}:\d{2}$/.test(time)) return parseLocal(`${date}T${time}`, tz);
   const noon = parseLocal(`${date}T12:00`, tz);
-  const midnight = parseLocal(`${date}T00:00`, tz);
-  if (!noon || !midnight) return null;
-  if (noon.getTime() <= now.getTime() || midnight.getTime() > now.getTime()) return noon;
+  if (!noon || noon.getTime() <= now.getTime() || isoDate(now, tz) !== date) return noon;
   return new Date(Math.floor(now.getTime() / 60_000) * 60_000);
 }
 
