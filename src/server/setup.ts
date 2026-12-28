@@ -2,7 +2,7 @@ import type { Db } from './db.ts';
 import * as repo from './repo.ts';
 import { log } from './log.ts';
 import { ActionError } from './applications.ts';
-import { agreedTo, confirmProposals, getConversation } from './agent.ts';
+import { agreedTo, confirmProposals, getConversation, offerDesign } from './agent.ts';
 import type { AgentDeps } from './agent.ts';
 import type { Shown } from './approval.ts';
 import { addEvent, addUserMessage, failedTurn, isThinking, stepTurn } from './agent-setup.ts';
@@ -226,7 +226,8 @@ export function confirmResume(deps: SetupDeps, uploadId: string, contacts: Resum
   guardOpen(db);
   guardCheck(deps);
   const replaced = repo.getSettings(db).resumeFile !== null;
-  resumeUpload.confirm(db, uploadId, contacts, lang);
+  const { upload, known } = resumeUpload.confirm(db, uploadId, contacts, lang);
+  offerDesign(deps.agent, upload, known).catch((error) => log('warn', 'оформление резюме: сбой', error));
   resumeUpload.discard(uploadId);
   if (replaced) markStale(db, ['role', 'did', 'didnt']);
   return closeStep(deps, 'resume');

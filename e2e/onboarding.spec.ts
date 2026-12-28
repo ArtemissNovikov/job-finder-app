@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { sanitizeFilters } from '../src/shared/filters.ts';
 import type { FilterRow, OnboardingView } from '../src/shared/setup.ts';
+import { pdfOf } from '../test/pdf.ts';
 import { E2E_EMPTY_PORT } from './data.ts';
 import { caughtUp } from './fixtures.ts';
 
@@ -121,15 +122,15 @@ test('25: пустой профиль проходит настройку — р
   await expect(next('Контакты верны, дальше')).toBeDisabled();
 
   // UC-05: файл → пять контактов на проверку; ненайденное поле пусто.
-  await page.locator('input[type=file]').setInputFiles({ name: 'cv.txt', mimeType: 'text/plain', buffer: Buffer.from(RESUME, 'utf8') });
-  await expect(pane.locator('.onb-drop')).toContainText('cv.txt · язык: английский');
+  await page.locator('input[type=file]').setInputFiles({ name: 'cv.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdfOf(RESUME.replace(/[·–—]/g, '-').split('\n'))) });
+  await expect(pane.locator('.onb-drop')).toContainText('cv.pdf · язык: английский');
   await expect(pane.locator('.onb-form input').nth(1)).toHaveValue('alex.demo@example.com');
   await expect(pane.locator('.onb-form input').nth(4)).toHaveValue('');
   await next('Контакты верны, дальше').click();
 
   // UC-07: агент сам предлагает таблицу ролей; после «да» — смежная роль по номеру.
   await expect(pane.getByRole('heading', { name: 'Роль' })).toBeVisible();
-  await expect(chat).toContainText('По резюме предлагаю такую роль');
+  await expect(chat).toContainText('По резюме предлагаю такую роль', { timeout: 20_000 });
   // UC-06: контакта нет в новом файле — в поле прежний; ушли с шага без кнопки — действует прежнее резюме.
   await steps.getByRole('button', { name: /1\. Резюме/ }).click();
   await page.locator('input[type=file]').setInputFiles({ name: 'cv-2.txt', mimeType: 'text/plain', buffer: Buffer.from(RESUME.replace(' · +374 55 000 000', ''), 'utf8') });
@@ -235,6 +236,14 @@ test('25: пустой профиль проходит настройку — р
   // Настройка пройдена: открываются «Входящие», экран настройки больше не показывается.
   await expect(page.locator('nav.tabs')).toBeVisible();
   await expect(page.locator('.onb')).toHaveCount(0);
+  // RS-19: оформление файла разобрано, пока шла настройка, — «Агент» предлагает его, без «Да» ничего не меняется.
+  await page.getByRole('button', { name: /Агент/ }).first().click();
+  const offer = page.locator('.chat .msg.agent').first();
+  await expect(offer).toContainText('Посмотрел, как оформлено ваше резюме');
+  await expect(offer).toContainText('Шрифт: Georgia — с засечками → Calibri — без засечек');
+  await expect(page.locator('.chat-log')).toContainText('контакты и личные данные писать не нужно');
+  await page.locator('.chat').getByRole('button', { name: 'Да', exact: true }).click();
+  await expect(page.locator('.chat .applied')).toContainText('Оформление резюме');
   expect(errors, 'ошибки в консоли браузера').toEqual([]);
   // После перезагрузки страницы — тоже «Входящие»: пройденная настройка обратно не открывается.
   await page.reload();

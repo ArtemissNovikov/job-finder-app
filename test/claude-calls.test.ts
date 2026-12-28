@@ -51,7 +51,7 @@ async function world() {
     resumeHeaders: { en: EN, ru: EN }, enabledSources: ['hirify'],
     claudeModel: 'model-analysis', prefilterModel: 'model-prefilter', messageModel: 'model-message', contactSearchModel: 'model-contacts', agentModel: 'model-agent', resumeModel: 'model-resume',
   });
-  setDesign(db, { style: {}, notes: 'Одна колонка', fileName: 'Alex_Demin_CV.pdf', at: '2026-12-01T10:00:00.000Z' });
+  setDesign(db, { style: {}, notes: 'Одна колонка', fileName: 'Alex_Demin_CV.pdf', file: '', at: '2026-12-01T10:00:00.000Z' });
   setStoriesDoc(db, readFileSync(join(root, 'prototype', 'profile', 'stories.md'), 'utf8'));
   upsertMapEntry(db, { subject: 'SQL', kind: 'tool', level: 'have', evidence: 'год', aliases: null, source: 'seeker', section: 'Навыки' });
   repo.setSetting(db, 'secret:hirify', KEY);
@@ -111,6 +111,15 @@ const CALLS: Record<LaunchKind, Call> & Record<string, Call> = {
       const path = join(dir, 'resume-source.pdf');
       writeFileSync(path, pdfOf(['Alex Demin', 'alex.demo@example.com', 'Business Analyst']));
       return analyzeDesign({ db, sandboxDir }, { path, fileName: 'Alex_Demin_CV.pdf', contacts: [EN] });
+    },
+  },
+  'оформление резюме при настройке': {
+    model: 'model-resume', kind: 'resume', picture: true,
+    call: async (w, sandboxDir) => {
+      const bytes = pdfOf(['Aleksandr Deminov', 'alex.demo@example.com', 'Business Analyst, payments and reporting']);
+      const brief = await resumeUpload.receive(w.dir, bytes, 'Alex_Demin_CV.pdf', w.db);
+      const { upload, known } = resumeUpload.confirm(w.db, brief.id, brief.found, 'en');
+      return agent.offerDesign(deps(w, sandboxDir), upload, known);
     },
   },
 };

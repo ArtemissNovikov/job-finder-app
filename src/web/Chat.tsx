@@ -228,7 +228,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
 
       <div className="chat-log">
         {!conversation && !(error ?? unloaded) && <p className="muted">Загрузка…</p>}
-        {conversation?.messages.length === 0 && (
+        {conversation && !conversation.messages.some((m) => m.role === 'user') && (
           <>
             <p className="muted small">
               {vacancyId === null
