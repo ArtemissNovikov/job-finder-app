@@ -152,6 +152,7 @@ export function closeStep(deps: SetupDeps, step: OnbStep): { finished: boolean }
   const { db } = deps;
   guardOpen(db);
   guardCheck(deps);
+  recheckSteps(db);
   const o = repo.getSettings(db).onboarding;
   if (!stepAvailable(o, step)) throw new ActionError(`сначала закройте шаг «${STEP_TITLE[farStep(o)]}»`);
   const blocker = closeBlocker(step, factsOf(db));

@@ -143,6 +143,7 @@ export function canClose(step: OnbStep, f: StepFacts): boolean {
   if (step === 'resume') return f.hasResume;
   if (step === 'role') return f.rolesWithGrade > 0;
   if (step === 'did') return f.have > 0;
+  if (step === 'conditions') return f.languages > 0;
   if (step === 'sources') return f.approved > 0;
   return true;
 }
@@ -152,6 +153,7 @@ export function closeBlocker(step: OnbStep, f: StepFacts): string | null {
   if (step === 'resume') return 'Сначала загрузите резюме';
   if (step === 'role') return 'Нужна хотя бы одна роль с хотя бы одним грейдом';
   if (step === 'did') return 'Нужна хотя бы одна запись';
+  if (step === 'conditions') return 'Нужен хотя бы один язык — назовите его агенту';
   return 'Кнопка станет доступна, когда подойдёт хотя бы один фильтр';
 }
 

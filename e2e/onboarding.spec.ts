@@ -116,6 +116,9 @@ test('25: пустой профиль проходит настройку — р
   // UC-11, UC-12: страны — два списка с регионами; страна убирается щелчком, у метки региона «!».
   await expect(pane.getByRole('heading', { name: 'Условия' })).toBeVisible();
   await expect(chat).toContainText('Где готовы жить и работать в любом формате');
+  // FL-01: языка нет — шаг не закрыть, причина рядом с кнопкой.
+  await expect(pane.locator('.onb-foot')).toContainText('Нужен хотя бы один язык — назовите его агенту');
+  await expect(next('Условия верны, дальше')).toBeDisabled();
   await say('В любом формате — ЕС и Сербия, без Франции. Удалённо — Португалия и страны Залива. Гемблинг не рассматриваю');
   await expect(pane.locator('.country-list').nth(1)).toContainText('В любом формате · 26');
   await expect(pane.locator('.region-mark', { hasText: 'ЕС' })).toContainText('25 из 27');

@@ -96,6 +96,7 @@ const setRole = (db: Db) => {
 const closeAll = (db: Db, upTo: OnbStep) => {
   if (!repo.getSettings(db).resumeFile) repo.updateSettings(db, { resumeFile: { fileName: 'cv.txt', lang: 'en', pages: null, uploadedAt: 'x' }, profileText: 'Line cook, grill.' });
   if (['didnt', 'conditions', 'sources'].includes(upTo)) upsertMapEntry(db, { subject: 'Гриль', kind: 'skill', level: 'have', evidence: '5 лет', aliases: null, source: 'seeker', section: 'Навыки' });
+  if (upTo === 'sources') repo.updateSettings(db, { conditions: { ...repo.getSettings(db).conditions, languages: ['en'] } });
   const o = repo.getSettings(db).onboarding;
   const steps = { ...o.steps };
   for (const s of ['resume', 'role', 'did', 'didnt', 'conditions'] satisfies OnbStep[]) {
@@ -111,7 +112,8 @@ const filter = (id: string, more: Partial<LinkedinFilter> = {}): Filter => ({
 
 test('25 FL-01, FL-07: обязательное для закрытия шага; дальний шаг; пройдена — кнопкой или по вакансиям', () => {
   const none: StepFacts = { hasResume: false, roles: 0, rolesWithGrade: 0, foreign: 0, have: 0, requirements: 0, marked: 0, languages: 0, anyFormat: 0, remoteOnly: 0, rules: 0, filters: 0, approved: 0 };
-  assert.deepEqual((['resume', 'role', 'did', 'didnt', 'conditions', 'sources'] satisfies OnbStep[]).map((s) => canClose(s, none)), [false, false, false, true, true, false], 'шаги 4 и 5 закрываются всегда');
+  assert.deepEqual((['resume', 'role', 'did', 'didnt', 'conditions', 'sources'] satisfies OnbStep[]).map((s) => canClose(s, none)), [false, false, false, true, false, false], 'всегда закрывается только шаг 4');
+  assert.equal(canClose('conditions', { ...none, languages: 1 }), true, 'пустые списки стран шаг не держат');
   assert.equal(canClose('role', { ...none, roles: 2, rolesWithGrade: 0 }), false, 'роль без единого грейда не считается');
   assert.equal(canClose('sources', { ...none, filters: 3, approved: 1 }), true);
 
@@ -229,6 +231,31 @@ test('25 UC-08, UC-03, FL-02, FL-05: галочка грейда — сразу,
   await setup.say(w.deps, 'role', 'верни middle');
   await w.settle();
   assert.match(w.calls.at(-1)!.prompt, /\[событие\] Вы выключили Middle у роли «Line cook»/);
+});
+
+test('25 FL-01, UC-11: без языков шаг «Условия» не закрывается, причина названа; язык назвали — закрывается', async () => {
+  const w = world([{ reply: 'Записал.', actions: [action('do', 'conditions_set', { languages: ['ru'] })] }]);
+  setRole(w.db);
+  closeAll(w.db, 'conditions');
+  assert.match(setup.viewOf(w.deps).steps[4].blocker ?? '', /язык/);
+  assert.equal(setup.viewOf(w.deps).steps[4].canClose, false);
+  assert.throws(() => setup.closeStep(w.deps, 'conditions'), /Нужен хотя бы один язык/);
+  assert.deepEqual([repo.getSettings(w.db).onboarding.openStep, w.calls.length], ['conditions', 0]);
+  await setup.say(w.deps, 'conditions', 'говорю по-русски');
+  await w.settle();
+  assert.equal(setup.viewOf(w.deps).steps[4].blocker, null);
+  assert.deepEqual(setup.closeStep(w.deps, 'conditions'), { finished: false });
+  assert.equal(repo.getSettings(w.db).onboarding.openStep, 'sources');
+  await w.settle();
+});
+
+test('25 FL-01: шаг «Условия» закрыли без языков в прежней версии — закончить настройку нельзя, шаг открыт снова', () => {
+  const w = world();
+  setRole(w.db);
+  closeAll(w.db, 'sources');
+  repo.updateSettings(w.db, { conditions: { ...repo.getSettings(w.db).conditions, languages: [] }, filters: [filter('f1', { approved: true })], linkedinLoggedIn: true });
+  assert.throws(() => setup.closeStep(w.deps, 'sources'), /сначала закройте шаг «Условия»/);
+  assert.deepEqual([setup.passed(w.db), repo.getSettings(w.db).onboarding.openStep, w.checks()], [false, 'conditions', 0]);
 });
 
 test('25 UC-12, FL-05: страну убрали щелчком — событие, у фильтра «!» и снята отметка; поставить её снова можно', async () => {

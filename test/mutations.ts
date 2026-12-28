@@ -1952,4 +1952,26 @@ export function toVerdict(value: unknown): Verdict | null {
     to: `'вакансия'`,
     tests: ['agent-shown'],
   },
+  {
+    what: '25 FL-01: шаг «Условия» закрывается без языков',
+    file: 'src/shared/setup.ts',
+    from: `if (step === 'conditions') return f.languages > 0;`,
+    to: `if (step === 'conditions') return true;`,
+    tests: ['setup'],
+  },
+  {
+    what: '25 FL-01: не сказано, что шагу не хватает языка',
+    file: 'src/shared/setup.ts',
+    from: `return 'Нужен хотя бы один язык — назовите его агенту';`,
+    to: `return 'Шаг не готов';`,
+    tests: ['setup'],
+  },
+  {
+    what: '25 FL-01: настройку закончили с шагом, закрытым без языков',
+    file: 'src/server/setup.ts',
+    from: `  recheckSteps(db);
+  const o =`,
+    to: '  const o =',
+    tests: ['setup'],
+  },
 ];
