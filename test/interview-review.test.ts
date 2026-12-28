@@ -116,6 +116,55 @@ test('NFR-36: имя говорящего с одной репликой в за
   }
 });
 
+test('NFR-36: имя уходит из подписи и в виде «Фамилия, Имя», и с компанией в скобках; список участников не уходит', () => {
+  const says = ['Расскажите о себе и о последнем проекте, пожалуйста?', LONG, 'Был ли у вас опыт с требованиями регулятора?', LONG];
+  const talk = (sign: (name: string, at: string) => string, guest: string, me: string) => says.map((said, i) => `${sign(i % 2 ? me : guest, `0:0${i}`)}${said}`).join('\n\n');
+  for (const [what, file] of [
+    ['«Фамилия, Имя» и время строкой выше', talk((name, at) => `${name}   ${at}\n`, 'Соколова, Мария', 'Demin, Alex')],
+    ['«Фамилия, Имя: реплика»', talk((name) => `${name}: `, 'Соколова, Мария', 'Demin, Alex')],
+    ['компания в скобках', talk((name, at) => `${name}   ${at}\n`, 'Мария Соколова (Acme Business Analysis Group)', 'Alex Demin (Independent Business Consulting)')],
+    ['компания через черту', talk((name, at) => `[${at}] ${name}: `, 'Мария Соколова / Acme Business Analysis Group', 'Alex Demin | Independent Consulting Practice')],
+    ['компания через черту без пробелов', talk((name) => `${name}: `, 'Мария Соколова/Acme', 'Alex Demin|Self')],
+    ['компания через дефис', talk((name, at) => `[${at}] ${name}: `, 'Мария Соколова - Acme Business Analysis Group', 'Alex Demin — Independent Consulting Practice')],
+    ['должность через запятую', talk((name) => `${name}: `, 'Мария Соколова, руководитель отдела', 'Alex Demin, бизнес-аналитик')],
+    ['частица в фамилии', talk((name) => `${name}: `, 'van der Sokolova, Мария', 'Demin, Alex').replaceAll('Sokolova', 'Соколова')],
+    ...['Participants: Alex Demin, Мария Соколова\nУчастники встречи: Соколова, Демин', 'Attendees\nAlex Demin, Мария Соколова', 'Участники:\nАлексей Демин\nМария Соколова (Acme)', 'Attendees (2): Alex Demin, Мария Соколова', 'Приглашённые: Алексей Демин, Мария Соколова', 'Встреча Демина и Соколовой, 12 мая'].map((top) => [`сверху «${top}»`, `${top}\n\n${talk((name) => `${name}: `, 'Мария Соколова', 'Alex Demin')}`]),
+  ]) {
+    const { turns, diarized } = parseTranscript(file);
+    const sent = review.renderTurns(turns, turns[1].speaker);
+    assert.ok(diarized, what);
+    assert.doesNotMatch(sent, /Demin|Демин|Соколова|Мария|Alex/, `${what}: ${sent.slice(0, 200)}`);
+    assert.equal(turns.length, 4, what);
+  }
+  assert.equal(parseTranscript(`${text()}\nА и/или: оба варианта`).turns.length, 6, 'слово через черту в речи — не говорящий');
+  const inSpeech = [0, 1, 2].map(() => talk((name, at) => `${name}   ${at}\n`, 'Мария Соколова', 'Alex Demin')).join('\n\n').replace(LONG, `Участники процесса: заказчик, два аналитика и поддержка. ${LONG}`);
+  assert.match(parseTranscript(inSpeech).turns[1].text, /^Участники процесса: заказчик/, 'ответ, начатый словом «Участники», цел');
+  const plain = `Участники:\nАлексей Демин\nМария Соколова, руководитель отдела\n\n${says.join('\n')}`;
+  const said = review.renderTurns(parseTranscript(plain).turns, null);
+  assert.doesNotMatch(said, /Демин|Соколова/, 'говорящие не подписаны — список всё равно не уходит');
+  assert.match(said, /Расскажите о себе/);
+});
+
+test('IR-05: фраза с двоеточием, начатая названием компании, — слова соискателя, а не новый говорящий', () => {
+  const vtt = (lines: string[]) => `WEBVTT\n\n${lines.map((line, i) => `00:00:${10 + i}.000 --> 00:00:${11 + i}.000\n${line}`).join('\n\n')}`;
+  for (const phrase of ['Google Cloud — это отдельная история: мы его выбрали сами.', 'Lumen Pay, где я работал три года: там я вёл сверку.', 'Lumen Pay, которую купили: я ушёл раньше.']) {
+    const lines = [`Анна: Расскажите про опыт. ${LONG}`, `Пётр: Я работал аналитиком. ${LONG}`, phrase, ...[1, 2].flatMap(() => [`Анна: А дальше? ${LONG}`, `Пётр: Другой проект. ${LONG}`])];
+    for (const file of [lines.join('\n'), vtt(lines)]) {
+      const { turns, speakers } = parseTranscript(file);
+      assert.deepEqual(speakers.map((s) => s.name).sort(), ['Анна', 'Пётр'], phrase);
+      assert.ok(turns[1].text.endsWith(phrase), turns[1].text.slice(-90));
+    }
+  }
+});
+
+test('IR-05: говорящие не подписаны — речь после слов «Участники проекта» не пропадает', () => {
+  const said = ['Lumen Pay был заказчиком', 'Да, у нас было три команды и один заказчик', 'Потом, когда всё запустили, ошибок стало меньше'];
+  for (const file of [`Расскажите о проекте. ${LONG}\nУчастники проекта:\n${said.join('\n')}\n${LONG}`, `Участники проекта:\n${said.slice(1).join('\n')}\n${LONG} ${LONG}`]) {
+    const text = parseTranscript(file).turns.map((t) => t.text).join(' ');
+    for (const line of said.filter((part) => file.includes(part))) assert.ok(text.includes(line), line);
+  }
+});
+
 test('IR-05: «Важно: …» в речи — не говорящий, реплика не рвётся', () => {
   const plain = DIALOG.map(([who, said]) => `${who}: ${said}`).join('\n');
   for (const [what, file] of [

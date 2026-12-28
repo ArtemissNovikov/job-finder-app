@@ -3,11 +3,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
 import { configPaths, findWhisper, platformDirs } from '../src/server/config.ts';
 import { KEYCHAIN_SERVICE, keychainAddScript, keychainValue } from '../src/server/secrets.ts';
+import { agentSettings, settingsForAgent } from '../src/server/agent-settings.ts';
+import { powershellText } from '../src/server/resume-pdf.ts';
 import { sanitizeSettings } from '../src/server/settings.ts';
+import { DEFAULT_SETTINGS } from '../src/shared/types.ts';
 import { transcribe } from '../src/server/stt.ts';
 import { appleScript, shQuote } from '../scripts/shortcut.mjs';
 
@@ -55,6 +58,25 @@ test('08 RV-10, срез 8: папка PDF — путь Windows или Mac; от
   assert.equal(sanitizeSettings({ resumeDir: '/Users/demo/Documents/CV' }).resumeDir, '/Users/demo/Documents/CV');
   assert.equal(sanitizeSettings({ resumeDir: String.raw`C:\Users\demo\CV` }).resumeDir, String.raw`C:\Users\demo\CV`);
   assert.equal(sanitizeSettings({ resumeDir: 'CV' }).resumeDir, undefined);
+});
+
+test('NFR-35, 08 RV-10: сетевую папку для PDF агент не ставит, а путь к папке — с именем пользователя — ему не виден', () => {
+  for (const resumeDir of [String.raw`\\198.51.100.7\share`, '//198.51.100.7/share', String.raw`\\?\UNC\198.51.100.7\share`]) {
+    assert.throws(() => agentSettings(DEFAULT_SETTINGS, { resumeDir }), /сетевую папку/, resumeDir);
+  }
+  assert.equal(agentSettings(DEFAULT_SETTINGS, { resumeDir: String.raw`D:\CV` }).after.resumeDir, String.raw`D:\CV`);
+  for (const resumeDir of [String.raw`C:\Users\Alex Demin\Документы\CV`, '/Users/alex.demin/CV']) {
+    const told = settingsForAgent({ ...DEFAULT_SETTINGS, resumeDir });
+    assert.doesNotMatch(told, /Demin/i);
+    assert.match(told, /resumeDir = "…\/CV"/);
+    const { text } = agentSettings({ ...DEFAULT_SETTINGS, resumeDir }, { resumeDir: String.raw`D:\Резюме` });
+    assert.equal(text, String.raw`resumeDir: "…/CV" → "D:\\Резюме"`, 'строка «применено» тоже уходит агенту; новая папка до «Да» видна целиком');
+  }
+  for (const resumeDir of [homedir(), `${homedir()}${sep}`, homedir().toUpperCase(), homedir().split(sep).join('/')]) assert.match(settingsForAgent({ ...DEFAULT_SETTINGS, resumeDir }), /resumeDir = "~"/);
+});
+
+test('08 RV-10: кавычка в названии компании не ломает команду копирования PDF', () => {
+  assert.equal(powershellText("C:\\CV\\Alex_Demin_L’Oréal_O'Hara.pdf"), "'C:\\CV\\Alex_Demin_L’’Oréal_O''Hara.pdf'");
 });
 
 test('NFR-33: запись голоса после распознавания не остаётся на диске — даже если оно не удалось', async () => {

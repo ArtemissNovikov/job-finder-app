@@ -85,7 +85,7 @@ export async function maskedFirstPage(pdfBytes: Uint8Array, known: Partial<Found
     const content = await page.getTextContent();
     if (content.items.some((item) => 'str' in item && item.str.trim() && !isLevel(item.transform))) return null;
     const rows = pageRows(content);
-    if (page.rotate || !nameIsText(rows, known[0]?.name)) return null;
+    if (page.rotate || !nameIsText(rows, known.find(({ name }) => name?.trim())?.name)) return null;
     const base = page.getViewport({ scale: 1 });
     const scale = A4_WIDTH_PX / base.width;
     const viewport = page.getViewport({ scale });

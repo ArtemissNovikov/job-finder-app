@@ -184,6 +184,11 @@ test('25 ER-HIR-02: ключ hirify не проверить — нет сети 
     assert.match(body.error, shown);
     assert.doesNotMatch(body.error, /не принял|не подошёл/);
   }
+  for (const key of ['demo\nsecret', 'ключ', 'demo secret']) {
+    const { code, body } = await s.ask('PUT', '/api/sources/hirify/key', { key });
+    assert.equal(code, 400);
+    assert.match(body.error, /^в ключе лишние знаки/, 'в hirify такой ключ не уходит, связь ни при чём');
+  }
   hirify(t, () => refusal('unauthorized', 401));
   assert.match((await s.ask('PUT', '/api/sources/hirify/key', { key: 'demo-new-key' })).body.error, /^ключ hirify не подошёл: отказ/);
   assert.equal(connectedSources(s.db).hirify, true, 'ER-HIR-04: прежний ключ действует');

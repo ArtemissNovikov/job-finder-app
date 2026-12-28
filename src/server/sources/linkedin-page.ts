@@ -57,8 +57,10 @@ export function readJobInPage(): { description: string; header: string[] } {
   );
   const description = at >= 0 ? lines.slice(at + 1, end > at ? end : undefined).filter((l) => l !== '… more').join('\n') : '';
   const top = lines.findIndex((l) => /^activate premium/i.test(l));
-  const header = lines
-    .slice(top >= 0 && top < at ? top + 1 : 0, at >= 0 ? at : 40)
+  const above = lines.slice(top >= 0 && top < at ? top + 1 : 0, at >= 0 ? at : 40);
+  const people = above.findIndex((l) => /^(people you can reach out to|meet the hiring team)$/i.test(l));
+  const header = above
+    .slice(0, people >= 0 ? people : undefined)
     .filter((l) => !/premium|tailor my resume|help me stand out|show match details|^apply$|^save$|use ai to assess/i.test(l));
   return { description, header };
 }

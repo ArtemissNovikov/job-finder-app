@@ -176,7 +176,14 @@ function zipEntry(zip: Buffer, name: string): Buffer | null {
   return null;
 }
 
-const SECTION_WORDS = /^(resume|cv|curriculum vitae|summary|profile|experience|резюме|о себе|опыт работы|контакты)$/i;
+const DOCUMENT = 'resume|cv|curriculum vitae|резюме';
+const NAME_LABEL = new RegExp(`^(?:(?:${DOCUMENT}|name|имя|фио)\\s*[:—–-]\\s*|(?:${DOCUMENT})(?:\\s+of)?\\s+)`, 'i');
+const NAME_TAIL = new RegExp(`(?:['’]s)?\\s*[:|—–-]?\\s+(?:${DOCUMENT})$`, 'i');
+const AFTER_NAME = /\s*[|,(·•/]|\s+[—–-]\s/;
+const JOB_WORDS =
+  /(?<!\p{L})(?:analyst|engineer|developer|programmer|manager|owner|architect|designer|consultant|specialist|officer|scientist|administrator|tester|director|lead|head|senior|junior|middle|chief|business|system|systems|product|project|software|data|full-?stack|аналитик|инженер|разработчик|программист|менеджер|архитектор|дизайнер|консультант|специалист|администратор|тестировщик|директор|руководитель|старший|ведущий|младший|главный|бизнес-?аналитик|бизнес|системный|продакт|проджект)(?!\p{L})/iu;
+const SECTION_WORDS =
+  /(?<!\p{L})(?:resume|cv|curriculum|summary|profile|experience|employment|history|skills|education|contacts?|about|objective|information|details|certifications?|languages|projects|резюме|о себе|обо мне|опыт|навыки|образование|контакты|контактная|информация|сведения|данные|профиль|цель|языки|проекты|сертификаты)(?!\p{L})/iu;
 
 const ROUND_NUMBER = /^\d{1,3}(?: \d{3})* 000 000$/;
 const DAY = '(?:0?[1-9]|[12]\\d|3[01])';
@@ -189,6 +196,7 @@ const DATE_BEFORE = new RegExp(`^${DATE}[\\s${DASH}]*`);
 const DATE_AFTER = new RegExp(`[\\s(${DASH}]+${DATE}$`);
 const PERIOD_BEFORE = new RegExp(`^${DATE}\\s*[${DASH}]`);
 const YEAR_AFTER = new RegExp(` [${DASH}] ${YEAR}$`);
+const STANDARD = new RegExp(`^(?:\\d{2}\\.\\d{3}|\\d{5}(?:\\.\\d{1,2})?)[${DASH}]${YEAR}$`);
 const PHONE_START = /^[+(078]/;
 const CUT = '\0';
 const PHONE = /\+?\d[\d\s().‐‑–-]{7,}\d/g;
@@ -222,14 +230,14 @@ function phoneIn(candidate: string): string {
     const row = phonesInRow(rest);
     return row.length > 1 && row.every((phone) => digitsIn(phone) >= 9 && phoneIn(phone)) ? row[0] : '';
   }
-  return digits >= 9 && digits <= 15 && !PERIOD_BEFORE.test(candidate) && !YEAR_AFTER.test(candidate) ? candidate : '';
+  return digits >= 9 && digits <= 15 && ![PERIOD_BEFORE, YEAR_AFTER, STANDARD].some((not) => not.test(candidate)) ? candidate : '';
 }
 
 const LINKEDIN_LABELLED = /linkedin[ \t]{0,5}[:|\-–]?[ \t]{0,5}\/?(in\/[\w%-]{3,})/i;
 const LINKEDIN = 'linkedin|линкедин';
 const TELEGRAM = 'telegram|телеграм|tg';
-const NETWORK = `${LINKEDIN}|${TELEGRAM}|skype|скайп|github|gitlab|facebook|фейсбук|fb|instagram|twitter|vk`;
-const NICK_LABELLED = new RegExp(`(?<![\\p{L}\\p{N}./-])(${NETWORK})(?: id)?[ \\t]{0,5}(:[ \\t]{0,5}\\n|[:|–—-]?)[ \\t]{0,5}(@?(?:live:)?[\\w.-]{3,64})(?![\\w/@:])`, 'giu');
+const NETWORK = `${LINKEDIN}|${TELEGRAM}|skype|скайп|discord|github|gitlab|facebook|фейсбук|fb|instagram|twitter|vk`;
+const NICK_LABELLED = new RegExp(`(?<![\\p{L}\\p{N}./-])(${NETWORK})(?: id)?[ \\t]{0,5}(:[ \\t]{0,5}\\n|[:|–—-]?)[ \\t]{0,5}(@?(?:live:)?[\\w.-]{3,64}(?:#\\d{4})?)(?![\\w/@:])`, 'giu');
 const NOT_NICK = /^(?:actions|ads|api|bots?|business|content|copilot|enterprise|learning|marketing|pages|premium|projects|recruiter|sales)$/i;
 const CONTACT_NEXT = new RegExp(`^[,/]?[ \\t]*(?:$|[${CUT}|·•;)]|https?:|www\\.|[\\w.+-]*@|\\+?[\\d(][\\d ().-]{7}|(?:${NETWORK}|e?-?mail|почта)(?!\\p{L}))`, 'iu');
 
@@ -276,24 +284,20 @@ export function findContacts(text: string): FoundContacts {
     phone = phoneIn(m[0].replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n'));
     if (phone) break;
   }
-  let name = '';
-  for (const raw of text.split(/\r?\n/).slice(0, 8)) {
-    const line = raw.trim();
-    if (!line) continue;
-    const words = line.split(/\s+/);
-    if (
-      words.length >= 2 &&
-      words.length <= 4 &&
-      line.length <= 50 &&
-      !/[\d@:|/]/.test(line) &&
-      words.every((w) => /^[A-ZА-ЯЁ][\p{L}'’.-]*$/u.test(w)) &&
-      !SECTION_WORDS.test(line)
-    ) {
-      name = line;
-      break;
-    }
-  }
+  const top = text.split(/\r?\n/).slice(0, 8).map((line) => line.trim().slice(0, 120).replace(NAME_LABEL, '').replace(NAME_TAIL, '')).filter((line) => line && !SECTION_WORDS.test(line));
+  const [first = '', second = ''] = top;
+  const heading = JOB_WORDS.test(first) ? [nameAtStart(first), first.split(JOB_WORDS).at(-1)?.trim() ?? '', nameAtStart(second)] : [nameAtStart(first)];
+  const name = [...heading, ...top.filter((line) => !JOB_WORDS.test(line))].find(isPersonName) ?? '';
   return { name, email, phone, linkedin, telegram };
+}
+
+const nameAtStart = (line: string) => line.split(AFTER_NAME)[0].split(JOB_WORDS)[0].trim();
+
+const PARTICLE = /^(?:van|von|der|den|de|da|di|del|la|le|bin|ibn|al)$/;
+
+function isPersonName(line: string): boolean {
+  const words = line.split(/\s+/);
+  return words.length >= 2 && words.length <= 5 && line.length <= 50 && words.every((w, i) => /^\p{Lu}[\p{L}'’.-]*$/u.test(w) || (i > 0 && PARTICLE.test(w)));
 }
 
 export function resumeLang(text: string): ResumeLang {
@@ -343,7 +347,7 @@ const MAX_CONTACTS = 20;
 const LINKEDIN_ALONE = /(?<=^[ \t]{0,20}|[^\p{L}\p{N}\s/.@_(-][ \t]{0,5}|\((?=\/?in\/[\w%]*[-\d]))\/?in\/(?!out)[\w%-]{3,}\/?(?=[ \t]{0,20}(?:$|[\0|·•,;)—–]|\.(?:\s|$)))/gimu;
 
 const PROFILE_LINK =
-  /(?:https?:\/\/)?(?<![\w-])(?:(?:[\w-]+\.)?(?:github|gitlab|facebook|fb|instagram|twitter|vk|t|telegram)\.(?:com|me)\/[^\s\0|·•,;()<>"»]+|[\w-]+\.github\.io(?:\/[\w./-]*)?|skype:[\w.:-]{3,}(?:\?\w+)?)/gi;
+  /(?:https?:\/\/)?(?<![\w-])(?:(?:[\w-]+\.)?(?:(?:github|gitlab|facebook|fb|instagram|twitter|x|vk|t|telegram|kaggle|leetcode)\.(?:com|me)|behance\.net|dribbble\.com|bitbucket\.org|linktr\.ee|career\.habr\.com|linkedin\.com\/pub|habr\.com(?:\/\w\w)?\/users|hh\.ru\/resume|stackoverflow\.com\/users|xing\.com\/profile|upwork\.com\/freelancers)\/[^\s\0|·•,;()<>"»]+|[\w-]+\.(?:github\.io|notion\.site)(?:\/[\w./-]*)?|skype:[\w.:-]{3,}(?:\?\w+)?)/gi;
 const HANDLE = /(?<![\p{L}\p{N}_.@])@[A-Za-z]\w*-[\w-]+(?![\w./-])/gu;
 
 const blank = (found: string) => found.replace(/[^\n]/g, CUT);
@@ -358,24 +362,34 @@ const sound = (word: string) =>
   SPELLINGS.reduce((out, [from, to]) => out.replace(from, to), word.normalize('NFC').toLowerCase().replace(/[а-яё]/g, (letter) => LATIN[CYRILLIC.indexOf(letter)]));
 
 const WORD = /\p{L}[\p{L}\p{M}'’-]*/gu;
+const SITE = /(?:https?:\/\/)?(?<![\w@.-])[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:\/[^\s\0|·•,;()<>"»]*)?(?![\w@-])/gi;
 const SPACED_WORD = /(?<!\p{L})\p{L}(?:\s+\p{L}(?!\p{L})){2,}/gu;
 
 function cutName(text: string, name = ''): string {
   const parts = (name.match(WORD) ?? []).map(sound);
   if (!parts.length) return text;
   const whole = [parts.join(''), parts.toReversed().join('')].map(sound);
-  let out = text.replace(SPACED_WORD, (found) => (whole.some((said) => sound(compact(found)).includes(said)) ? blank(found) : found));
-  const words = [...text.matchAll(WORD)].map((found) => ({ said: found[0], sound: sound(found[0]), at: found.index, end: found.index + found[0].length }));
+  const own = new Set(parts.filter((part) => part.length >= 3).flatMap((part) => [part, ...parts.filter((other) => other !== part).map((other) => other[0] + part)]));
+  const isOwn = (site: string) => {
+    const path = compact(site).replace(/^https?:\/\//, '');
+    return path.split(/[./_-]/).some((label) => own.has(sound(label))) || (whole[0].length >= 6 && whole.some((said) => sound(path.replace(/[./_-]/g, '')).includes(said)));
+  };
+  const noSites = text.replace(SITE, (found) => (isOwn(found) ? blank(found) : found));
+  let out = noSites.replace(SPACED_WORD, (found) => (whole.some((said) => sound(compact(found)).includes(said)) ? blank(found) : found));
+  const words = [...noSites.matchAll(WORD)].map((found) => ({ said: found[0], sound: sound(found[0]), at: found.index, end: found.index + found[0].length }));
   const near = (word: (typeof words)[number], part: string) =>
     word.sound === part || (/^\p{Lu}/u.test(word.said) && ((part.startsWith(word.sound) && (word.sound.length >= 3 || word.said.length === 1)) || (part.length >= 3 && word.sound.startsWith(part))));
   words.slice(1).forEach((next, i) => {
     const word = words[i];
-    if (!/^(?:[.,]?\s+|\.)$/.test(text.slice(word.end, next.at))) return;
+    if (!/^(?:[.,]?\s+|\.)$/.test(noSites.slice(word.end, next.at))) return;
     const isName = parts.some((a, k) => parts.some((b, n) => k !== n && near(word, a) && near(next, b) && (word.sound === a || next.sound === b)));
     if (isName) out = blankAt(out, word.at, next.end);
   });
   return out;
 }
+
+export const nameIsIn = (text: string, name: string): boolean =>
+  text.replace(/\S*[@./_]\S*/g, ' ').split('\n').some((line) => cutName(line, name) !== line);
 
 const cutNames = (text: string, sets: Partial<FoundContacts>[]) => sets.reduce((out, { name }) => cutName(out, name), text);
 
@@ -412,7 +426,7 @@ function hasName({ text, parts }: PageRow, names: string[]): boolean {
   return names.some((name) => words.includes(name));
 }
 
-export const nameIsText = (rows: PageRow[], name = '') => !name.trim() || rows.some((row) => hasName(row, nameWords(name))) || rows.some((row) => compact(row.text).includes(compact(name)));
+export const nameIsText = (rows: PageRow[], name = '') => !!name.trim() && rows.some((row) => hasName(row, nameWords(name)) || compact(row.text).includes(compact(name)));
 
 export function rowsWithContacts(rows: PageRow[], known: Partial<FoundContacts>[]): boolean[] {
   const cut = cutAll(rows.map(({ text }) => text).join('\n'), known).split('\n');
@@ -462,6 +476,7 @@ export function withoutContacts(text: string, known: (Partial<FoundContacts> | n
 
 export function resumeForModel({ profileText, resumeHeaders, resumeFile }: Pick<Settings, 'profileText' | 'resumeHeaders' | 'resumeFile'>, fallback: () => string = () => ''): ContactFree {
   const text = profileText.trim() || fallback();
-  const name = resumeFile ? '' : findContacts(text).name;
+  const named = resumeFile && (resumeHeaders.en?.name || resumeHeaders.ru?.name);
+  const name = named ? '' : findContacts(text).name;
   return withoutContacts(text, [resumeHeaders.en, resumeHeaders.ru, { name }]);
 }

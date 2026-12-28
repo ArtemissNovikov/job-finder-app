@@ -6,7 +6,7 @@ import * as repo from './repo.ts';
 import { EMPTY_HEADER, RESUME_LANGS } from '../shared/resume.ts';
 import type { ResumeLang } from '../shared/resume.ts';
 import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
-import { CONTACT_FIELDS, MAX_RESUME_CHARS, extractResume, findContacts, resumeLang, withoutContacts } from './resume-file.ts';
+import { CONTACT_FIELDS, MAX_RESUME_CHARS, extractResume, findContacts, nameIsIn, resumeLang, withoutContacts } from './resume-file.ts';
 import type { PdfLine, ResumeKind } from './resume-file.ts';
 import { ActionError } from './applications.ts';
 
@@ -104,8 +104,10 @@ export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: Resu
   };
   const settings = repo.getSettings(db);
   const before = settings.resumeHeaders[lang];
+  if (!clean.name) throw new ActionError('впишите имя — по нему приложение убирает его из текста, который читает Claude');
   const known = [clean, contacts, upload.found, settings.resumeHeaders.en, settings.resumeHeaders.ru].filter((set) => set !== null);
-  const { text } = withoutContacts(upload.text, known);
+  const guess = nameIsIn(upload.text, clean.name) ? '' : upload.found.name;
+  const { text } = withoutContacts(upload.text.replace(upload.found.name, ''), known.map((set) => (set === upload.found ? { ...set, name: guess } : set)));
   writeFileSync(upload.path, upload.bytes);
   const inFile = { ...upload.found, linkedin: shortLink(upload.found.linkedin) };
   const contactsManual = CONTACT_FIELDS.filter((k) => clean[k] && !same(clean[k], inFile[k]) && (!same(clean[k], before?.[k] ?? '') || settings.contactsManual.includes(k)));

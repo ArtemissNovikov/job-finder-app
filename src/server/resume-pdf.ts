@@ -84,15 +84,16 @@ export function resumeDir(db: Db): string {
   return repo.getSettings(db).resumeDir?.trim() || join(homedir(), 'Downloads');
 }
 
+export const powershellText = (value: string) => `'${value.replace(/['‘’‚‛]/g, '$&$&')}'`;
+
 function copyFileToClipboard(path: string): Promise<boolean> {
   if (process.platform !== 'win32' && process.platform !== 'darwin') return Promise.resolve(false);
   return new Promise((resolve) => {
-    const literal = `'${path.replace(/'/g, "''")}'`;
     const asPath = `"${path.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
     const child =
       process.platform === 'darwin'
         ? spawn('osascript', ['-e', `set the clipboard to (POSIX file ${asPath})`], { stdio: 'ignore' })
-        : spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Set-Clipboard -Path ${literal}`], { windowsHide: true, stdio: 'ignore' });
+        : spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Set-Clipboard -Path ${powershellText(path)}`], { windowsHide: true, stdio: 'ignore' });
     child.on('error', () => resolve(false));
     child.on('exit', (code) => resolve(code === 0));
   });

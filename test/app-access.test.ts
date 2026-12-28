@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { homedir, tmpdir } from 'node:os';
 import { migrate, openDb } from '../src/server/db.ts';
 import { ingest } from '../src/server/collector.ts';
-import { initLog } from '../src/server/log.ts';
+import { initLog, log } from '../src/server/log.ts';
 import * as repo from '../src/server/repo.ts';
 import * as resume from '../src/server/resume.ts';
 import { buildApp, isLocalHost, isLocalOrigin } from '../src/server/app.ts';
@@ -197,6 +198,26 @@ test('25 UC-14: вход в LinkedIn во время настройки обыч
   } finally {
     await app.close();
   }
+});
+
+test('NFR-35: PDF резюме не записался — в журнале нет ни имени из названия файла, ни папки пользователя', (t) => {
+  const { dir } = localApp();
+  const file = join(dir, 'app.log');
+  initLog(file);
+  t.after(() => initLog(join(dir, 'other.log')));
+  const path = join(homedir(), 'нет такой папки', 'Alex_Demin_Acme.pdf');
+  try {
+    writeFileSync(path, '');
+  } catch (error) {
+    log('warn', 'резюме: PDF не сохранён', error);
+  }
+  const at = join(homedir(), 'JobFinder');
+  const loud = Object.assign(new Error(`rename ${at}`), { dest: join(homedir(), 'CV', 'Alex_Demin.pdf'), stack: `Error: ${join(homedir(), 'CV', 'Alex_Demin.pdf')}\n  at ${pathToFileURL(at).href}/main.ts:1:1` });
+  for (const extra of [undefined, `cannot read ${at}`, { path: at }, at.replaceAll('\\', '/'), loud, at.toUpperCase(), tmpdir()]) log('info', `запуск, данные: ${at}`, extra);
+  const written = readFileSync(file, 'utf8');
+  assert.match(written, /PDF не сохранён .*ENOENT/);
+  const folder = basename(homedir()).toLowerCase();
+  assert.ok(folder.length > 2 && !written.includes('Demin') && !written.toLowerCase().includes(folder), written);
 });
 
 test('NFR-35: имя файла резюме не попадает в журнал — ни при отказе, ни при сбое', async (t) => {

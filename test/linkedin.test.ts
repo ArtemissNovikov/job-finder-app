@@ -8,7 +8,7 @@ import { Worker } from '../src/server/worker.ts';
 import * as repo from '../src/server/repo.ts';
 import { DEFAULT_ROLE, sanitizeRole } from '../src/shared/role.ts';
 import type { Role } from '../src/shared/role.ts';
-import { hintsFromHeader, parseAgo } from '../src/server/sources/linkedin-page.ts';
+import { hintsFromHeader, parseAgo, readJobInPage } from '../src/server/sources/linkedin-page.ts';
 import { PREFILTER_SCHEMA, extractPrefilterPrompt } from '../src/server/analysis/prefilter.ts';
 import type { Prefilter, PrefilterOutcome } from '../src/server/analysis/prefilter.ts';
 import type { Analyzer, AnalysisInput } from '../src/server/analysis/types.ts';
@@ -31,6 +31,14 @@ async function drain(worker: Worker, steps = 6) {
 
 // Роль — данные профиля (06 раздел 6b); в тестах — демо-роль макета.
 const ROLE: Role = { ...DEFAULT_ROLE, ...sanitizeRole(JSON.parse(readFileSync('prototype/profile/role.json', 'utf8'))) };
+
+test('NFR-35: знакомые человека на странице вакансии LinkedIn в описание не попадают', (t) => {
+  const lines = ['Business Analyst', 'Belgrade · 3 hours ago · 10 applicants', 'People you can reach out to', 'Anna Petrova worked at Lumen Pay with you', 'Show all', 'About the job', 'We need SQL and BPMN.', 'Meet the hiring team', 'Ivan Orlov'];
+  const page = globalThis as { document?: unknown };
+  page.document = { querySelector: () => ({ innerText: lines.join('\n') }) };
+  t.after(() => delete page.document);
+  assert.deepEqual(readJobInPage(), { description: 'We need SQL and BPMN.', header: lines.slice(0, 2) });
+});
 
 test('LinkedIn: дата из «N days ago» и подсказки из верха страницы', () => {
   const now = Date.parse('2026-11-06T12:00:00Z');

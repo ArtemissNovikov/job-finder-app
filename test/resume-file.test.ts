@@ -85,6 +85,14 @@ test('ON-04: контакты находятся без модели — поч�
   const { email, linkedin, telegram } = findContacts('LinkedIn: demo-alex\nTelegram: demo_alex\nMail: alex.demo [at] example [dot] com');
   assert.deepEqual([email, linkedin, telegram], ['alex.demo@example.com', 'linkedin.com/in/demo-alex', '@demo_alex'], 'в форму — обычным написанием');
   assert.equal(findContacts('LinkedIn: in/demo-alex').linkedin, 'linkedin.com/in/demo-alex');
+  for (const [line, name] of [
+    ['Alex Demin — Senior Business Analyst', 'Alex Demin'], ['Alex Demin | Business Analyst', 'Alex Demin'], ['Alex Demin, PMP', 'Alex Demin'], ['Alex Demin (he/him)', 'Alex Demin'],
+    ['Резюме: Алексей Демин', 'Алексей Демин'], ['Алексей Демин, 34 года', 'Алексей Демин'], ['Alex Demin Senior Business Analyst', 'Alex Demin'], ['Senior Business Analyst\nAlex Demin', 'Alex Demin'],
+    ['Alex Demin — Senior Business Analyst\nYerevan, Armenia\nProfessional Summary', 'Alex Demin'], ['Alex Demin | Business Analyst\nYerevan\nWork Experience', 'Alex Demin'], ['Alex Demin, PMP\nNovi Sad\nKey Skills', 'Alex Demin'],
+    ['Алексей Демин — бизнес-аналитик\nЕреван\nКлючевые Навыки', 'Алексей Демин'], ['Alex Demin — Business Analyst\nLumen Pay', 'Alex Demin'], ['Senior Business Analyst\nAlex Demin, CBAP', 'Alex Demin'],
+    ['Đorđe Petrović\nNovi Sad', 'Đorđe Petrović'], ['Łukasz Nowak', 'Łukasz Nowak'], ['Євген Коваленко', 'Євген Коваленко'], ['Anna van der Berg', 'Anna van der Berg'],
+    ['Professional Summary\nWork Experience\nОбо Мне', ''], ['Business Analyst — Fintech', ''], ['Системный аналитик, Senior', ''], ['demin alex\nLumen Pay, SQL', ''],
+  ]) assert.equal(findContacts(`${line}\nОпыт: 2019 — 2023, Lumen Pay`).name, name, line);
   assert.equal(resumeLang(ru), 'ru');
   assert.equal(resumeLang(RESUME), 'en');
 });
@@ -165,9 +173,10 @@ test('NFR-35: контакт вырезается и там, где его на�
     'Credential 1234 5678 9012 3456', 'Growth 10 20 30 40 50 60 70 80 90', 'User base: 2022 - 15 000 users, 2023 - 40 000 users', '01.2019 - 03.2021 120 500 000 AMD', '05.2019 - 08.21 Lumen Pay',
     '2019-2020 2020-2021 2021-2022 2022-2023', '01.02.2019 31.12.2020 1234', 'In 2021 2 000 000 clients',
     'Обслуживал 15 000 — 20 000 клиентов', 'бюджет 100 000 — 150 000 AMD', 'Команда 12\n2019 — 2021 Lumen Pay', 'ГОСТ 34.602 — 2020', 'Cash flow (in/export), traffic (in/egress)',
-    'ГОСТ 34.602 - 2020', 'Angular (@angular/core)', 'GitHub, Node.js, React', 'GitHub: code review', 'GitHub: Actions', 'GitHub Copilot, GitLab CI/CD', 'LinkedIn: content, ads', 'Telegram: bot development', 'Skype:\nExperience', 'Счёт 40817 810 0 9991 0004312',
+    'ГОСТ 34.602 - 2020', 'ТЗ по ГОСТ 34.602-2020, тесты', 'ГОСТ Р 57580.1-2017', 'ГОСТ Р 56939-2016', 'ГОСТ Р ИСО/МЭК 12207-2010', 'Статья: habr.com/ru/articles/123', 'Angular (@angular/core)', 'GitHub, Node.js, React', 'GitHub: code review', 'GitHub: Actions', 'GitHub Copilot, GitLab CI/CD', 'LinkedIn: content, ads', 'Telegram: bot development', 'Skype:\nExperience', 'Счёт 40817 810 0 9991 0004312',
   ]) assert.equal(left(kept), kept);
   assert.equal(left(`+374 55 123 456${' '.repeat(90)}2019 Lumen Pay`).trim(), '2019 Lumen Pay', 'между телефоном и годом — отступ пробелами');
+  for (const phone of ['415 555-2010', '(055) 12-2010-3', '055 123-2010', '12345-201055']) assert.equal(left(phone).replace(/[()\s]/g, ''), '', phone);
   assert.equal(left('+374 55 123 456 (12.05.1990)'), '(12.05.1990)');
   assert.equal(left('habr.com/users/demo-alex'), 'habr.com/users/', 'тот же ник на другом сайте');
 });

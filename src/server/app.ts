@@ -670,6 +670,7 @@ export function buildApp(deps: AppDeps) {
   app.put('/api/sources/hirify/key', async (request, reply) => {
     const key = text(bodyOf(request).key).trim();
     if (!key) return reply.code(400).send({ error: 'пустой ключ' });
+    if (!/^[!-~]+$/.test(key)) return reply.code(400).send({ error: 'в ключе лишние знаки — скопируйте его из hirify ещё раз' });
     try {
       await checkKey(key);
     } catch (error) {

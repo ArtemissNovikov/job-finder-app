@@ -28,8 +28,18 @@ function seconds(value: string): number {
     .reduce((sum, part) => sum * 60 + part, 0);
 }
 
+const PARTICLE = '(?:van|von|der|den|de|da|di|del|la|le|bin|ibn|al)';
+const FAMILY_FIRST = new RegExp(`^(?:${PARTICLE} ){0,2}\\p{Lu}[\\p{L}'’-]+(?: \\p{Lu}[\\p{L}'’-]+)?, \\p{Lu}[\\p{L}'’.-]*(?: \\p{Lu}[\\p{L}'’.-]*)?$`, 'u');
+const FULL_NAME = `\\p{Lu}[\\p{L}'’.-]*(?: (?:${PARTICLE} )*\\p{Lu}[\\p{L}'’.-]*){1,3}`;
+const WITH_COMPANY = new RegExp(`^${FULL_NAME}(?: ?[(/|[]| [-–—] |, (?=\\p{Ll})).{1,60}$`, 'u');
+
+const CLAUSE = /\s(?:это|этот|эта|эти|где|когда|котор\p{L}+|что|чтобы|как|мы|он|она|они|у нас|был[аио]?|is|was|are|were|where|when|which|that|we|they|it)(?!\p{L})/u;
+
 function isName(value: string): boolean {
-  const s = value.trim();
+  const label = value.trim();
+  if (CLAUSE.test(label)) return false;
+  const s = /^\p{Lu}/u.test(label) ? label.replace(/\s+[(/|[].*$/, '') : label;
+  if (FAMILY_FIRST.test(s) || WITH_COMPANY.test(label)) return true;
   if (!s || s.length > 40) return false;
   if (/[?!,;"«»/\\]/.test(s) || /^\d/.test(s) || /^https?$/i.test(s)) return false;
   return s.split(/\s+/).length <= 4;
@@ -115,11 +125,18 @@ const LINE_HEAD = new RegExp(`^(.+?)\\s*[-–—|,]?\\s+\\[?${TIME}\\]?$`);
 const LINE_TIME_ONLY = new RegExp(`^\\[?${TIME}\\]?$`);
 const LINE_NAME = /^(.+?):\s+(.+)$/;
 const LINE_NAME_ONLY = /^(.+?):$/;
+const ATTENDEES = /^(?:participants|attendees|invitees|speakers|invited|guests|участники|участвовали|присутствовали|присутствующие|приглаш[её]нные|приглашены)(?: [\p{L} ]{1,20})?\s*(?:\(\d+\)\s*)?(?::|$)/iu;
+const ATTENDEE = new RegExp(`^[-•*\\d.) ]*(?:${FULL_NAME}(?:[,;(<[|/ ].{0,120})?|\\p{Lu}[\\p{L}'’.-]*(?:[,;(<].{0,120})?)$`, 'u');
+const SENTENCE = /^\S+, \p{Ll}\S*(?: \S+){4}/u;
+const MAX_ROSTER = 40;
+const LONG_LINE_WORDS = 12;
 
 function fromLines(text: string): Raw[] {
   const out: Raw[] = [];
   let pendingTime: number | null = null;
   let blank = true;
+  let roster = 0;
+  let heading = true;
   const known = new Set<string>();
   const open = (speaker: string | null, t: number | null, body: string) => {
     const turn: Raw = { speaker: speaker ? cleanName(speaker) : null, marked: t !== null, t: t ?? pendingTime, text: body.trim() };
@@ -131,15 +148,26 @@ function fromLines(text: string): Raw[] {
     const line = raw.trim();
     if (!line) {
       blank = true;
+      if (roster > 1) roster = 0;
       continue;
     }
+    if (line.split(/\s+/).length > LONG_LINE_WORDS && !ATTENDEES.test(line)) heading = false;
+    if (heading && !known.size && ATTENDEES.test(line)) {
+      roster = line.endsWith(':') || !line.includes(':') ? 1 : 2;
+      continue;
+    }
+    if (roster && roster < MAX_ROSTER && !line.includes(':') && ATTENDEE.test(line) && !SENTENCE.test(line)) {
+      roster++;
+      continue;
+    }
+    roster = 0;
     const current = out.at(-1);
     let m: RegExpExecArray | null;
     if ((m = LINE_TIME_ONLY.exec(line))) pendingTime = seconds(m[1]);
     else if ((m = LINE_TIME_NAME.exec(line)) && isName(m[2])) open(m[2], seconds(m[1]), m[3]);
     else if ((m = LINE_NAME_TIME.exec(line)) && isName(m[1])) open(m[1], seconds(m[2]), m[3]);
     else if ((m = LINE_HEAD.exec(line)) && isName(m[1]) && (blank || known.has(cleanName(m[1])))) open(m[1], seconds(m[2]), '');
-    else if ((m = LINE_NAME.exec(line)) && isName(m[1])) open(m[1], null, m[2]);
+    else if (!(current?.marked && !current.text) && (m = LINE_NAME.exec(line)) && isName(m[1])) open(m[1], null, m[2]);
     else if ((m = LINE_NAME_ONLY.exec(line)) && isName(m[1]) && blank) open(m[1], null, '');
     else if (current && (current.speaker !== null || !blank)) current.text = `${current.text} ${line}`.trim();
     else open(null, null, line);
@@ -203,7 +231,7 @@ export function parseTranscript(input: string): Parsed {
   let merged: Omit<Raw, 'marked'>[] = [];
   if (diarized) {
     let speaker: string | null = null;
-    for (const r of raw) {
+    for (const r of raw.slice(raw.findIndex((turn) => turn.speaker))) {
       speaker = r.speaker ?? speaker;
       const prev = merged.at(-1);
       if (prev && prev.speaker === speaker) prev.text = `${prev.text} ${r.text}`;

@@ -75,7 +75,7 @@ const PAGE_LINES = [...RESUME_PAGE.contacts, ...RESUME_PAGE.open];
 /** Строки страницы pdfOf, которые на картинке видны целиком — точка в точку как на странице, где контактов нет вовсе. */
 async function untouched(png: Buffer): Promise<string[]> {
   const { createCanvas, loadImage } = await import('@napi-rs/canvas');
-  const clean = await maskedFirstPage(pdfOf(PAGE_LINES.map((line) => (RESUME_PAGE.open.includes(line) ? line : ''))), []);
+  const clean = await maskedFirstPage(pdfOf(PAGE_LINES.map((line) => ([...RESUME_PAGE.open, 'Alex Demin'].includes(line) ? line : ''))), [{ name: 'Alex Demin' }]);
   assert.ok(clean);
   const strips = async (picture: Buffer) => {
     const image = await loadImage(picture);
@@ -95,6 +95,10 @@ test('ON-08, NFR-35: первая страница PDF — картинкой; �
   assert.ok(Math.abs(page.scale - 794 / 595) < 0.01, 'ширина картинки — как лист приложения');
   assert.deepEqual(await readable(page.png, PAGE_LINES), RESUME_PAGE.open);
   assert.deepEqual(await untouched(page.png), RESUME_PAGE.open);
+});
+
+test('NFR-35: имя неизвестно — закрашивать нечего, картинка не отправляется', async () => {
+  assert.equal(await maskedFirstPage(pdfOf(['Alex Demin', 'alex.demo@example.com', 'EXPERIENCE']), [{ name: ' ', email: 'alex.demo@example.com' }]), null);
 });
 
 test('NFR-35: на странице повёрнутый текст — закрасить его нельзя, картинка не отправляется', async () => {
@@ -179,7 +183,7 @@ test('ON-08: оформление из резюме — картинка ухо�
         return { kind: 'ok', stdout: JSON.stringify({ structured_output: { style: { ...STYLE_PRESETS.modern, fontSize: 99, nameColor: 'синий' }, notes: 'Две колонки: слева навыки.' } }) };
       },
     },
-    { path, fileName: 'cv.pdf', contacts: [{ email: 'alex.demo@example.com' }] },
+    { path, fileName: 'cv.pdf', contacts: [{ name: '', email: 'alex.demo@example.com' }, { name: 'Alex Demin' }] },
   );
   assert.equal(sent!.images?.length, 1);
   assert.equal(sent!.images[0].mediaType, 'image/png');
