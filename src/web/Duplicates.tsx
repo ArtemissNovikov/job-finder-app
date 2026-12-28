@@ -1,10 +1,9 @@
-import type { DuplicateRow } from '../shared/types.ts';
 import { api } from './api.ts';
-import { useList } from './common.tsx';
+import { useLoaded } from './common.tsx';
 
 export function Duplicates({ version }: { version: string }) {
-  const rows = useList<DuplicateRow>(api.duplicates, version);
-  if (!rows) return null;
+  const { data: rows, failed } = useLoaded('Дубли', api.duplicates, version);
+  if (failed || !rows) return failed;
   if (rows.length === 0) return <p className="empty">Дублей нет.</p>;
   return (
     <table>

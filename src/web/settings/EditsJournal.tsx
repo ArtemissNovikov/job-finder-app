@@ -1,13 +1,12 @@
 import { useState } from 'react';
-import type { EditRow } from '../../shared/types.ts';
 import { api } from '../api.ts';
-import { useList } from '../common.tsx';
+import { useLoaded } from '../common.tsx';
 import { Applied } from '../Proposals.tsx';
 
 export function EditsJournal({ version, onChanged }: { version: string; onChanged: () => void }) {
-  const edits = useList<EditRow>(api.edits, version);
+  const { data: edits, failed } = useLoaded('Журнал правок', api.edits, version);
   const [error, setError] = useState<string | null>(null);
-  if (!edits) return null;
+  if (!edits) return failed && <div className="settings">{failed}</div>;
   const undo = async (id: number) => {
     setError(null);
     try {
@@ -21,6 +20,7 @@ export function EditsJournal({ version, onChanged }: { version: string; onChange
     <div className="settings">
       <h2>Журнал правок</h2>
       <div className="wide">
+        {failed}
         {edits.length === 0 ? (
           <p className="muted">Агент пока ничего не менял.</p>
         ) : (

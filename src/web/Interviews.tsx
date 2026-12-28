@@ -9,6 +9,7 @@ import { countOf } from '../shared/text.ts';
 import { oneOf } from '../shared/read.ts';
 import { api } from './api.ts';
 import { CalendarActions, when } from './Calendar.tsx';
+import { useLoaded } from './common.tsx';
 
 const MAX_FILE = 3 * 1024 * 1024;
 
@@ -57,15 +58,18 @@ function TranscriptInput({ label, busy, onText }: { label: string; busy: boolean
   );
 }
 
+const NO_REVIEW = { state: 'none', message: null, fileName: null, diarized: false, speakers: [], me: null, hasAnalysis: false, questions: 0, weak: 0 } as const;
+type RowReview = ReviewBrief | typeof NO_REVIEW;
+
 interface RowProps {
   interview: Interview;
-  brief: ReviewBrief | undefined;
+  /** null — разборы ещё не загрузились: «транскрипта нет» было бы неправдой. */
+  brief: RowReview | null;
   tz: string;
   onChanged: () => void;
   onOpenReview: (interviewId: number) => void;
 }
 
-const NO_REVIEW = { state: 'none', message: null, fileName: null, diarized: false, speakers: [], me: null, hasAnalysis: false, questions: 0, weak: 0 } as const;
 
 function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps) {
   const [busy, setBusy] = useState(false);
@@ -73,7 +77,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
   const [over, setOver] = useState(false);
   const [replace, setReplace] = useState(false);
   const review = brief ?? NO_REVIEW;
-  const { state } = review;
+  const state = brief ? review.state : null;
 
   const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
@@ -93,7 +97,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
     e.preventDefault();
     setOver(false);
     const file = e.dataTransfer.files[0];
-    if (!file || state === 'running') return;
+    if (!file || !state || state === 'running') return;
     void run(async () => {
       const read = await readFile(file);
       await api.uploadTranscript(i.id, read.fileName, read.text);
@@ -104,7 +108,7 @@ function PastRow({ interview: i, brief, tz, onChanged, onOpenReview }: RowProps)
   return (
     <div
       className={`interview-box past ${i.stage}${over ? ' over' : ''}`}
-      data-review={state}
+      data-review={state ?? 'unknown'}
       onDragOver={(e) => (e.preventDefault(), setOver(true))}
       onDragLeave={() => setOver(false)}
       onDrop={drop}
@@ -333,27 +337,21 @@ interface CardInterviewsProps {
 }
 
 export function CardInterviews({ card, settings, version, onChanged, onOpenReview }: CardInterviewsProps) {
-  const [briefs, setBriefs] = useState<ReviewBrief[]>([]);
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const vacancyId = card.row.id;
-  // Ответ по прежнему отклику может прийти позже ответа по новому.
-  const shown = useRef(vacancyId);
-  shown.current = vacancyId;
-  const load = () => api.reviews(vacancyId).then((list) => shown.current === vacancyId && setBriefs(list), () => undefined);
-  useEffect(() => {
-    void load();
-  }, [vacancyId, version, card.interviews.length]);
+  const { data: briefs, failed, reload } = useLoaded('Разборы интервью', () => api.reviews(vacancyId), `${vacancyId}-${version}-${card.interviews.length}`);
   useEffect(() => setProblem(null), [vacancyId]);
 
   const now = Date.now();
   const list = [...card.interviews].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
-  const changed = () => (load(), onChanged());
+  const changed = () => (reload(), onChanged());
   return (
     <section className="card-interviews">
       {list.length > 0 && <h3>Интервью</h3>}
+      {list.length > 0 && failed}
       {list.map((i) => {
-        if (Date.parse(i.startsAt) <= now) return <PastRow key={i.id} interview={i} brief={briefs.find((b) => b.interviewId === i.id)} tz={settings.timeZone} onChanged={changed} onOpenReview={onOpenReview} />;
+        if (Date.parse(i.startsAt) <= now) return <PastRow key={i.id} interview={i} brief={briefs && (briefs.find((b) => b.interviewId === i.id) ?? NO_REVIEW)} tz={settings.timeZone} onChanged={changed} onOpenReview={onOpenReview} />;
         const w = when(i, settings.timeZone);
         return (
           <div key={i.id} className={`interview-box ${i.stage}`}>

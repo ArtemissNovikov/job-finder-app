@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { VERDICTS, VERDICT_LABEL, companyLabel, refusalKind } from '../shared/types.ts';
 import type { VacancyRow } from '../shared/types.ts';
 import { api } from './api.ts';
-import { RowTask, SortHeader, VerdictBadge, daysAgo, isUnseen, mainReason, notes, rowStripe, sortRows, sourceGroup, sourceLabel, useList, useSort } from './common.tsx';
+import { RowTask, SortHeader, VerdictBadge, daysAgo, isUnseen, mainReason, notes, rowStripe, sortRows, sourceGroup, sourceLabel, useLoaded, useSort } from './common.tsx';
 import type { SortColumn, SortDir, SortState, ToastData } from './common.tsx';
 
 interface ListProps {
@@ -26,7 +26,7 @@ const INBOX_SORT = {
 type InboxSort = keyof typeof INBOX_SORT;
 
 export function VacancyList({ list, version, sources, selectedId, narrow, onOpen, onRows, onToast, onChanged, onDisagree }: ListProps) {
-  const loaded = useList(() => api.vacancies(list), `${list}-${version}`);
+  const { data: loaded, failed } = useLoaded(list === 'inbox' ? 'Входящие' : 'Отсеянные', () => api.vacancies(list), `${list}-${version}`);
   const [sort, toggleSort] = useSort<InboxSort>(`jf-sort-${list}`, INBOX_SORT);
   const [source, setSource] = useState('all');
   const groups = useMemo(() => [...new Set(sources.map(sourceGroup))], [sources]);
@@ -40,7 +40,7 @@ export function VacancyList({ list, version, sources, selectedId, narrow, onOpen
   useEffect(() => {
     if (ordered) onRows(ordered);
   }, [ordered]);
-  if (!rows || !loaded) return null;
+  if (!rows || !loaded) return failed;
 
   const markSeen = async (ids: number[], text: string) => {
     await api.rejectedSeen(ids);
@@ -67,10 +67,16 @@ export function VacancyList({ list, version, sources, selectedId, narrow, onOpen
       ))}
     </div>
   );
+  const head = (
+    <>
+      {failed}
+      {filter}
+    </>
+  );
   if (rows.length === 0) {
     return (
       <>
-        {filter}
+        {head}
         <p className="empty">{list === 'inbox' ? 'Входящие разобраны.' : 'Отсеянных нет.'}</p>
       </>
     );
@@ -78,7 +84,7 @@ export function VacancyList({ list, version, sources, selectedId, narrow, onOpen
   if (list === 'rejected') {
     return (
       <>
-        {filter}
+        {head}
         {rejectedGroups(rows).map(([title, group]) => {
           const unseen = group.filter(isUnseen);
           return (
@@ -107,7 +113,7 @@ export function VacancyList({ list, version, sources, selectedId, narrow, onOpen
   }
   return (
     <>
-      {filter}
+      {head}
       <VacancyTable rows={rows} sort={sort} onSort={toggleSort} selectedId={selectedId} narrow={narrow} onOpen={onOpen} />
     </>
   );

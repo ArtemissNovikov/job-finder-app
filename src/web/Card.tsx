@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
   ApplyWarning,
-  CompanyPeople,
   ContactCandidate,
   ContactType,
   MessageFormat,
@@ -31,7 +30,7 @@ import { api } from './api.ts';
 import { highlight } from './highlight.ts';
 import { linkedinSearchLinks } from './linkedin.ts';
 import type { ToastData } from './common.tsx';
-import { StatusBadge, VerdictBadge, formatTime, keysOf, SECOND_CLICK_MS, levelToAssessment, sourceLabel, statusSet, useBack, useFailure, useOnce } from './common.tsx';
+import { StatusBadge, VerdictBadge, formatTime, keysOf, SECOND_CLICK_MS, levelToAssessment, sourceLabel, statusSet, useFailure, useLoaded, useOnce } from './common.tsx';
 import { useMessageEdit } from './drafts.ts';
 import { CardInterviews, InterviewReview } from './Interviews.tsx';
 import { ResumeBlock } from './Resume.tsx';
@@ -285,19 +284,23 @@ function guessContactType(value: string): ContactType {
   return 'other';
 }
 
-function useApplyCheck(id: number, contacts: ContactInput[], known: ApplyWarning[]): ApplyWarning[] {
+function useApplyCheck(id: number, contacts: ContactInput[], known: ApplyWarning[]) {
   const [warnings, setWarnings] = useState(known);
+  const [unchecked, setUnchecked] = useState<string | null>(null);
   useEffect(() => {
     let latest = true;
     const timer = setTimeout(() => {
-      api.applyCheck(id, contacts).then((next) => latest && setWarnings(next), () => undefined);
+      api.applyCheck(id, contacts).then(
+        (next) => latest && (setWarnings(next), setUnchecked(null)),
+        (e: unknown) => latest && setUnchecked(`Не проверено, писали ли вы этому контакту и в эту компанию раньше: ${e instanceof Error ? e.message : String(e)}`),
+      );
     }, 400);
     return () => {
       latest = false;
       clearTimeout(timer);
     };
   }, [contacts, id]);
-  return warnings;
+  return { warnings, unchecked };
 }
 
 function ApplyFlow(props: {
@@ -322,7 +325,7 @@ function ApplyFlow(props: {
       return [...filled, ...fresh];
     });
   }, [props.picked]);
-  const warnings = useApplyCheck(card.row.id, contacts, card.warnings);
+  const { warnings, unchecked } = useApplyCheck(card.row.id, contacts, card.warnings);
   const [busy, setBusy] = useState(false);
   const { error, setError, fail } = useFailure(`Отклик не отмечен: «${card.row.title}»`);
 
@@ -355,6 +358,7 @@ function ApplyFlow(props: {
               ⚠ {w.text}
             </p>
           ))}
+          {unchecked && <p className="warn-text small">{unchecked}</p>}
         </li>
       </ol>
       {error && <p className="warn-text">{error}</p>}
@@ -414,15 +418,12 @@ function messageSummary(card: VacancyCard): string {
 
 function People(props: { card: VacancyCard; applied: boolean; managerQueries: string[]; onPick: (contact: ContactInput) => void }) {
   const { card } = props;
-  const [people, setPeople] = useState<CompanyPeople | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const { error, setError, fail } = useFailure(`Поиск контактов: «${card.row.title}»`);
   const company = contactCompany(card);
 
   const searching = busy || card.row.working.includes('contacts');
-  const load = () => api.people(card.row.id).then(setPeople, () => setPeople((now) => now ?? null));
-  useEffect(() => void load(), [card.row.id, card.row.working.includes('contacts')]);
-  useBack(load);
+  const { data: people, setData: setPeople, failed } = useLoaded('Кому написать', () => api.people(card.row.id), `${card.row.id}-${card.row.working.includes('contacts')}`);
 
   const search = async () => {
     setBusy(true);
@@ -454,7 +455,8 @@ function People(props: { card: VacancyCard; applied: boolean; managerQueries: st
           <span className="muted small">Компания неизвестна — искать некого</span>
         )}
       </div>
-      {!people && company && !searching && (
+      {failed}
+      {!people && !failed && company && !searching && (
         <p className="muted small">
           Агент поищет рекрутеров и тех, кто нанимает на эту позицию в {company}: LinkedIn, рабочая почта. Поиск дорогой — только по кнопке;
           найденные сохранятся для всех вакансий компании.
@@ -751,7 +753,8 @@ function YourApplication({ card, onReload, onChanged, onDone, onChat }: { card: 
   const [adding, setAdding] = useState(false);
   const [contact, setContact] = useState<ContactInput>({ type: 'telegram', value: '', name: '' });
   const written = useMemo(() => [contact], [contact]);
-  const repeated = useApplyCheck(row.id, written, []).filter((w) => w.kind === 'contact');
+  const { warnings, unchecked } = useApplyCheck(row.id, written, []);
+  const repeated = warnings.filter((w) => w.kind === 'contact');
   const { error, setError, fail } = useFailure(`Контакт не добавлен: «${row.title}»`);
   const [saving, once] = useOnce();
   const days = row.lastContactAt ? daysSince(row.lastContactAt) : null;
@@ -806,6 +809,7 @@ function YourApplication({ card, onReload, onChanged, onDone, onChat }: { card: 
               ⚠ {w.text}
             </p>
           ))}
+          {unchecked && <p className="warn-text small">{unchecked}</p>}
           <div className="row-gap">
             <button
               className="primary"

@@ -3,7 +3,7 @@ import type { ApplicationRow, VacancyStatus } from '../shared/types.ts';
 import { AFTER_APPLY_STATUSES, CONTACT_TYPE_LABEL, STATUS_LABEL, companyLabel } from '../shared/types.ts';
 import { oneOf } from '../shared/read.ts';
 import { api } from './api.ts';
-import { RowTask, SortHeader, formatTime, keysOf, rowStripe, sortRows, statusSet, useList, useSort } from './common.tsx';
+import { RowTask, SortHeader, formatTime, keysOf, rowStripe, sortRows, statusSet, useLoaded, useSort } from './common.tsx';
 import type { SortColumn, ToastData } from './common.tsx';
 
 type Filter = 'active' | 'finished' | 'skipped';
@@ -32,7 +32,7 @@ export function Applications(props: {
   const [filter, setFilter] = useState<Filter>('active');
   const [query, setQuery] = useState('');
   const [reload, setReload] = useState(0);
-  const loaded = useList(() => api.applications(filter, query), `${filter}-${query}-${props.version}-${reload}`);
+  const { data: loaded, failed } = useLoaded('Мои отклики', () => api.applications(filter, query), `${filter}-${query}-${props.version}-${reload}`);
   const [sort, toggleSort] = useSort<keyof typeof SORT>('jf-sort-applications', SORT);
   const rows = useMemo(() => (loaded ? sortRows(loaded, sort, SORT) : null), [loaded, sort]);
   useEffect(() => {
@@ -56,6 +56,7 @@ export function Applications(props: {
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
+      {failed}
       {rows && rows.length === 0 && (
         <p className="empty">{query ? 'Ничего не найдено.' : filter === 'active' ? 'Активных откликов нет.' : 'Пусто.'}</p>
       )}

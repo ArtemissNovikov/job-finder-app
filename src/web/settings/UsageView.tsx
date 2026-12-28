@@ -1,7 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { UsageSummary } from '../../shared/types.ts';
 import { api } from '../api.ts';
-import { useBack } from '../common.tsx';
+import { useLoaded } from '../common.tsx';
 
 const KIND_LABEL: Record<string, string> = {
   analysis: 'Анализ вакансий',
@@ -15,15 +13,13 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 export function UsageView() {
-  const [data, setData] = useState<UsageSummary[] | null>(null);
-  const load = () => api.usage().then(setData, () => undefined);
-  useEffect(() => void load(), []);
-  useBack(load);
-  if (!data) return null;
+  const { data, failed } = useLoaded('Расход Claude', api.usage, 0);
+  if (!data) return failed && <div className="settings">{failed}</div>;
   const tokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)} тыс.` : String(n));
   return (
     <div className="settings">
       <h2>Расход Claude</h2>
+      {failed}
       <p className="wide muted small">
         Стоимость — расчётная по ценам API: по подписке деньги не списываются, но она показывает, сколько лимита съел вызов.
       </p>

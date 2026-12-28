@@ -1,4 +1,4 @@
-import { Component, useEffect, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Reason, TaskKind, VacancyRow, VacancyStatus, Verdict } from '../shared/types.ts';
 import { STATUS_LABEL, VERDICT_LABEL } from '../shared/types.ts';
@@ -124,16 +124,31 @@ export function daysAgo(iso: string | null): string {
   return `${days} дн. назад`;
 }
 
-export function useList<T>(load: () => Promise<T[]>, version: string): T[] | null {
-  const [rows, setRows] = useState<T[] | null>(null);
+export function useLoaded<T>(what: string, load: () => Promise<T>, version: string | number) {
+  const [data, setData] = useState<T | null>(null);
+  const [why, setWhy] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     let alive = true;
-    load().then((data) => alive && setRows(data), () => undefined);
+    load().then(
+      (next) => alive && (setData(next), setWhy(null)),
+      (e: unknown) => alive && setWhy(e instanceof Error ? e.message : String(e)),
+    );
     return () => {
       alive = false;
     };
-  }, [version]);
-  return rows;
+  }, [version, again]);
+  const reload = useCallback(() => setAgain((n) => n + 1), []);
+  useBack(reload);
+  const failed = why !== null && (
+    <p className="warn-text load-failed">
+      Не загрузилось — «{what}»: {why}.{data !== null && ' Ниже — прежние данные.'}{' '}
+      <button className="link" onClick={reload}>
+        Повторить
+      </button>
+    </p>
+  );
+  return { data, setData, failed, reload };
 }
 
 export const SECOND_CLICK_MS = 600;

@@ -1,20 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { TitleDroppedRow } from '../shared/types.ts';
 import { api } from './api.ts';
-import { sourceLabel } from './common.tsx';
+import { sourceLabel, useLoaded } from './common.tsx';
 import type { ToastData } from './common.tsx';
 
 export function TitleDropped({ version, onToast, onAgent }: { version: string; onToast: (toast: ToastData) => void; onAgent: (text: string) => void }) {
-  const [rows, setRows] = useState<TitleDroppedRow[] | null>(null);
   const [suggest, setSuggest] = useState<TitleDroppedRow | null>(null);
-  const load = useCallback(() => api.titleDropped().then(setRows, () => setRows([])), []);
-  useEffect(() => {
-    void load();
-  }, [version, load]);
-  if (!rows || (rows.length === 0 && !suggest)) return null;
+  const { data: rows, failed, reload } = useLoaded('Отсеянные по названию', api.titleDropped, version);
+  if (failed || !rows) return failed;
+  if (rows.length === 0 && !suggest) return null;
   const restore = async (row: TitleDroppedRow) => {
     await api.restoreTitleDropped(row.sourceId, row.externalId);
-    await load();
+    reload();
     onToast({ text: `Будет прочитана при следующей проверке: ${row.title}` });
     setSuggest(row.decision === 'drop_role' ? row : null);
   };
