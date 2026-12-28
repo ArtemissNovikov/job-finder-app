@@ -208,6 +208,20 @@ test('08 UI-01: огонёк задачи — «идёт» в памяти, «г
   assert.equal(row().ready, null);
 });
 
+test('08 S-10: перепроверка сорвалась после трёх ошибок — «Перепроверить» ставит вакансию в очередь снова', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'ok');
+  for (let again = 0; again < 2; again++) {
+    assert.deepEqual(app.recheck(db, [id]), [id]);
+    for (let i = 0; i < 3; i++) {
+      const [job] = repo.claimJobs(db, 1);
+      assert.equal(job?.vacancyId, id, `круг ${again + 1}, попытка ${i + 1}`);
+      repo.failJob(db, job, 'сбой', 0);
+    }
+    assert.equal(repo.isQueued(db, id), false);
+  }
+});
+
 test('08 ST-01: перепроверка не трогает статус, который соискатель поставил, пока вакансия ждала разбора', () => {
   const db = freshDb();
   const skipped = analyzed(db, 1, 'ok');

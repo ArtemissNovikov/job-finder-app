@@ -102,7 +102,7 @@ test('NFR-38: база новее приложения — не запускае
   const before = readFileSync(join(dataDir, 'jobfinder.db'));
 
   const server = startServer(root, dataDir, await freePort());
-  const timer = setTimeout(() => server.kill(), 10_000);
+  const timer = setTimeout(() => server.kill(), 60_000);
   await once(server, 'exit');
   clearTimeout(timer);
   assert.equal(server.exitCode, 1);

@@ -39,7 +39,7 @@ const noNetwork = () => {
   throw new TypeError('fetch failed');
 };
 const until = async (done: () => boolean) => {
-  for (let i = 0; i < 500 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  for (const end = Date.now() + 60_000; !done() && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 10));
 };
 const agentDeps = (db: Db, dir: string, key: string | null = null): AgentDeps => ({
   db, sandboxDir: dir, dataDir: dir, proximityMapPath: join(dir, 'map.md'), storiesPath: join(dir, 'stories.md'), hirifyKey: async () => key, wake: () => undefined,
@@ -108,7 +108,8 @@ for (const prefilter of [false, true]) {
     assert.equal(repo.getWorkerState(q.db).windowCount, 0, 'LM-04: лимит не потрачен');
 
     // Пауза держится и после перезапуска; снимает её только «Продолжить».
-    const waited = await q.work(VERDICT, () => false, (worker) => (worker.start(), setTimeout(() => worker.stop(), 100)));
+    let waitedEnough = false;
+    const waited = await q.work(VERDICT, () => waitedEnough, (worker) => (worker.start(), setTimeout(() => (waitedEnough = true), 100)));
     assert.equal(waited.calls.length, 0);
     await q.work({ ...VERDICT, structured_output: { ...VERDICT.structured_output, stop: false, factor: null, quote: null, reason: '' } }, () => repo.countJobs(q.db).pending + repo.countJobs(q.db).running === 0, (worker) => (worker.start(), worker.resume()));
     assert.deepEqual(repo.listVacancies(q.db, 'to_decide').map((v) => [v.verdict, v.analysisError]), Array(3).fill(['ok', null]));

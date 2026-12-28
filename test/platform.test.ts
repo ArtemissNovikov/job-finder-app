@@ -6,7 +6,9 @@ import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { configPaths, findWhisper, platformDirs } from '../src/server/config.ts';
-import { KEYCHAIN_SERVICE, keychainAddScript, keychainValue } from '../src/server/secrets.ts';
+import { migrate, openDb } from '../src/server/db.ts';
+import { getSetting } from '../src/server/repo.ts';
+import { KEYCHAIN_SERVICE, keychainAddScript, keychainValue, readSecret, saveSecret } from '../src/server/secrets.ts';
 import { agentSettings, settingsForAgent } from '../src/server/agent-settings.ts';
 import { powershellText } from '../src/server/resume-pdf.ts';
 import { sanitizeSettings } from '../src/server/settings.ts';
@@ -36,6 +38,16 @@ test('20, срез 8: голос на Mac — whisper-cli без .exe в пап�
   const bin = mkdtempSync(join(tmpdir(), 'jf-whisper-bin-'));
   writeFileSync(join(bin, 'whisper-cli.exe'), '');
   assert.equal(findWhisper(empty, `C:\nope;${bin}`, 'win32').exe, join(bin, 'whisper-cli.exe'));
+});
+
+test('NFR-10: ключ hirify на Windows зашифрован под пользователя, а не на весь компьютер', { skip: process.platform !== 'win32' }, async () => {
+  const db = openDb(':memory:');
+  migrate(db);
+  await saveSecret(db, 'demo', 'demo-key');
+  const blob = Buffer.from(String(getSetting(db, 'secret:demo')), 'base64');
+  assert.equal(blob.subarray(4, 20).toString('hex'), 'd08c9ddf0115d1118c7a00c04fc297eb', 'это DPAPI');
+  assert.equal(blob.readUInt32LE(40) & 4, 0, 'флаг CRYPTPROTECT_LOCAL_MACHINE не стоит');
+  assert.equal(await readSecret(db, 'demo'), 'demo-key');
 });
 
 test('20, срез 8: ключ на Mac — в Связку ключей через stdin в base64; ответ читается без лишнего', () => {

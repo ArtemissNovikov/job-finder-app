@@ -24,6 +24,7 @@ const PEOPLE = { is_error: false, result: '', usage: {}, structured_output: { co
 for (const [why, { source = 'hirify', text, contact = null, shows }] of Object.entries<{ source?: string; text: string; contact?: string | null; shows: number }>({
   'зовут в Telegram, ника нет': { text: 'Резюме присылайте в Telegram.', shows: 1 },
   'ник уже в тексте': { text: 'Резюме присылайте в Telegram @demo_hr.', contact: '@demo_hr', shows: 0 },
+  'в Telegram зовут, а почта уже известна': { text: 'Пишите на hr@example.com или в Telegram.', contact: 'hr@example.com', shows: 0 },
   'в Telegram не зовут': { text: 'Откликайтесь на сайте.', shows: 0 },
   'вакансия не из hirify': { source: 'linkedin', text: 'Резюме присылайте в Telegram.', shows: 0 },
 })) {

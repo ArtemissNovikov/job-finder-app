@@ -69,6 +69,41 @@ test('08 S-10, NFR-07: повтор после сбоя анализа — че�
   assert.ok(third - second >= 60 * SECOND && third - second <= 62 * SECOND, `второй повтор через ${third - second} мс`);
 });
 
+test('07 П-2: три анализа параллельно — первый после перерыва идёт один: он оплачивает общую часть промпта, остальные берут её из кеша', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START });
+  const db = memory();
+  repo.updateSettings(db, { concurrency: 3 });
+  let [going, most] = [0, 0];
+  const together: number[] = [];
+  const analyze = async (): Promise<AnalysisOutcome> => {
+    together.push(++going);
+    most = Math.max(most, going);
+    await new Promise((resolve) => setTimeout(resolve, 20 * SECOND));
+    going--;
+    return OK;
+  };
+  const worker = new Worker(db, { analyzer: { name: 'test', analyze } });
+  t.after(() => worker.stop());
+  const pass = async (ms: number) => {
+    for (let gone = 0; gone < ms; gone += SECOND) {
+      t.mock.timers.tick(SECOND);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  for (let i = 1; i <= 4; i++) add(db, i);
+  worker.start();
+  await pass(2 * MINUTE);
+  assert.deepEqual([together, most], [[1, 1, 2, 3], 3], 'первый — один, потом три сразу');
+  for (const [wait, first] of [[2 * MINUTE, [1, 2, 3]], [30 * MINUTE, [1, 1, 2]]] as const) {
+    await pass(wait);
+    together.length = 0;
+    for (let i = 0; i < 3; i++) add(db, 100 + wait + i);
+    worker.wake();
+    await pass(MINUTE);
+    assert.deepEqual(together, first, `перерыв ${wait / MINUTE} мин`);
+  }
+});
+
 test('LM-01, LM-03: дообработка включена — после сброса лимита очередь продолжает сама, до сброса молчит', async (t) => {
   const q = queue(t, { vacancies: 3, tickMs: MINUTE, answers: (call) => (call === 1 ? limit(new Date(START + 2 * HOUR)) : OK) });
   await q.pass(2 * HOUR - 2 * MINUTE);
@@ -107,10 +142,11 @@ test('ADR 0012: справочник фильтров hirify уходит Claude
   const guide = () => asked.filter((line) => line.endsWith('/guide')).length;
   const { calls } = await launches(async (dir) => {
     await sendMessage(agentDeps(db, dir, 'demo-key'), null, 'Сделай письма короче');
+    await sendMessage(agentDeps(db, dir, 'demo-key'), null, 'Эта вакансия мне не подходит: компания далеко');
     assert.equal(guide(), 0, 'за справочником не ходили');
     await sendMessage(agentDeps(db, dir, 'demo-key'), null, 'Добавь фильтр на Сербию');
   }, REPLY);
-  assert.deepEqual(calls.map((c) => c.system.includes('СПРАВОЧНИК ФИЛЬТРОВ')), [false, true]);
+  assert.deepEqual(calls.map((c) => c.system.includes('СПРАВОЧНИК ФИЛЬТРОВ')), [false, false, true]);
   assert.equal(guide(), 1);
 });
 
