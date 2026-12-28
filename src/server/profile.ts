@@ -232,12 +232,15 @@ export function getStoriesView(db: Db): StoriesView {
   return { updatedAt: doc?.updatedAt ?? null, ...parseStoriesDoc(doc?.text ?? '') };
 }
 
+const NO_COMPANY = 'Без компании';
+const EMPTY_SECTION = new RegExp(`^## ${NO_COMPANY}\\n+---\\n+`, 'm');
+
 export function replaceStoryBlock(doc: string, code: string, block: string | null, section?: string): string {
   const range = blockRange(doc, code);
   if (range) {
     const head = doc.slice(0, range.start);
     const tail = doc.slice(range.end).replace(/^\n+/, '');
-    return block === null ? `${head}${tail}` : `${head}${block}\n\n${tail}`;
+    return block === null ? `${head}${tail}`.replace(EMPTY_SECTION, '') : `${head}${block}\n\n${tail}`;
   }
   if (block === null) return doc;
   const wanted = (section ?? '').trim().toLowerCase();
@@ -248,7 +251,7 @@ export function replaceStoryBlock(doc: string, code: string, block: string | nul
     const at = from + (next ? next.index : doc.length - from);
     return `${doc.slice(0, at).trimEnd()}\n\n${block}\n\n${doc.slice(at)}`;
   }
-  const insert = `## ${section?.trim() || 'Без компании'}\n\n${block}\n\n---\n\n`;
+  const insert = `## ${section?.trim() || NO_COMPANY}\n\n${block}\n\n---\n\n`;
   const general = /^## Общее/m.exec(doc);
   if (general) return `${doc.slice(0, general.index)}${insert}${doc.slice(general.index)}`;
   return `${doc.trimEnd()}\n\n${insert}`;

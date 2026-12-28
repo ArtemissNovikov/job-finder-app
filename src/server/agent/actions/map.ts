@@ -31,15 +31,16 @@ const undo: Undo<MapChange> = {
   places: ({ before, after }) => [after, before].flatMap((entry) => (entry ? [`map:${entry.subject.trim().toLowerCase()}`] : [])),
   revert(deps, { before, after }) {
     const { db } = deps;
+    const taken = before && findMapSubject(db, before.subject)?.subject === before.subject;
     if (before && !after) {
-      if (findMapSubject(db, before.subject)?.subject === before.subject) throw touched(`запись карты «${before.subject}»`);
+      if (taken) throw touched(`запись карты «${before.subject}»`);
       repo.addMapEntry(db, before);
       return [() => exportFile(deps, 'map')];
     }
     const subject = after?.subject ?? '';
     requireLeft(`запись карты «${subject}»`, storedEntry(findMapEntry(db, subject)), after);
     const renamed = before && after && before.subject.toLowerCase() !== after.subject.toLowerCase();
-    if (renamed && findMapEntry(db, before.subject)) throw touched(`запись карты «${before.subject}»`);
+    if (renamed && taken) throw touched(`запись карты «${before.subject}»`);
     if (before) upsertMapEntry(db, before, subject);
     else deleteMapEntry(db, subject);
     return [() => exportFile(deps, 'map')];

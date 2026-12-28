@@ -282,6 +282,34 @@ test('08 IV-07: «Отказ» снимается, только когда он 
   assert.equal(statusOf(db, id), 'screen');
 });
 
+test('ADR 0012, «Отмена»: отмена «Моих условий» возвращает отметку «Подходит», которую сняла правка, но не изменённому с тех пор фильтру', async () => {
+  const { db, edit, undo } = setup();
+  await edit('conditions_set', { anyFormat: { add: ['Сербия'], remove: [] } });
+  await edit('role_set', { roles: [cook, baker] });
+  await edit('filters_set', { filters: [linkedin('Line cook', 'Сербия'), linkedin('Baker', 'Сербия')] });
+  const change = (patch: (id: string) => object) => repo.updateSettings(db, { filters: repo.getSettings(db).filters.map((f) => ({ ...f, ...patch(f.id) })) });
+  change(() => ({ approved: true }));
+  const removed = await edit('conditions_set', { anyFormat: { add: [], remove: ['Сербия'] } });
+  const marks = () => repo.getSettings(db).filters.map((f) => [f.approved, f.countryFlagged]);
+  assert.deepEqual(marks(), [[false, true], [false, true]]);
+  change((id) => (id === 'f2' ? { keywords: 'pastry' } : { enabled: false }));
+  await undo(removed);
+  assert.deepEqual(marks(), [[true, false], [false, false]]);
+});
+
+test('08 IV-07: отказ на одном интервью, ответили, отказ на другом — отмена второго возвращает «Ответили»', () => {
+  const { db } = setup();
+  const id = vacancy(db, 1);
+  app.apply(db, id, []);
+  const record = (startsAt: string) => interviews.saveInterview(db, { interviewId: null, vacancyId: id, stage: 'screen', startsAt: new Date(startsAt), durationMin: 30, employerTz: 'UTC', link: null, inCalendar: false }).id;
+  const [a, b] = [record('2026-11-01T10:00:00Z'), record('2026-11-02T10:00:00Z')];
+  interviews.setOutcome(db, a, 'declined');
+  app.setStatus(db, id, 'reply');
+  interviews.setOutcome(db, b, 'declined');
+  interviews.undoOutcome(db, b);
+  assert.equal(statusOf(db, id), 'reply');
+});
+
 test('BR-09: отмена переезда убирает своё несогласие, а не последнее', async () => {
   const { db, edit, undo } = setup();
   const comments = () => db.prepare('SELECT comment FROM disagreements ORDER BY id').all().map((r) => r.comment);

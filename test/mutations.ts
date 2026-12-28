@@ -3114,6 +3114,34 @@ export function toVerdict(value: unknown): Verdict | null {
     tests: ['design-offer'],
   },
   {
+    what: "IV-07: отказов по интервью два — отмена второго не возвращает прежний статус",
+    file: 'src/server/interviews.ts',
+    from: "history.filter((e) => e.note === DECLINED).length > others",
+    to: "others === 0",
+    tests: ['edits'],
+  },
+  {
+    what: "ADR 0012: отмена новой истории оставляет пустой раздел «Без компании»",
+    file: 'src/server/profile.ts',
+    from: ".replace(EMPTY_SECTION, '')",
+    to: "",
+    tests: ['agent'],
+  },
+  {
+    what: "ADR 0012: отмена «Моих условий» не возвращает «Подходит»",
+    file: 'src/server/agent/actions/conditions.ts',
+    from: "filters.map((f) => (lost(f) ? { ...f, approved: true } : f))",
+    to: "filters",
+    tests: ['edits'],
+  },
+  {
+    what: "ADR 0012: отмена «Моих условий» отмечает «Подходит» изменённый с тех пор фильтр",
+    file: 'src/server/agent/actions/conditions.ts',
+    from: "approved.some((was) => same({ ...f, approved: true, countryFlagged: was.countryFlagged, enabled: was.enabled }, was))",
+    to: "approved.some((was) => was.id === f.id)",
+    tests: ['edits'],
+  },
+  {
     what: 'ADR 0012: «да» записывает предложение, которого страница не показала',
     file: 'src/server/agent/proposals.ts',
     from: '.filter((p) => !unseen.some((u) => u.id === p.id));\n  return awaiting.some',
@@ -3165,8 +3193,8 @@ export function toVerdict(value: unknown): Verdict | null {
   {
     what: 'ADR 0012: двойник в другом регистре не даёт вернуть удалённую запись карты',
     file: 'src/server/agent/actions/map.ts',
-    from: 'if (findMapSubject(db, before.subject)?.subject === before.subject) throw',
-    to: 'if (findMapSubject(db, before.subject)) throw',
+    from: 'before && findMapSubject(db, before.subject)?.subject === before.subject;',
+    to: 'before && findMapSubject(db, before.subject);',
     tests: ['agent-leftovers'],
   },
   {
@@ -3174,6 +3202,13 @@ export function toVerdict(value: unknown): Verdict | null {
     file: 'src/server/agent/actions/map.ts',
     from: 'repo.addMapEntry(db, before);',
     to: 'upsertMapEntry(db, before);',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: "ADR 0012: двойник прежнего названия не даёт отменить переименование записи карты",
+    file: 'src/server/agent/actions/map.ts',
+    from: "if (renamed && taken) throw",
+    to: "if (renamed && findMapEntry(db, before.subject)) throw",
     tests: ['agent-leftovers'],
   },
 ];

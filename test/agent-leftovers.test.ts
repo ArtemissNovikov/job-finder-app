@@ -217,6 +217,17 @@ test('ADR 0012: отмена удаления записи карты возвр
   assert.deepEqual(rows(), [['sql', null], ['SQL', 'моя']]);
 });
 
+test('ADR 0012: отмена переименования записи карты проходит и рядом с двойником прежнего названия', async () => {
+  const w = world();
+  upsertMapEntry(w.db, entry('SQL', 'Postgres'));
+  repo.addMapEntry(w.db, entry('sql'));
+  const names = () => listProximityMap(w.db).map((e) => e.subject).sort();
+  const id = await w.edit('map_set', { subject: 'Базы', kind: 'tool', level: 'have', replaces: 'SQL' });
+  assert.deepEqual(names(), ['sql', 'Базы']);
+  await w.undo(id);
+  assert.deepEqual(names(), ['SQL', 'sql']);
+});
+
 for (const scope of [null, repo.stepScope('role')]) {
   test(`ADR 0012: «да» словами — о том, что на экране: предложение новее него не записывается (${scope ?? 'общий чат'})`, async () => {
     const [url, body] = scope ? ['/api/onboarding/say', { step: 'role' }] : ['/api/agent/settings', {}];

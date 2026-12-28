@@ -383,6 +383,9 @@ test('выгрузка карты: текст файла сохраняется,
   assert.match(out, /## Интеграции\n\n\| Что \| Тип/);
   assert.match(out, /Текст раздела\./);
   assert.equal(replaceStoryBlock(STORIES, 'PR-02', null).includes('PR-02'), false);
+  const lone = replaceStoryBlock(STORIES, 'PR-91', '### PR-91. Новая');
+  assert.match(lone, /## Без компании\n\n### PR-91/);
+  assert.equal(replaceStoryBlock(lone, 'PR-91', null).trimEnd(), STORIES.trimEnd(), 'пустой раздел не остаётся');
 });
 
 test('карта демо-профиля выгружается без потерь', () => {

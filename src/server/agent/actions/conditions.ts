@@ -5,14 +5,15 @@ import type { Conditions } from '../../../shared/conditions.ts';
 import { countryCode, countryName } from '../../../shared/countries.ts';
 import { COUNTRY_LISTS, LIST_LABEL, changeLists, editRegion, findRegion, regionCountries, regionName } from '../../../shared/country-lists.ts';
 import type { ListChange } from '../../../shared/country-lists.ts';
-import { filterTitle, syncCountryFlags } from '../../../shared/filters.ts';
-import { isRecord, oneOf, strings, text } from '../../../shared/read.ts';
+import { filterTitle, sanitizeFilters, syncCountryFlags } from '../../../shared/filters.ts';
+import type { Filter } from '../../../shared/filters.ts';
+import { isRecord, oneOf, record, strings, text } from '../../../shared/read.ts';
 import { ActionFailure, defineAction } from '../action.ts';
 import type { Context, Outcome, Params, Undo } from '../action.ts';
-import { ownFields } from '../undo.ts';
+import { ownFields, same } from '../undo.ts';
 
 interface ConditionsChange {
-  before: Conditions;
+  before: Conditions & { approved: Filter[] };
   after: Conditions;
 }
 
@@ -21,7 +22,7 @@ function saveConditions(ctx: Context, after: Conditions): Outcome & { change: Co
   repo.updateSettings(ctx.db, { conditions: after });
   const { unapproved } = saveFilters(ctx.db, filters);
   return {
-    change: { before, after },
+    change: { before: { ...before, approved: unapproved }, after },
     followUp: () => {
       ctx.onCountries?.(unapproved);
       ctx.wake();
@@ -46,12 +47,13 @@ function consequences({ db }: Context, next: Conditions): string[] {
 }
 
 const undo: Undo<ConditionsChange> = {
-  read: (edit) => ({ before: sanitizeConditions(edit.before), after: sanitizeConditions(edit.after) }),
+  read: (edit) => ({ before: { ...sanitizeConditions(edit.before), approved: sanitizeFilters(record(edit.before).approved) }, after: sanitizeConditions(edit.after) }),
   places: () => ['conditions'],
-  revert({ db, onCountries, wake }, { before, after }) {
+  revert({ db, onCountries, wake }, { before: { approved, ...before }, after }) {
     const { conditions, filters } = repo.getSettings(db);
     repo.updateSettings(db, { conditions: { ...conditions, ...ownFields(() => '«Мои условия»', conditions, before, after) } });
-    const { unapproved } = saveFilters(db, filters);
+    const lost = (f: Filter) => approved.some((was) => same({ ...f, approved: true, countryFlagged: was.countryFlagged, enabled: was.enabled }, was));
+    const { unapproved } = saveFilters(db, filters.map((f) => (lost(f) ? { ...f, approved: true } : f)));
     return [() => onCountries?.(unapproved), wake];
   },
 };

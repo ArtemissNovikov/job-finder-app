@@ -136,9 +136,10 @@ export function undoOutcome(db: Db, id: number): void {
   const { vacancyId } = getInterview(db, id);
   transaction(db, () => {
     changeInterview(db, id, { outcome: null });
-    if (repo.interviewsOf(db, vacancyId).some((i) => i.outcome === 'declined')) return;
-    const last = repo.statusHistory(db, vacancyId).at(-1);
-    if (last?.note === DECLINED) undoStatusEvent(db, vacancyId, last.id);
+    const history = repo.statusHistory(db, vacancyId);
+    const last = history.at(-1);
+    const others = repo.interviewsOf(db, vacancyId).filter((i) => i.outcome === 'declined').length;
+    if (last?.note === DECLINED && history.filter((e) => e.note === DECLINED).length > others) undoStatusEvent(db, vacancyId, last.id);
   });
 }
 
