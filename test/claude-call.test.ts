@@ -45,7 +45,7 @@ process.stdin.on('end', () => process.stdout.write(JSON.stringify({ is_error: fa
   process.env.JOBFINDER_CLAUDE = fake;
   try {
     const call = (systemPrompt: string) =>
-      runClaude({ command: 'claude', sandboxDir, timeoutMs: 20_000, systemPrompt, schema: {}, settings: { claudeModel: 'haiku', claudeEffort: 'low' }, prompt: 'вакансия' });
+      runClaude({ command: 'claude', sandboxDir, timeoutMs: 20_000, systemPrompt, schema: {}, settings: { claudeModel: 'haiku', claudeEffort: 'low' }, prompt: 'вакансия', label: { kind: 'analysis' } });
     const runs = await Promise.all([call('первая инструкция'), call('вторая инструкция')]);
     const seen = runs.map((r) => {
       const read = r.kind === 'ok' ? readStructured(r.stdout) : r;
@@ -87,7 +87,7 @@ test('07: ключи API не доходят до процесса Claude — и
   for (const key of keys) process.env[key] = 'вымышленный';
   try {
     const run = await withFakeClaude('{ keys: Object.keys(process.env) }', (sandboxDir) =>
-      runClaude({ command: 'claude', sandboxDir, timeoutMs: 20_000, systemPrompt: 'инструкция', schema: {}, settings: { claudeModel: 'haiku', claudeEffort: 'low' }, prompt: 'вакансия' }),
+      runClaude({ command: 'claude', sandboxDir, timeoutMs: 20_000, systemPrompt: 'инструкция', schema: {}, settings: { claudeModel: 'haiku', claudeEffort: 'low' }, prompt: 'вакансия', label: { kind: 'analysis' } }),
     );
     assert.equal(run.kind, 'ok');
     const read = readStructured(run.kind === 'ok' ? run.stdout : '');
@@ -122,7 +122,7 @@ test('LM-04: ошибка, на которую лимит не потрачен,
 
 test('LM-04: Claude не установлен — лимит не потрачен', async () => {
   const sandboxDir = mkdtempSync(join(tmpdir(), 'jf-none-'));
-  const run = await runClaude({ command: join(sandboxDir, 'нет-такой-программы'), sandboxDir, timeoutMs: 20_000, systemPrompt: 'инструкция', schema: {}, settings: { claudeModel: 'haiku', claudeEffort: 'low' }, prompt: 'вакансия' });
+  const run = await runClaude({ command: join(sandboxDir, 'нет-такой-программы'), sandboxDir, timeoutMs: 20_000, systemPrompt: 'инструкция', schema: {}, settings: { claudeModel: 'haiku', claudeEffort: 'low' }, prompt: 'вакансия', label: { kind: 'analysis' } });
   assert.equal(run.kind === 'error' && run.unspent, true);
 });
 

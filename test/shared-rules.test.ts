@@ -26,7 +26,7 @@ test('вердикт: «Подходит» и «Подходит с оговор
   assert.equal(verdictOf([{ level: 'covered' }, { level: 'caveat' }, { level: 'caveat' }]), 'caveats');
   assert.equal(verdictOf([{ level: 'caveat' }, { level: 'refusal' }]), 'no');
   // Прежние четыре значения читаются как три — для слов из старых разговоров.
-  assert.deepEqual(['match', 'weak_gap', 'strong_gap', 'stop', 'no', 'иное', null].map(toVerdict), ['ok', 'caveats', 'no', 'no', 'no', null, null]);
+  assert.deepEqual(['match', 'weak_gap', 'strong_gap', 'stop', 'no', 'иное', null, 'constructor', 'toString'].map(toVerdict), ['ok', 'caveats', 'no', 'no', 'no', null, null, null, null]);
   assert.equal(isPositiveVerdict(null), false);
   assert.deepEqual(RECHECK_STATUSES, ['to_decide', 'rejected']);
 });

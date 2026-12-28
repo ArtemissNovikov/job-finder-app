@@ -28,9 +28,11 @@
 | Резюме под вакансию | `src/server/resume.ts` | `resumeModel`, `resumeEffort` | нет |
 | Оформление загруженного резюме | `src/server/resume-design.ts` (`analyzeDesign`) | `resumeModel`, `resumeEffort` | нет; **картинка** первой страницы PDF (`images`) |
 
+Метка расхода `label` обязательна у каждого вызова, а `tools` тип `CallTools` разрешает только поиску контактов: вызов без метки или с лишними инструментами не скомпилируется.
+
 Каждый вызов: системная инструкция — текстом (`systemPrompt`; `runClaude` кладёт её во временный файл рядом с песочницей на время вызова и удаляет после), запрос — через stdin, ответ — строго по JSON-схеме (`schema`), папка запуска — пустая песочница в папке данных. Вызов с картинкой (`images`) у Claude идёт через `--input-format stream-json` — сообщением с текстом и картинкой base64; ответ stream-json сводит к прежнему виду `streamResult`. Значения по умолчанию моделей (`sonnet`, `opus`, `haiku`) — `DEFAULT_SETTINGS` в `src/shared/types.ts`; проверка значений — `sanitizeSettings` в `src/server/settings.ts` (effort — только `low|medium|high|xhigh|max`).
 
-Тесты и макет подменяют CLI скриптом: переменная `JOBFINDER_CLAUDE` → `e2e/fake-claude.ts`, `prototype/fake-claude.ts`. Они читают флаг `--json-schema` и stdin, как у `claude -p`.
+Тесты и макет подменяют CLI скриптом: переменная `JOBFINDER_CLAUDE` → `e2e/fake-claude.ts`, `prototype/fake-claude.ts`. Они читают флаг `--json-schema` и stdin, как у `claude -p`. `test/claude-calls.test.ts` запускает каждый вызов и проверяет флаги, переменные и то, что контакты человека модели не уходят, — вместе с флагами Codex поправь ожидания в нём, а проверки оставь.
 
 ## Как сделать — рекомендуемый способ
 

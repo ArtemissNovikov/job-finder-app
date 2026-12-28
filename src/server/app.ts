@@ -119,6 +119,8 @@ export function isLocalOrigin(origin: string): boolean {
   }
 }
 
+const askedIn = (request: { method: string; url: string }) => `${request.method} ${request.url.split('?')[0]}`;
+
 export function buildApp(deps: AppDeps) {
   const { db, worker, sources } = deps;
   const app = Fastify({ logger: false });
@@ -129,17 +131,17 @@ export function buildApp(deps: AppDeps) {
     const message = error instanceof Error ? error.message : String(error);
     const status = record(error).statusCode;
     if (typeof status === 'number' && status >= 400 && status < 500) {
-      log('warn', `API: отказ ${status} ${request.method} ${request.url}`, message);
+      log('warn', `API: отказ ${status} ${askedIn(request)}`, message);
       return reply.code(status).send({ error: status === 413 ? 'файл или текст слишком большой' : message });
     }
-    log('error', `API: сбой ${request.method} ${request.url}`, error);
+    log('error', `API: сбой ${askedIn(request)}`, error);
     return reply.code(500).send({ error: message });
   });
 
   app.addHook('onRequest', async (request, reply) => {
     const { host, origin } = request.headers;
     if (isLocalHost(host) && (origin === undefined || isLocalOrigin(origin))) return;
-    log('warn', `API: отказ запросу не с этого компьютера: ${request.method} ${request.url}, host ${host ?? '—'}, origin ${origin ?? '—'}`);
+    log('warn', `API: отказ запросу не с этого компьютера: ${askedIn(request)}, host ${host ?? '—'}, origin ${origin ?? '—'}`);
     return reply.code(403).send({ error: 'запрос не со страницы приложения' });
   });
 

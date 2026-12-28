@@ -28,13 +28,14 @@ export async function launches(use: (sandboxDir: string) => Promise<unknown>, an
       writeFileSync(${JSON.stringify(log)} + '/' + process.hrtime.bigint() + '.json', JSON.stringify({ args, cwd: process.cwd(), files: readdirSync('.'), env: Object.keys(process.env), system: at < 0 ? '' : readFileSync(args[at + 1], 'utf8'), prompt }));
       process.stdout.write(${JSON.stringify(JSON.stringify(answer))});
     });`);
-  const before = { claude: process.env.JOBFINDER_CLAUDE, key: process.env.ANTHROPIC_API_KEY };
+  const before = { claude: process.env.JOBFINDER_CLAUDE, key: process.env.ANTHROPIC_API_KEY, other: process.env.JF_OTHER };
   process.env.JOBFINDER_CLAUDE = fake;
   process.env.ANTHROPIC_API_KEY = 'demo-not-a-key';
+  process.env.JF_OTHER = '1';
   try {
     await use(sandboxDir);
   } finally {
-    for (const [name, value] of [['JOBFINDER_CLAUDE', before.claude], ['ANTHROPIC_API_KEY', before.key]] as const) {
+    for (const [name, value] of [['JOBFINDER_CLAUDE', before.claude], ['ANTHROPIC_API_KEY', before.key], ['JF_OTHER', before.other]] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }

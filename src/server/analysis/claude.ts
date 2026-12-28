@@ -210,6 +210,11 @@ export function cleanSystemPrompts(dataDir: string): number {
   return removed;
 }
 
+export type LaunchKind = Exclude<CallKind, 'probe'>;
+type CallTools =
+  | { tools: string[]; label: { kind: 'contacts'; vacancyId: number | null } }
+  | { tools?: never; label: { kind: Exclude<LaunchKind, 'contacts'>; vacancyId?: number | null } };
+
 export function runClaude(options: {
   command: string;
   sandboxDir: string;
@@ -219,10 +224,8 @@ export function runClaude(options: {
   schema: object;
   settings: { claudeModel: string; claudeEffort: string };
   prompt: string;
-  tools?: string[];
   images?: { mediaType: string; base64: string }[];
-  label?: { kind: CallKind; vacancyId?: number | null };
-}): Promise<RunResult> {
+} & CallTools): Promise<RunResult> {
   const { systemPrompt, images = [] } = options;
   const stream = images.length > 0;
   const tempPrompt = systemPrompt !== undefined ? join(options.sandboxDir, '..', `system-prompt-${randomUUID()}.txt`) : null;
@@ -238,7 +241,7 @@ export function runClaude(options: {
       if (settled) return;
       settled = true;
       if (tempPrompt) rmSync(tempPrompt, { force: true });
-      if (callRecorder && options.label) {
+      if (callRecorder) {
         try {
           callRecorder({
             kind: options.label.kind,

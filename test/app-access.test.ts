@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { migrate, openDb } from '../src/server/db.ts';
 import { ingest } from '../src/server/collector.ts';
+import { initLog } from '../src/server/log.ts';
 import * as repo from '../src/server/repo.ts';
 import * as resume from '../src/server/resume.ts';
 import { buildApp, isLocalHost, isLocalOrigin } from '../src/server/app.ts';
@@ -180,4 +181,20 @@ test('25 UC-14: вход в LinkedIn во время настройки обыч
   } finally {
     await app.close();
   }
+});
+
+test('NFR-35: имя файла резюме не попадает в журнал — ни при отказе, ни при сбое', async (t) => {
+  const { app, db, dir } = localApp();
+  t.after(() => app.close());
+  const log = join(dir, 'app.log');
+  initLog(log);
+  const send = async (payload: Buffer, host = '127.0.0.1:47821') =>
+    (await app.inject({ method: 'POST', url: '/api/resume-upload?name=Alex_Demin_CV.txt', headers: { host, 'content-type': 'application/octet-stream' }, payload })).statusCode;
+  assert.equal(await send(Buffer.alloc(16 * 1024 * 1024)), 413);
+  assert.equal(await send(Buffer.from('x'), 'evil.example'), 403);
+  db.close();
+  assert.equal(await send(Buffer.from('Business analyst with SQL. '.repeat(20))), 500);
+  const written = readFileSync(log, 'utf8');
+  assert.equal(written.match(/POST \/api\/resume-upload/g)?.length, 3, written);
+  assert.doesNotMatch(written, /Demin/);
 });
