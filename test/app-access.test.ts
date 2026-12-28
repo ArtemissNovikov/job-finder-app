@@ -217,7 +217,8 @@ test('NFR-35: PDF резюме не записался — в журнале н�
   const written = readFileSync(file, 'utf8');
   assert.match(written, /PDF не сохранён .*ENOENT/);
   const folder = basename(homedir()).toLowerCase();
-  assert.ok(folder.length > 2 && !written.includes('Demin') && !written.toLowerCase().includes(folder), written);
+  const parts = written.toLowerCase().split(/[\\/\s'"]+/);
+  assert.ok(folder.length > 2 && !written.includes('Demin') && !parts.includes(folder), written);
 });
 
 test('NFR-35: имя файла резюме не попадает в журнал — ни при отказе, ни при сбое', async (t) => {

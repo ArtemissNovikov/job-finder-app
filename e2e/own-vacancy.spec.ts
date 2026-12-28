@@ -1,7 +1,7 @@
-// Действие касается той вакансии, что на экране, и его неудача видна (UX-26). Сервер общий на все файлы.
+// Действие касается той вакансии, что на экране, и его неудача видна (UX-26). Сервер у файла свой, на все его тесты один.
 import { expect, test } from '@playwright/test';
 import type { AppState, VacancyCard, VacancyRow } from '../src/shared/types.ts';
-import { ALPHA, BETA, EPSILON, action, card, chatField, failing, goTo, held, idOf, open, toast, withLetter } from './page.ts';
+import { ALPHA, BETA, EPSILON, action, card, chatField, failing, goTo, held, idOf, open, recorded, toast, withLetter } from './page.ts';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -78,6 +78,7 @@ test('UX-26: двойной щелчок по «Пропустить» проп�
   await page.clock.install();
   await page.reload();
   await page.clock.pauseAt(Date.now() + 60_000);
+  const written = recorded(page);
   const before: VacancyRow[] = await (await page.request.get('/api/vacancies?list=inbox')).json();
   await open(page, EPSILON);
   let skips = 0;
@@ -99,12 +100,13 @@ test('UX-26: двойной щелчок по «Пропустить» проп�
   release();
   await expect(toast(page)).toContainText(ALPHA);
   await expect(card(page).locator('h2')).toContainText(BETA);
-  for (const row of before.filter((r) => [ALPHA, EPSILON].includes(r.title))) await page.request.post(`/api/vacancies/${row.id}/undo`);
+  await written.undo();
 });
 
 test('UX-26: двойной щелчок добавляет контакт один раз — свой и найденный', async ({ page }) => {
   const id = await idOf(page, BETA);
-  await page.request.post(`/api/vacancies/${id}/apply`, { data: { contacts: [] } });
+  const written = recorded(page);
+  written.note(await page.request.post(`/api/vacancies/${id}/apply`, { data: { contacts: [] } }));
   const found = { id: 1, name: 'Demo Recruiter', role: null, priority: 1, why: '', linkedinUrl: null, email: null, emailKind: null, emailPattern: null, emailEvidenceUrl: null, telegram: '@demo_found', sourceUrl: 'https://example.com/team', confidence: 'high', foundAt: '2026-12-01T10:00:00.000Z' };
   await page.route('**/people', (route) => route.fulfill({ json: { company: 'Бета', companyLinkedinUrl: null, notes: null, searchedAt: found.foundAt, people: [found] } }));
   await page.locator('nav.tabs').getByRole('button', { name: /^Мои отклики/ }).click();
@@ -119,7 +121,7 @@ test('UX-26: двойной щелчок добавляет контакт од�
   await expect(card(page).locator('.contact-list li')).toHaveCount(2);
   const { contacts }: VacancyCard = await (await page.request.get(`/api/vacancies/${id}`)).json();
   expect(contacts.map((c) => c.value).sort()).toEqual(['@demo_found', '@demo_recruiter']);
-  for (let i = 0; i < 3; i++) await page.request.post(`/api/vacancies/${id}/undo`);
+  await written.undo();
 });
 
 test('UX-26: отказ сервера виден — «проверка уже идёт»', async ({ page }) => {

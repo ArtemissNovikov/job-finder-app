@@ -45,6 +45,24 @@ export async function withLetter(page: Page, title: string): Promise<number> {
   await expect(letter(page)).toHaveValue(`Письмо: ${title}`);
   return id;
 }
+interface Answer {
+  url(): string;
+  ok(): boolean;
+  json(): Promise<{ event: number }>;
+}
+/** Уборка за тестом: что записано в вакансии, отменяется с последнего. Отмена не прошла — тест падает, а не портит следующий. */
+export function recorded(page: Page): { note: (answer: Answer) => void; undo: () => Promise<void> } {
+  const events: Promise<{ id: string; event: number }>[] = [];
+  const note = (answer: Answer) => {
+    const id = /\/api\/vacancies\/(\d+)\/(?:skip|apply|contacts)$/.exec(answer.url())?.[1];
+    if (id && answer.ok()) events.push(answer.json().then(({ event }) => ({ id, event })));
+  };
+  page.on('response', note);
+  const undo = async () => {
+    for (const { id, event } of (await Promise.all(events)).reverse()) expect((await page.request.post(`/api/vacancies/${id}/undo`, { data: { event } })).ok()).toBe(true);
+  };
+  return { note, undo };
+}
 /** Держит запрос, пока тест его не отпустит: порядок событий не зависит от скорости компьютера. */
 export async function held(page: Page, url: string, method: string, pass: (route: Route) => Promise<void> = (route) => route.fallback()): Promise<() => void> {
   let release = () => {};

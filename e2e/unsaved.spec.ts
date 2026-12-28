@@ -1,9 +1,9 @@
-// Набранное не теряется (NFR-41). Сервер общий на все файлы.
+// Набранное не теряется (NFR-41). Сервер у файла свой, на все его тесты один.
 import { expect, test } from '@playwright/test';
 import type { Route } from '@playwright/test';
 import type { ResumeDoc, ResumeView } from '../src/shared/resume.ts';
 import type { Conversation } from '../src/shared/types.ts';
-import { ALPHA, BETA, EPSILON, FAKE_MIC, MINE, action, card, chatField, failing, goTo, held, idOf, letter, letterIn, open, talk, toast, unanswered, withLetter } from './page.ts';
+import { ALPHA, BETA, EPSILON, FAKE_MIC, MINE, action, card, chatField, failing, goTo, held, idOf, letter, letterIn, open, recorded, talk, toast, unanswered, withLetter } from './page.ts';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -37,7 +37,8 @@ test('NFR-41: пока человек печатает, карточка пер�
   await letter(page).fill(MINE);
   await card(page).locator('.message-draft .subject').fill('Моя тема');
   const other = await idOf(page, EPSILON);
-  await page.request.post(`/api/vacancies/${other}/skip`);
+  const written = recorded(page);
+  written.note(await page.request.post(`/api/vacancies/${other}/skip`));
   await page.waitForResponse((r) => r.url().endsWith(`/api/vacancies/${id}`));
   await expect(letter(page)).toHaveValue(MINE);
 
@@ -49,7 +50,7 @@ test('NFR-41: пока человек печатает, карточка пер�
   await expect(letter(page)).toHaveValue(MINE);
   await expect(card(page).locator('.message-draft .subject')).toHaveValue('Моя тема');
   await expect(chatField(page)).toHaveValue('Реплика про Альфу');
-  await page.request.post(`/api/vacancies/${other}/undo`);
+  await written.undo();
 });
 
 test('NFR-41: один неответ приложения экрана не меняет', async ({ page }) => {

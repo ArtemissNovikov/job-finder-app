@@ -1,8 +1,8 @@
 import type { Verdict } from '../src/shared/types.ts';
 
-export const E2E_PORT = 47899;
+export const E2E_PORT = Number(process.env.E2E_PORT ?? 47899);
 /** Сервер с пустым профилем — для сценария первичной настройки. */
-export const E2E_EMPTY_PORT = 47898;
+export const E2E_EMPTY_PORT = E2E_PORT - 1;
 
 /**
  * Вакансии в порядке добавления; вердикт — как будто анализ уже прошёл. По умолчанию список — новые сверху,

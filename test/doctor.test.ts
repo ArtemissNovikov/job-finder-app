@@ -16,7 +16,7 @@ function fakeClaude(dir: string, status: unknown): void {
     copyFileSync(process.execPath, join(dir, 'claude.exe'));
     writeFileSync(join(dir, 'auth.js'), answer);
   } else {
-    writeFileSync(join(dir, 'claude'), `#!${process.execPath}\n${answer}`, { mode: 0o755 });
+    writeFileSync(join(dir, 'claude'), `#!${process.execPath}\nif (process.argv[2] === 'auth') ${answer} else console.log('2.0.0');`, { mode: 0o755 });
   }
 }
 
