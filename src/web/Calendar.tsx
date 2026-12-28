@@ -238,7 +238,7 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
                   {WEEKDAYS[day.weekday - 1]} {day.day}
                 </div>
                 <div className="week-col" style={{ height: (GRID_TO - GRID_FROM) * HOUR_PX }}>
-                  {freeSlots(day, all, settings, now).map((slot) => (
+                  {(data && !failed ? freeSlots(day, all, settings, now) : []).map((slot) => (
                     <button
                       key={slot.key}
                       className={picked.has(slot.key) ? 'free picked' : 'free'}

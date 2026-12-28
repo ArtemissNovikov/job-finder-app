@@ -227,6 +227,22 @@ test('IV-04, IV-08, IV-09: окна — рабочие часы минус ин�
   await expect(page.getByText('В Google')).toHaveCount(1);
 });
 
+test('IV-08: интервью не загрузились — свободные окна не предлагаются: занятое время выглядело бы свободным', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2027-01-04T11:00:00Z'));
+  await withState(page, () => ({ settings: { timeZone: 'UTC', workHours: { days: [1], from: 10, to: 18 } } }));
+  const list = [meeting(1, '2027-01-04T12:00:00.000Z')];
+  let works = false;
+  await page.route('**/api/interviews*', (r) => r.fulfill(works ? { json: { interviews: list, next: list, pending: [] } } : { status: 409, json: { error: 'диск занят' } }));
+  await page.goto('/');
+  await tab(page, /^Календарь/);
+  const notice = page.locator('.load-failed', { hasText: '«Календарь»' });
+  await expect(notice).toBeVisible();
+  await expect(page.locator('.free')).toHaveCount(0);
+  works = true;
+  await notice.getByRole('button', { name: 'Повторить' }).click();
+  await expect(page.locator('.free')).toHaveText(['11:00–12:00', '13:00–18:00']);
+});
+
 const NO_FACTS: VacancyFacts = { language: null, roleType: null, grade: null, teamLeadRequired: null, workFormat: null, country: null, remoteRestriction: null, relocation: null, salary: null, publisher: null, agencyClient: null, contact: null };
 
 test('08 TP-3: в вакансии указан Telegram — сразу открыт Telegram, иначе письмо', async ({ page }) => {
