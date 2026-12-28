@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
-  ApplicationMessage,
   ApplyWarning,
   CompanyPeople,
   ContactCandidate,
@@ -29,7 +28,8 @@ import { api } from './api.ts';
 import { highlight } from './highlight.ts';
 import { linkedinSearchLinks } from './linkedin.ts';
 import type { ToastData } from './common.tsx';
-import { StatusBadge, VerdictBadge, formatTime, keysOf, levelToAssessment, sourceLabel } from './common.tsx';
+import { StatusBadge, VerdictBadge, formatTime, keysOf, SECOND_CLICK_MS, levelToAssessment, sourceLabel, useBack, useFailure, useOnce } from './common.tsx';
+import { useMessageEdit } from './drafts.ts';
 import { CardInterviews, InterviewReview } from './Interviews.tsx';
 import { ResumeBlock } from './Resume.tsx';
 import type { Settings } from '../shared/types.ts';
@@ -38,6 +38,7 @@ interface CardProps {
   id: number;
   rows: VacancyRow[];
   onOpen: (id: number | null) => void;
+  onStay: () => () => boolean;
   onChanged: () => void;
   onToast: (toast: ToastData) => void;
   version: string;
@@ -46,9 +47,12 @@ interface CardProps {
   onChat: (prefill: string) => void;
 }
 
-export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, settings, onChat }: CardProps) {
+let decidedAt = -SECOND_CLICK_MS;
+
+export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, chatOpen, settings, onChat }: CardProps) {
   const [card, setCard] = useState<VacancyCard | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, fail, alive } = useFailure(`«${card?.row.title ?? ''}»`);
+  const [unloaded, setUnloaded] = useState<string | null>(null);
   const [mode, setMode] = useState<'view' | 'apply'>('view');
   const [picked, setPicked] = useState<ContactInput[]>([]);
   const [reviewOf, setReviewOf] = useState<number | null>(null);
@@ -71,27 +75,19 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
       try {
         const next = await api.card(id);
         setCard(next);
-        setError(null);
+        setUnloaded(null);
         const waiting = next.row.working.includes('message') || next.row.ready === 'message';
         if (first && waiting && !AFTER_APPLY_STATUSES.includes(next.row.status)) setMode('apply');
         if (first || next.row.ready) api.seen(id).then(onChanged, () => undefined);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setUnloaded(e instanceof Error ? e.message : String(e));
       }
     },
     [id],
   );
 
   useEffect(() => {
-    setMode('view');
-    setPicked([]);
-    setReviewOf(null);
-    setCard(null);
-    void load(true);
-  }, [id]);
-
-  useEffect(() => {
-    if (card) void load();
+    void load(!card);
   }, [version]);
 
   const index = rows.findIndex((r) => r.id === id);
@@ -102,7 +98,11 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
     onOpen(next ? next.id : null);
   };
 
-  const act = async (action: () => Promise<unknown>, text: string, undoable = true) => {
+  const [, once] = useOnce();
+  const act = (action: () => Promise<unknown>, text: string, undoable = true) => once(() => decide(action, text, undoable));
+  const decide = async (action: () => Promise<unknown>, text: string, undoable: boolean) => {
+    if (performance.now() - decidedAt < SECOND_CLICK_MS) return;
+    setError(null);
     try {
       await action();
       onChanged();
@@ -110,19 +110,22 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
         text,
         undo: undoable
           ? async () => {
+              const still = onStay();
               await api.undo(id);
               onChanged();
-              onOpen(id);
+              if (still()) onOpen(id);
             }
           : undefined,
       });
+      if (!alive.current) return;
+      decidedAt = performance.now();
       goNext();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   };
 
-  if (error && !card) return <aside className="card"><p className="warn-text">{error}</p></aside>;
+  if (unloaded && !card) return <aside className="card"><p className="warn-text">{unloaded}</p></aside>;
   if (!card) return <aside className="card"><p className="muted">Загрузка…</p></aside>;
 
   const { row } = card;
@@ -192,7 +195,7 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
             Открыть в источнике
           </a>
         </div>
-        {error && <p className="warn-text">{error}</p>}
+        {(error ?? unloaded) && <p className="warn-text">{error ?? unloaded}</p>}
       </header>
 
       <div className="card-body">
@@ -241,10 +244,12 @@ export function Card({ id, rows, onOpen, onChanged, onToast, version, chatOpen, 
             managerQueries={settings.role.hiringManagerQueries}
             onPick={async (contact) => {
               if (applied) {
-                await api.addContact(id, contact);
-                await load();
-                onChanged();
-                onToast({ text: `Добавлен контакт: ${contact.value}` });
+                await once(async () => {
+                  await api.addContact(id, contact);
+                  await load();
+                  onChanged();
+                  onToast({ text: `Добавлен контакт: ${contact.value}` });
+                });
               } else {
                 setPicked((list) => [...list, contact]);
                 setMode('apply');
@@ -300,7 +305,7 @@ function ApplyFlow(props: {
   }, [props.picked]);
   const [warnings, setWarnings] = useState<ApplyWarning[]>(card.warnings);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, fail } = useFailure(`Отклик не отмечен: «${card.row.title}»`);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -351,7 +356,7 @@ function ApplyFlow(props: {
             await api.apply(card.row.id, contacts.filter((c) => c.value.trim()));
             props.onApplied();
           } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
+            fail(e);
           } finally {
             setBusy(false);
           }
@@ -400,13 +405,13 @@ function People(props: { card: VacancyCard; applied: boolean; managerQueries: st
   const { card } = props;
   const [people, setPeople] = useState<CompanyPeople | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, fail } = useFailure(`Поиск контактов: «${card.row.title}»`);
   const company = contactCompany(card);
 
   const searching = busy || card.row.working.includes('contacts');
-  useEffect(() => {
-    api.people(card.row.id).then(setPeople, () => setPeople(null));
-  }, [card.row.id, card.row.working.includes('contacts')]);
+  const load = () => api.people(card.row.id).then(setPeople, () => setPeople((now) => now ?? null));
+  useEffect(() => void load(), [card.row.id, card.row.working.includes('contacts')]);
+  useBack(load);
 
   const search = async () => {
     setBusy(true);
@@ -414,7 +419,7 @@ function People(props: { card: VacancyCard; applied: boolean; managerQueries: st
     try {
       setPeople(await api.searchPeople(card.row.id));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -568,6 +573,8 @@ function ContactsEditor({ contacts, onChange }: { contacts: ContactInput[]; onCh
   );
 }
 
+const generating = new Map<number, MessageFormat>();
+
 function Messages({
   card,
   initial,
@@ -583,40 +590,32 @@ function Messages({
   const saved = card.messages.find((m) => m.format === format) ?? null;
   const [wishes, setWishes] = useState('');
   const [maxChars, setMaxChars] = useState('');
-  const [draft, setDraft] = useState<ApplicationMessage | null>(saved);
+  const written = useMessageEdit(card.row.id, saved, format, onReload);
+  const draft = written.message;
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, fail, alive } = useFailure(`Письмо не написано: «${card.row.title}»`);
   const [copied, setCopied] = useState(false);
-  const alive = useRef(true);
-  useEffect(() => {
-    // StrictMode монтирует компонент дважды.
-    alive.current = true;
-    return () => void (alive.current = false);
-  }, []);
   const writing = busy || card.row.working.includes('message');
-  const onScreen = useRef(format);
-  onScreen.current = format;
+  const locked = writing && (generating.get(card.row.id) ?? format) === format;
 
   useEffect(() => {
-    const shown = card.messages.find((m) => m.format === format) ?? null;
-    setDraft(shown);
     setCopied(false);
     setError(null);
-    if (format === 'site' && shown?.maxChars) setMaxChars((current) => current || String(shown.maxChars));
-  }, [format, card.messages]);
+    if (format === 'site' && saved?.maxChars) setMaxChars((current) => current || String(saved.maxChars));
+  }, [format, saved?.updatedAt]);
 
   const generate = async () => {
     setBusy(true);
     setError(null);
+    generating.set(card.row.id, format);
     try {
       const limit = format === 'site' && maxChars ? Number(maxChars) : null;
-      const message = await api.generateMessage(card.row.id, format, limit, wishes);
-      if (!alive.current) return;
-      if (onScreen.current === format) setDraft(message);
-      await onReload();
+      await api.generateMessage(card.row.id, format, limit, wishes);
+      if (alive.current) await onReload();
     } catch (e) {
-      if (alive.current && onScreen.current === format) setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
+      generating.delete(card.row.id);
       if (alive.current) setBusy(false);
     }
   };
@@ -659,16 +658,40 @@ function Messages({
               className="subject"
               value={draft.subject ?? ''}
               placeholder="Тема"
-              onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
-              onBlur={() => api.saveMessage(card.row.id, format, draft.text, draft.subject).then(onReload)}
+              readOnly={locked}
+              onChange={(e) => written.change({ subject: e.target.value })}
+              onFocus={written.onFocus}
+              onBlur={written.onBlur}
             />
           )}
           <textarea
             rows={12}
             value={draft.text}
-            onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-            onBlur={() => api.saveMessage(card.row.id, format, draft.text, draft.subject).then(onReload)}
+            readOnly={locked}
+            onChange={(e) => written.change({ text: e.target.value })}
+            onFocus={written.onFocus}
+            onBlur={written.onBlur}
           />
+          {written.failed && (
+            <p className="warn-text small">
+              Правка не сохранена ·{' '}
+              <button className="link" onClick={written.save}>
+                Сохранить ещё раз
+              </button>
+            </p>
+          )}
+          {written.lost && (
+            <p className="warn-text small" title={written.lost.text}>
+              Письмо написано заново, а ваша прежняя правка не сохранилась ·{' '}
+              <button className="link" onClick={written.restore}>
+                Вернуть мою правку
+              </button>{' '}
+              ·{' '}
+              <button className="link" onClick={written.forget}>
+                Забыть её
+              </button>
+            </p>
+          )}
           {draft.stories.length > 0 && (
             <p className="muted small" title="Истории из списка историй; другой выбор — пожеланием: «возьми PR-08 вместо PR-01»">
               Истории: {draft.stories.join(' · ')}
@@ -716,7 +739,8 @@ function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyC
   const { row } = card;
   const [adding, setAdding] = useState(false);
   const [contact, setContact] = useState<ContactInput>({ type: 'telegram', value: '', name: '' });
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, fail } = useFailure(`Контакт не добавлен: «${row.title}»`);
+  const [saving, once] = useOnce();
   const days = row.lastContactAt ? daysSince(row.lastContactAt) : null;
   const [resumeSummary, setResumeSummary] = useState('');
   const canMessage = isPositiveVerdict(row.verdict);
@@ -766,18 +790,21 @@ function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyC
           <div className="row-gap">
             <button
               className="primary"
-              disabled={!contact.value.trim()}
-              onClick={async () => {
-                try {
-                  await api.addContact(row.id, contact);
-                  setAdding(false);
-                  setContact({ type: 'telegram', value: '', name: '' });
-                  await onReload();
-                  onChanged();
-                } catch (e) {
-                  setError(e instanceof Error ? e.message : String(e));
-                }
-              }}
+              disabled={!contact.value.trim() || saving}
+              onClick={() =>
+                once(async () => {
+                  setError(null);
+                  try {
+                    await api.addContact(row.id, contact);
+                    setAdding(false);
+                    setContact({ type: 'telegram', value: '', name: '' });
+                    await onReload();
+                    onChanged();
+                  } catch (e) {
+                    fail(e);
+                  }
+                })
+              }
             >
               Добавить — написал ещё одному рекрутеру
             </button>

@@ -1,15 +1,22 @@
 import { useState } from 'react';
 import type { AppState, LinkedinState, SourceProbe, SourceResult } from '../shared/types.ts';
-import { api } from './api.ts';
+import { Unanswered, api } from './api.ts';
 import { MOD, formatTime } from './common.tsx';
 
-export function TopBar({ state, onChange, onAgent }: { state: AppState; onChange: () => void; onAgent: () => void }) {
+export function TopBar({ state, onChange, onAgent }: { state: AppState; onChange: () => Promise<void>; onAgent: () => void }) {
   const { check, queue, settings } = state;
-  const [cap, setCap] = useState(settings.perWindowCap?.toString() ?? '');
+  const [typedCap, setTypedCap] = useState<string | null>(null);
 
   const run = async (action: () => Promise<unknown>) => {
     await action();
-    onChange();
+    await onChange();
+  };
+
+  const saveCap = async () => {
+    if (typedCap === null) return;
+    await api.settings({ perWindowCap: typedCap ? Number(typedCap) : null });
+    await onChange();
+    setTypedCap((now) => (now === typedCap ? null : now));
   };
 
   const shutdown = () => {
@@ -17,7 +24,11 @@ export function TopBar({ state, onChange, onAgent }: { state: AppState; onChange
 Сейчас анализируется вакансий: ${queue.running} — анализ продолжится при следующем запуске.` : '';
     if (!window.confirm(`Выключить Job Finder?${running}
 Запустить снова — ярлыком на рабочем столе.`)) return;
-    run(api.shutdown).catch(() => undefined);
+    void run(() =>
+      api.shutdown().catch((error: unknown) => {
+        if (!(error instanceof Unanswered)) throw error;
+      }),
+    );
   };
 
   return (
@@ -59,11 +70,11 @@ export function TopBar({ state, onChange, onAgent }: { state: AppState; onChange
       <label className="cap" title="Не больше N вакансий на анализ за 5-часовое окно, повтор после ошибки считается ещё раз; пусто — без ограничения">
         не больше
         <input
-          value={cap}
+          value={typedCap ?? settings.perWindowCap?.toString() ?? ''}
           inputMode="numeric"
           placeholder="—"
-          onChange={(e) => setCap(e.target.value.replace(/\D/g, ''))}
-          onBlur={() => run(() => api.settings({ perWindowCap: cap ? Number(cap) : null }))}
+          onChange={(e) => setTypedCap(e.target.value.replace(/\D/g, ''))}
+          onBlur={saveCap}
         />
         за окно
       </label>

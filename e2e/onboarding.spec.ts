@@ -13,6 +13,16 @@ Lumen Pay — Business Analyst, 2019–2024
 - Designed payment reconciliation with three partner banks.
 - Wrote API specifications for integrations.`;
 
+test('NFR-41: настройка — приложение пропало и вернулось: ошибка уходит сама', async ({ page }) => {
+  await page.goto('/');
+  const error = page.locator('.onb-error');
+  await expect(page.locator('.onb-steps')).toBeVisible();
+  await page.route('**/api/onboarding', (route) => route.abort('connectionreset'));
+  await expect(error).toContainText('приложение не отвечает');
+  await page.unroute('**/api/onboarding');
+  await expect(error).toHaveCount(0);
+});
+
 test('25: пустой профиль проходит настройку — резюме, роль, опыт, условия, источники — и попадает во «Входящие»', async ({ page }) => {
   test.setTimeout(120_000);
   const errors: string[] = [];
@@ -61,6 +71,22 @@ test('25: пустой профиль проходит настройку — р
   // UC-09: записи из резюме одним списком; одна реплика на весь список.
   await expect(pane.getByRole('heading', { name: 'Опыт: что делали' })).toBeVisible();
   await expect(pane.locator('.onb-table')).toContainText('Kafka');
+  // Второй щелчок двойного приходится на кнопку уже следующего шага — и его не закрывает.
+  await steps.getByRole('button', { name: /2\. Роль/ }).click();
+  await expect(next('Роль готова, дальше')).toBeEnabled();
+  await page.evaluate(() => {
+    const button = () => document.querySelector<HTMLButtonElement>('.onb-foot button');
+    button()?.click();
+    return new Promise<void>((done) => {
+      const again = () => {
+        if (!button()?.textContent?.includes('Список верен') || button()?.disabled) return void requestAnimationFrame(again);
+        button()?.click();
+        done();
+      };
+      again();
+    });
+  });
+  await expect(next('Список верен, дальше')).toBeEnabled();
   await say('шестое только видел');
   await expect(pane.locator('.onb-table')).not.toContainText('Kafka');
   await next('Список верен, дальше').click();

@@ -200,6 +200,10 @@ a.button:hover {
 }
 
 .offline {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: var(--bg);
   padding: 64px;
   text-align: center;
   color: var(--muted);

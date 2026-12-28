@@ -7,7 +7,7 @@ import type { Settings, VacancyCard } from '../shared/types.ts';
 import { HEADER_FIELDS, RESUME_LABEL, RESUME_LANGS, summaryWarnings, trimOne } from '../shared/resume.ts';
 import type { ResumeDoc, ResumeHeader, ResumeLang, ResumeView } from '../shared/resume.ts';
 import { api } from './api.ts';
-import { MOD } from './common.tsx';
+import { MOD, useFailure } from './common.tsx';
 
 declare global {
   interface Window {
@@ -287,19 +287,25 @@ function ResumeEditor(props: {
   onChat: (prefill: string) => void;
 }) {
   const [doc, setDoc] = useState(props.initial);
+  const latest = useRef(props.initial);
   const [overflow, setOverflow] = useState(false);
-  const changed = doc !== props.initial;
+  const change = (next: ResumeDoc) => {
+    latest.current = next;
+    setDoc(next);
+  };
+  const canLeave = (question: string) => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    return latest.current === props.initial || window.confirm(question);
+  };
   const { onCancel, onStep } = props;
   const cancel = useCallback(() => {
-    if (changed && !window.confirm('Отменить правки этого резюме?')) return;
-    onCancel();
-  }, [changed, onCancel]);
+    if (canLeave('Отменить правки этого резюме?')) onCancel();
+  }, [onCancel]);
   const stepTo = useCallback(
     (direction: -1 | 1) => {
-      if (changed && !window.confirm('Несохранённые правки пропадут. Перейти к другой версии?')) return;
-      onStep(direction);
+      if (canLeave('Несохранённые правки пропадут. Перейти к другой версии?')) onStep(direction);
     },
-    [changed, onStep],
+    [onStep],
   );
   useEffect(() => {
     const before = document.body.style.overflow;
@@ -323,10 +329,10 @@ function ResumeEditor(props: {
       <div
         className="resume-dialog-pages"
         onClick={(e) => {
-          if (!(e.target instanceof Element && e.target.closest('.resume-page'))) onCancel();
+          if (!(e.target instanceof Element && e.target.closest('.resume-page'))) cancel();
         }}
       >
-        <ResumeDocument doc={doc} header={props.view.header} lang={props.view.lang} style={props.view.style} editable onChange={setDoc} onOverflow={setOverflow} />
+        <ResumeDocument doc={doc} header={props.view.header} lang={props.view.lang} style={props.view.style} editable onChange={change} onOverflow={setOverflow} />
       </div>
       <div className="resume-dialog-side">
         <h3>Правка резюме</h3>
@@ -340,7 +346,7 @@ function ResumeEditor(props: {
           </button>
           <button onClick={cancel}>Отменить</button>
         </div>
-        <ResumeInfo doc={doc} summaryMax={props.view.summaryMaxChars} onChat={props.onChat} />
+        <ResumeInfo doc={doc} summaryMax={props.view.summaryMaxChars} onChat={(prefill) => canLeave('Несохранённые правки пропадут. Перейти к «Агенту»?') && props.onChat(prefill)} />
       </div>
     </div>,
     document.body,
@@ -352,7 +358,7 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
   const id = card.row.id;
   const [view, setView] = useState<ResumeView | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, fail, alive } = useFailure(`Резюме: «${card.row.title}»`);
   const [editing, setEditing] = useState<ResumeDoc | null>(null);
   const [overflow, setOverflow] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
@@ -372,8 +378,8 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
       setView(await api.buildResume(id));
       props.onChanged?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      await load().catch(() => undefined);
+      if (alive.current) await load().catch(() => undefined);
+      fail(e);
     } finally {
       setBusy(false);
     }
@@ -507,7 +513,7 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
                   const pdf = await api.resumePdf(id);
                   setSaved(`Сохранено: ${pdf.path}${pdf.copied ? ` · файл в буфере обмена — ${MOD}V` : ''}${pdf.overflow ? ' · не помещается на страницу' : ''}`);
                 } catch (e) {
-                  setError(e instanceof Error ? e.message : String(e));
+                  fail(e);
                 } finally {
                   setBusy(false);
                 }

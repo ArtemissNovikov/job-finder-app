@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { api } from './api.ts';
-import { Recorder } from './voice.ts';
+import { clock, useDictation } from './dictation.ts';
+import { addToDraft, sendDraft, settleSent, useDraft, writeDraft } from './drafts.ts';
 import { COUNTRIES_RULE, CountryListsView } from './Countries.tsx';
 import { LANGUAGE_LABEL } from '../shared/conditions.ts';
 import { GRADES, GRADE_LABEL } from '../shared/role.ts';
 import { FILTER_SOURCES, SOURCE_LABEL } from '../shared/filters.ts';
 import type { FilterSource } from '../shared/filters.ts';
+import { SECOND_CLICK_MS } from './common.tsx';
 import { MAP_SECTIONS, MARK_LABEL, STEP_BUTTON, STEP_HINT, STEP_TITLE, WELCOME, hasAgent } from '../shared/setup.ts';
-import type { FilterRow, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
+import type { FilterRow, OnbStep, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import type { AgentProposal, ChatMessage } from '../shared/types.ts';
 import { ProposalList, awaitingOf } from './Proposals.tsx';
 
@@ -27,7 +29,15 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => api.onboarding().then(setView, (e) => setError(e instanceof Error ? e.message : String(e))), []);
+  const [silent, setSilent] = useState<string | null>(null);
+  const load = useCallback(
+    () =>
+      api.onboarding().then(
+        (next) => (setView(next), setSilent(null)),
+        (e: unknown) => setSilent(e instanceof Error ? e.message : String(e)),
+      ),
+    [],
+  );
   useEffect(() => {
     void load();
     const timer = window.setInterval(() => void load(), 1500);
@@ -53,7 +63,13 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
     }
   }, [load]);
 
-  if (!view) return <main className="onb-loading">{error ? <p className="warn-text">{error}</p> : <p className="muted">Загрузка…</p>}</main>;
+  const closedAt = useRef(-SECOND_CLICK_MS);
+  const close = (step: OnbStep) => {
+    if (performance.now() - closedAt.current < SECOND_CLICK_MS) return;
+    void act(() => api.onbClose(step)).then(() => (closedAt.current = performance.now()));
+  };
+
+  if (!view) return <main className="onb-loading">{silent ? <p className="warn-text">{silent}</p> : <p className="muted">Загрузка…</p>}</main>;
   const step = view.openStep;
   const locked = busy || view.check.running;
   const canClose = view.steps.find((s) => s.id === step)?.canClose ?? false;
@@ -104,9 +120,9 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             </button>
           )}
         </header>
-        {error && (
+        {(error ?? silent) && (
           <p className="onb-error" role="alert">
-            {error}
+            {error ?? silent}
           </p>
         )}
 
@@ -121,10 +137,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
               {step === 'conditions' && <ConditionsObject view={view} busy={locked} act={act} />}
               {step === 'sources' && <SourcesObject view={view} busy={locked} act={act} />}
             </div>
-            <StepChat view={view} busy={locked} act={act} setError={setError} />
+            <StepChat key={step} view={view} busy={locked} act={act} setError={setError} />
             <footer className="onb-foot">
               <span className="muted small">{footNote(view)}</span>
-              <button type="button" className={canClose && (step !== 'sources' || allDecided(view)) ? 'primary' : undefined} disabled={!canClose || locked} onClick={() => act(() => api.onbClose(step))}>
+              <button type="button" className={canClose && (step !== 'sources' || allDecided(view)) ? 'primary' : undefined} disabled={!canClose || locked} onClick={() => close(step)}>
                 {STEP_BUTTON[step]}
               </button>
             </footer>
@@ -603,9 +619,9 @@ function FilterLine({ row, busy, act, folded }: { row: FilterRow; busy: boolean;
 
 function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: boolean; act: Act; setError: (e: string | null) => void }) {
   const step = view.openStep;
-  const [input, setInput] = useState('');
-  const [mic, setMic] = useState<'idle' | 'rec' | 'stt'>('idle');
-  const recorder = useRef<Recorder | null>(null);
+  const draft = `setup.${step}`;
+  const input = useDraft(draft);
+  const mic = useDictation(draft, (said) => addToDraft(draft, said), setError);
   const bottom = useRef<HTMLDivElement | null>(null);
   const messages = view.conversation?.messages ?? [];
   const awaiting = awaitingOf(view.conversation);
@@ -613,43 +629,17 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [messages.length, view.thinking]);
-  useEffect(() => () => recorder.current?.cancel(), []);
+
+  useEffect(() => {
+    if (view.conversation) settleSent(draft, view.conversation.messages);
+  }, [draft, view.conversation]);
 
   if (!hasAgent(step)) return null;
 
   const send = async () => {
     const clean = input.trim();
     if (!clean || busy || view.thinking) return;
-    setInput('');
-    const ok = await act(() => api.onbSay(step, clean));
-    if (!ok) setInput(clean);
-  };
-
-  const toggleMic = async () => {
-    if (mic === 'stt') return;
-    if (mic === 'rec') {
-      const r = recorder.current;
-      recorder.current = null;
-      if (!r) return setMic('idle');
-      setMic('stt');
-      try {
-        const { text } = await api.transcribe(await r.stop());
-        setInput((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text));
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setMic('idle');
-      }
-      return;
-    }
-    const r = new Recorder();
-    try {
-      await r.start();
-      recorder.current = r;
-      setMic('rec');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
+    await act(() => sendDraft(draft, clean, () => api.onbSay(step, clean)));
   };
 
   return (
@@ -674,8 +664,8 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
           value={input}
           disabled={busy}
           aria-label="Ответ агенту"
-          placeholder={mic === 'rec' ? 'Идёт запись — нажмите «Стоп»' : 'Ответ агенту — напишите или наговорите'}
-          onChange={(e) => setInput(e.target.value)}
+          placeholder={mic.state === 'rec' ? 'Идёт запись — нажмите «Стоп»' : 'Ответ агенту — напишите или наговорите'}
+          onChange={(e) => writeDraft(draft, e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
@@ -683,9 +673,14 @@ function StepChat({ view, busy, act, setError }: { view: OnboardingView; busy: b
             }
           }}
         />
-        <button type="button" className={mic === 'rec' ? 'mic recording' : 'mic'} disabled={busy || mic === 'stt'} onClick={toggleMic} title={mic === 'rec' ? 'Остановить запись' : 'Записать голос'}>
-          {mic === 'rec' ? '■ Стоп' : mic === 'stt' ? 'Распознаю…' : '🎤'}
+        <button type="button" className={mic.state === 'rec' ? 'mic recording' : 'mic'} disabled={busy || mic.state === 'stt'} onClick={mic.toggle} title={mic.state === 'rec' ? 'Остановить запись' : 'Записать голос'}>
+          {mic.state === 'rec' ? `■ Стоп · ${clock(mic.elapsed)}` : mic.state === 'stt' ? 'Распознаю…' : '🎤'}
         </button>
+        {mic.retry && (
+          <button type="button" onClick={mic.retry}>
+            Распознать ещё раз
+          </button>
+        )}
         <button type="button" disabled={busy || view.thinking || !input.trim()} onClick={() => send()}>
           Ответить
         </button>

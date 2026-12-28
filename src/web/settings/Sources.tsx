@@ -3,6 +3,7 @@ import { countryMismatch, filterBlocked, filterTitle, noRoleNote } from '../../s
 import type { Filter, FilterSource } from '../../shared/filters.ts';
 import type { HirifyStatus, LinkedinState, Settings, SourceInfo } from '../../shared/types.ts';
 import { api } from '../api.ts';
+import { useBack } from '../common.tsx';
 
 function FilterList({ settings, source, connected, busy, act, onAgent }: { settings: Settings; source: FilterSource; connected: boolean; busy: boolean; act: (action: () => Promise<unknown>, done?: string) => void; onAgent: () => void }) {
   const list = settings.filters.filter((f) => f.source === source);
@@ -95,6 +96,7 @@ export function SourcesSettings({ settings, linkedinState, onSaved, onAgent }: {
   useEffect(() => {
     load().catch((error: unknown) => setMessage(error instanceof Error ? error.message : String(error)));
   }, [load]);
+  useBack(() => load().then(() => setMessage(null)));
 
   const act = async (action: () => Promise<unknown>, done?: string) => {
     setBusy(true);
@@ -112,8 +114,10 @@ export function SourcesSettings({ settings, linkedinState, onSaved, onAgent }: {
   };
 
   const toggleSource = (id: string, on: boolean) => {
-    const next = on ? [...settings.enabledSources, id] : settings.enabledSources.filter((s) => s !== id);
-    void act(() => api.settings({ enabledSources: next }));
+    void act(async () => {
+      const now = await api.sources();
+      return api.settings({ enabledSources: now.filter((s) => (s.id === id ? on : s.enabled)).map((s) => s.id) });
+    });
   };
 
   return (

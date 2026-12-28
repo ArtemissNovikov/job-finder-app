@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AppState, VacancyRow } from '../shared/types.ts';
 import { api } from './api.ts';
@@ -27,7 +27,7 @@ type Tab = 'inbox' | 'applications' | 'rejected' | 'calendar' | 'duplicates' | '
 export function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [tab, setTab] = useState<Tab>('inbox');
-  const [offline, setOffline] = useState(false);
+  const [misses, setMisses] = useState(0);
   const [selected, setSelected] = useState<{ id: number } | null>(null);
   const [navRows, setNavRows] = useState<VacancyRow[]>([]);
   const [toast, setToast] = useState<ToastData | null>(null);
@@ -36,12 +36,18 @@ export function App() {
   const [globalChat, setGlobalChat] = useState<ChatPrefill | null>(null);
   const [settingsAsk, setSettingsAsk] = useState<ChatPrefill | null>(null);
 
+  const missed = useRef(false);
   const refresh = useCallback(async () => {
     try {
       setState(await api.state());
-      setOffline(false);
+      setMisses(0);
+      if (missed.current) {
+        missed.current = false;
+        setBump((n) => n + 1);
+        window.dispatchEvent(new Event('jf-back'));
+      }
     } catch {
-      setOffline(true);
+      setMisses((n) => n + 1);
     }
   }, []);
 
@@ -67,28 +73,48 @@ export function App() {
     setBump((n) => n + 1);
     void refresh();
   }, [refresh]);
-  const closeToast = useCallback(() => setToast(null), []);
+  useEffect(() => {
+    const onLost = () => void (missed.current = true);
+    window.addEventListener('jf-lost', onLost);
+    return () => window.removeEventListener('jf-lost', onLost);
+  }, []);
+  const closeToast = useCallback((closed: ToastData) => setToast((now) => (now === closed ? null : now)), []);
+  const moves = useRef(0);
+  const stay = () => {
+    const at = moves.current;
+    return () => moves.current === at;
+  };
 
-  if (offline) {
-    return (
-      <div className="offline">
-        Приложение не запущено — откройте ярлык Job Finder на рабочем столе.
-        <div className="small">Страница подключится сама.</div>
-      </div>
-    );
-  }
-  if (!state) return <div className="offline">Загрузка…</div>;
+  useEffect(() => {
+    const onFail = (e: PromiseRejectionEvent) => {
+      e.preventDefault();
+      setToast({ text: `Не получилось: ${e.reason instanceof Error ? e.reason.message : String(e.reason)}` });
+    };
+    window.addEventListener('unhandledrejection', onFail);
+    return () => window.removeEventListener('unhandledrejection', onFail);
+  }, []);
+
+  if (!state && !misses) return <div className="offline">Загрузка…</div>;
+  const offline = misses > (state ? 1 : 0) && (
+    <div className="offline">
+      Приложение не запущено — откройте ярлык Job Finder на рабочем столе.
+      <div className="small">Страница подключится сама, набранное останется.</div>
+    </div>
+  );
+  if (!state) return offline;
 
   const c = state.counts;
   const version = `${c.inbox}-${c.unseen}-${c.applications}-${c.rejected}-${c.rejectedUnseen}-${c.duplicates}-${c.interviews}-${c.interviewsPending}-${state.queue.pending}-${state.tasks.working}-${state.tasks.ready}-${bump}`;
 
   const selectTab = (next: Tab) => {
+    moves.current++;
     setTab(next);
     setSelected(null);
     setChat(null);
     setGlobalChat(null);
   };
   const open = (id: number | null) => {
+    moves.current++;
     if (id === null) {
       setChat(null);
       return setSelected(null);
@@ -103,6 +129,7 @@ export function App() {
     setChat({ text, nonce: Date.now() });
   };
   const openApplication = (vacancyId: number) => {
+    moves.current++;
     setTab('applications');
     setGlobalChat(null);
     setChat(null);
@@ -117,7 +144,15 @@ export function App() {
     openChat(disagreeText(row.verdict));
   };
 
-  if (!state.setupPassed) return <Onboarding onDone={refresh} />;
+  if (!state.setupPassed) {
+    return (
+      <>
+        <Onboarding onDone={refresh} />
+        {offline}
+        <Toast toast={toast} onClose={closeToast} />
+      </>
+    );
+  }
 
   return (
     <div className="app">
@@ -149,7 +184,7 @@ export function App() {
       <main className={chatOpen || (agentOpen && split) ? 'split with-chat' : split ? 'split' : agentOpen ? 'with-agent' : ''}>
         <div className="list-pane">
           {chatOpen && selected && (
-            <AgentChat vacancyId={selected.id} prefill={chat} onClose={() => setChat(null)} onChanged={changed} />
+            <AgentChat key={selected.id} vacancyId={selected.id} prefill={chat} onClose={() => setChat(null)} onChanged={changed} />
           )}
           {agentOpen && <AgentChat vacancyId={null} prefill={globalChat} onClose={() => setGlobalChat(null)} onChanged={changed} />}
           {/* Под чатом список скрыт, но живёт: задаёт порядок навигации в карточке. */}
@@ -194,9 +229,11 @@ export function App() {
         </div>
         {split && selected && (
           <Card
+            key={selected.id}
             id={selected.id}
             rows={navRows}
             onOpen={open}
+            onStay={stay}
             onChanged={changed}
             onToast={setToast}
             version={version}
@@ -206,6 +243,7 @@ export function App() {
           />
         )}
       </main>
+      {offline}
       <Toast toast={toast} onClose={closeToast} />
     </div>
   );

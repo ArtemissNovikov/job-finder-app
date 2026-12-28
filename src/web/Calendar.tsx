@@ -174,7 +174,7 @@ export function CalendarView({ settings, version, onOpen, onReschedule, onToast,
   };
   const text = slotsText([...picked.values()], targetTz, lang);
   const copy = async () => {
-    await navigator.clipboard.writeText(text).catch(() => undefined);
+    await navigator.clipboard.writeText(text);
     setCopied(true);
   };
 

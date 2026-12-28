@@ -1,4 +1,4 @@
-import { Component, useEffect, useState } from 'react';
+import { Component, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Reason, TaskKind, VacancyRow, VacancyStatus, Verdict } from '../shared/types.ts';
 import { STATUS_LABEL, VERDICT_LABEL } from '../shared/types.ts';
@@ -121,15 +121,60 @@ export function useList<T>(load: () => Promise<T[]>, version: string): T[] | nul
   return rows;
 }
 
+export const SECOND_CLICK_MS = 600;
+
+export function useOnce(): [boolean, (action: () => Promise<unknown>) => Promise<void>] {
+  const running = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const once = async (action: () => Promise<unknown>) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+  return [busy, once];
+}
+
+export function useBack(load: () => unknown): void {
+  const latest = useRef(load);
+  latest.current = load;
+  useEffect(() => {
+    const onBack = () => void latest.current();
+    window.addEventListener('jf-back', onBack);
+    return () => window.removeEventListener('jf-back', onBack);
+  }, []);
+}
+
+export function useFailure(place: string) {
+  const [error, setError] = useState<string | null>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => void (alive.current = false);
+  }, []);
+  const fail = (e: unknown) => {
+    const why = e instanceof Error ? e.message : String(e);
+    if (!alive.current) throw new Error(`${place} — ${why}`);
+    setError(why);
+  };
+  return { error, setError, fail, alive };
+}
+
 export interface ToastData {
   text: string;
   undo?: () => Promise<void>;
 }
 
-export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: () => void }) {
+export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: (toast: ToastData) => void }) {
+  const [, once] = useOnce();
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(onClose, 8000);
+    const timer = setTimeout(() => onClose(toast), 8000);
     return () => clearTimeout(timer);
   }, [toast, onClose]);
   if (!toast) return null;
@@ -140,15 +185,17 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
       {undo && (
         <button
           className="quiet"
-          onClick={async () => {
-            await undo();
-            onClose();
-          }}
+          onClick={() =>
+            once(async () => {
+              await undo();
+              onClose(toast);
+            })
+          }
         >
           Отменить
         </button>
       )}
-      <button className="quiet" onClick={onClose} aria-label="Закрыть">
+      <button className="quiet" onClick={() => onClose(toast)} aria-label="Закрыть">
         ✕
       </button>
     </div>

@@ -3,11 +3,12 @@ import type { AgentProposal, ChatMessage, Conversation, VacancyStatus, Verdict }
 import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import { oneOf } from '../shared/read.ts';
 import { RESUME_LANGS } from '../shared/resume.ts';
-import { disagreeText, keysOf } from './common.tsx';
+import { disagreeText, keysOf, useBack, useFailure, useOnce } from './common.tsx';
 import { ACTIVE_STATUSES, isPositiveVerdict } from '../shared/types.ts';
 import { ProposalList, awaitingOf } from './Proposals.tsx';
 import { api } from './api.ts';
-import { MAX_RECORD_MS, Recorder, micError } from './voice.ts';
+import { WAVE_BARS, clock, useDictation } from './dictation.ts';
+import { addToDraft, readDraft, sendDraft, settleSent, useDraft, writeDraft } from './drafts.ts';
 
 export interface ChatPrefill {
   text: string;
@@ -21,19 +22,49 @@ interface ChatProps {
   onChanged: () => void;
 }
 
-type MicState = 'idle' | 'rec' | 'stt';
+const answering = new Map<string, Promise<Conversation>>();
+
+function ask(vacancyId: number | null, said: string): Promise<Conversation> {
+  const draft = draftOf(vacancyId);
+  const answer = sendDraft(draft, said, () => api.say(vacancyId, said)).finally(() => answering.delete(draft));
+  answering.set(draft, answer);
+  return answer;
+}
+
+let usedHint = 0;
+const onScreen = new Set<string>();
+
+const draftOf = (vacancyId: number | null) => `chat.${vacancyId ?? 'settings'}`;
 
 export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps) {
   const [conversation, setConversation] = useState<Conversation | null>(null);
-  const [input, setInput] = useState('');
+  const draft = draftOf(vacancyId);
+  const typed = useDraft(draft);
+  const [suggested, setSuggested] = useState('');
+  const hint = useRef('');
+  hint.current = suggested;
+  const input = typed.trim() ? typed : suggested || typed;
+  const type = (value: string) => {
+    setSuggested('');
+    writeDraft(draft, value);
+  };
+  const suggest = (value: string) => {
+    const now = readDraft(draft);
+    if (!now.trim()) setSuggested(value);
+    else if (value && !now.endsWith(value)) addToDraft(draft, value, '\n');
+    field.current?.focus();
+  };
+  const [unloaded, setUnloaded] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [mic, setMic] = useState<MicState>('idle');
-  const [elapsed, setElapsed] = useState(0);
-  const [levels, setLevels] = useState<number[]>([]);
-  const recorder = useRef<Recorder | null>(null);
-  const timer = useRef<number | null>(null);
+  const title = useRef('Агент');
+  const { error, setError, fail, alive } = useFailure(title.current);
+  const mic = useDictation(draft, (said) => {
+    if (!readDraft(draft).trim() && hint.current) writeDraft(draft, hint.current);
+    setSuggested('');
+    addToDraft(draft, said);
+    field.current?.focus();
+  }, setError);
   const bottom = useRef<HTMLDivElement | null>(null);
   const field = useRef<HTMLTextAreaElement | null>(null);
 
@@ -43,104 +74,77 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
   const [context, setContext] = useState<HintContext | null>(null);
 
   useEffect(() => {
-    setConversation(null);
-    setError(null);
-    setContext(null);
-    api.conversation(vacancyId).then(setConversation, (e) => setError(String(e)));
-    if (vacancyId !== null) {
-      api.card(vacancyId).then(
-        (card) => setContext({ status: card.row.status, verdict: card.row.userVerdict ?? card.row.verdict, interviews: card.interviews.filter((i) => i.outcome === null).length }),
-        () => undefined,
-      );
-    }
-  }, [vacancyId]);
+    const running = answering.get(draft);
+    if (running) void follow(running);
+    void load();
+    onScreen.add(draft);
+    return () => void onScreen.delete(draft);
+  }, []);
+  useBack(() => load());
 
   useEffect(() => {
-    if (!prefill) return;
-    setInput(prefill.text);
-    field.current?.focus();
+    if (!prefill || prefill.nonce <= usedHint) return;
+    usedHint = prefill.nonce;
+    suggest(prefill.text);
   }, [prefill?.nonce]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [conversation?.messages.length, waiting]);
 
-  useEffect(
-    () => () => {
-      recorder.current?.cancel();
-      if (timer.current) window.clearInterval(timer.current);
-    },
-    [vacancyId],
-  );
+  const asked = useRef(0);
+  const show = (next: Conversation) => {
+    asked.current++;
+    setConversation(next);
+    settleSent(draft, next.messages);
+  };
+  const load = async () => {
+    const turn = asked.current;
+    if (vacancyId !== null) {
+      api.card(vacancyId).then(
+        (card) => {
+          title.current = `«${card.row.title}»`;
+          setContext({ status: card.row.status, verdict: card.row.userVerdict ?? card.row.verdict, interviews: card.interviews.filter((i) => i.outcome === null).length });
+        },
+        () => undefined,
+      );
+    }
+    try {
+      const next = await api.conversation(vacancyId);
+      if (turn === asked.current) show(next);
+      setUnloaded(null);
+    } catch (e) {
+      setUnloaded(e instanceof Error ? e.message : String(e));
+    }
+  };
 
-  const send = async () => {
-    const text = input.trim();
-    if (!text || waiting || saving) return;
+  const follow = async (answer: Promise<Conversation>) => {
     setWaiting(true);
     setError(null);
-    setConversation((c) => (c ? { ...c, messages: [...c.messages, localMessage(text)] } : c));
-    setInput('');
     try {
-      const next = await api.say(vacancyId, text);
-      setConversation(next);
+      const next = await answer;
+      show(next);
       const last = next.messages[next.messages.length - 1];
       if (last?.applied.length) onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setInput(text);
-      api.conversation(vacancyId).then(setConversation, () => undefined);
+      if (alive.current || !onScreen.has(draft)) fail(e);
+      api.conversation(vacancyId).then(show, () => undefined);
     } finally {
       setWaiting(false);
     }
   };
 
+  const send = async () => {
+    const said = input.trim();
+    if (!said || waiting || saving) return;
+    setConversation((c) => (c ? { ...c, messages: [...c.messages, localMessage(said)] } : c));
+    setSuggested('');
+    await follow(ask(vacancyId, said));
+  };
+
   const sayYes = async (agreed: AgentProposal[]) => {
     setSaving(true);
-    await refresh(() => api.sayYes(vacancyId, agreed));
-    setSaving(false);
-  };
-
-  const stopRecording = async () => {
-    if (timer.current) window.clearInterval(timer.current);
-    timer.current = null;
-    const r = recorder.current;
-    recorder.current = null;
-    if (!r) return;
-    setMic('stt');
-    try {
-      const wav = await r.stop();
-      const { text } = await api.transcribe(wav);
-      setInput((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text));
-      field.current?.focus();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setMic('idle');
-    }
-  };
-
-  const toggleMic = async () => {
-    if (mic === 'rec') return stopRecording();
-    if (mic === 'stt') return;
-    setError(null);
-    const r = new Recorder();
-    try {
-      await r.start();
-    } catch (e) {
-      setError(micError(e));
-      return;
-    }
-    recorder.current = r;
-    setMic('rec');
-    setElapsed(0);
-    setLevels([]);
-    const started = Date.now();
-    timer.current = window.setInterval(() => {
-      const ms = Date.now() - started;
-      setElapsed(ms);
-      setLevels((list) => [...list.slice(-(WAVE_BARS - 1)), r.level()]);
-      if (ms >= MAX_RECORD_MS) void stopRecording();
-    }, 80);
+    await refresh(() => api.sayYes(vacancyId, agreed)).finally(() => setSaving(false));
   };
 
   const pickResume = async (file: File | undefined) => {
@@ -149,7 +153,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
     try {
       setUpload(await api.uploadResume(file));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       if (fileInput.current) fileInput.current.value = '';
     }
@@ -160,11 +164,11 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
     setWaiting(true);
     setError(null);
     try {
-      setConversation(await api.confirmResume(upload.id, contacts, lang));
+      show(await api.confirmResume(upload.id, contacts, lang));
       setUpload(null);
       onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     } finally {
       setWaiting(false);
     }
@@ -175,23 +179,25 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
     setError(null);
     try {
       await api.clearChat(vacancyId);
-      setConversation(await api.conversation(vacancyId));
+      show(await api.conversation(vacancyId));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      fail(e);
     }
   };
 
-  const refresh = async (action: () => Promise<unknown>) => {
-    setError(null);
-    try {
-      await action();
-      setConversation(await api.conversation(vacancyId));
-      onChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      api.conversation(vacancyId).then(setConversation, () => undefined);
-    }
-  };
+  const [, once] = useOnce();
+  const refresh = (action: () => Promise<unknown>) =>
+    once(async () => {
+      setError(null);
+      try {
+        await action();
+        show(await api.conversation(vacancyId));
+        onChanged();
+      } catch (e) {
+        fail(e);
+        api.conversation(vacancyId).then(show, () => undefined);
+      }
+    });
 
   const sees =
     vacancyId === null
@@ -200,11 +206,6 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
 
   const awaiting = awaitingOf(conversation);
   const hints = chatHints(vacancyId, context);
-  const hint = (text: string) => {
-    setInput(text);
-    field.current?.focus();
-  };
-
   return (
     <section className="chat">
       <header className="chat-head">
@@ -220,7 +221,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       </header>
 
       <div className="chat-log">
-        {!conversation && !error && <p className="muted">Загрузка…</p>}
+        {!conversation && !(error ?? unloaded) && <p className="muted">Загрузка…</p>}
         {conversation?.messages.length === 0 && (
           <p className="muted small">
             {vacancyId === null
@@ -242,22 +243,22 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
         {hints.length > 0 && (
           <div className="chat-hints">
             {hints.map((h) => (
-              <button key={h.label} className="chip" onClick={() => hint(h.text)}>
+              <button key={h.label} className="chip" onClick={() => suggest(h.text)}>
                 {h.label}
               </button>
             ))}
           </div>
         )}
         {upload && <ResumeContactsForm upload={upload} busy={waiting} onSend={sendResume} onCancel={() => setUpload(null)} />}
-        {mic === 'rec' ? (
-          <Wave levels={levels} />
+        {mic.state === 'rec' ? (
+          <Wave levels={mic.levels} />
         ) : (
           <textarea
             ref={field}
             rows={4}
             value={input}
             placeholder="Наговорите или напишите…"
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => type(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
@@ -268,15 +269,20 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
         )}
         <div className="row-gap">
           <button
-            className={mic === 'rec' ? 'mic recording' : 'mic'}
-            disabled={mic === 'stt'}
-            onClick={toggleMic}
-            title={mic === 'rec' ? 'Остановить запись' : 'Записать голос — нажмите ещё раз, чтобы остановить'}
+            className={mic.state === 'rec' ? 'mic recording' : 'mic'}
+            disabled={mic.state === 'stt'}
+            onClick={mic.toggle}
+            title={mic.state === 'rec' ? 'Остановить запись' : 'Записать голос — нажмите ещё раз, чтобы остановить'}
           >
-            {mic === 'rec' ? '■ Стоп' : mic === 'stt' ? 'Распознаю…' : '🎤'}
+            {mic.state === 'rec' ? '■ Стоп' : mic.state === 'stt' ? 'Распознаю…' : '🎤'}
           </button>
-          {mic === 'rec' && <span className="rec-time">{clock(elapsed)} · нажмите ещё раз — стоп</span>}
-          {vacancyId === null && mic === 'idle' && (
+          {mic.retry && (
+            <button type="button" onClick={mic.retry}>
+              Распознать ещё раз
+            </button>
+          )}
+          {mic.state === 'rec' && <span className="rec-time">{clock(mic.elapsed)} · нажмите ещё раз — стоп</span>}
+          {vacancyId === null && mic.state === 'idle' && (
             <>
               <input ref={fileInput} type="file" hidden accept=".pdf,.docx,.txt,.md" onChange={(e) => pickResume(e.target.files?.[0])} />
               <button type="button" disabled={waiting || !!upload} onClick={() => fileInput.current?.click()} title="PDF, DOCX или текст: контакты приложение уберёт само, агенту уйдёт текст без них">
@@ -285,11 +291,11 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
             </>
           )}
           <span className="spacer" />
-          <button className="primary" disabled={!input.trim() || waiting || saving || mic !== 'idle'} onClick={() => send()}>
+          <button className="primary" disabled={!input.trim() || waiting || saving || mic.state !== 'idle'} onClick={() => send()}>
             Отправить
           </button>
         </div>
-        {error && <p className="warn-text small">{error}</p>}
+        {(error ?? unloaded) && <p className="warn-text small">{error ?? unloaded}</p>}
       </div>
     </section>
   );
@@ -408,8 +414,6 @@ function HistoryMeter({ conversation, onClear }: { conversation: Conversation; o
   );
 }
 
-const WAVE_BARS = 60;
-
 function Wave({ levels }: { levels: number[] }) {
   const bars = [...Array.from({ length: Math.max(0, WAVE_BARS - levels.length) }, () => 0), ...levels];
   return (
@@ -442,9 +446,4 @@ function chatHints(vacancyId: number | null, context: HintContext | null): { lab
 
 function localMessage(text: string): ChatMessage {
   return { id: -Date.now(), role: 'user', text, proposals: [], applied: [], errors: [], recheck: null, createdAt: new Date().toISOString() };
-}
-
-function clock(ms: number): string {
-  const s = Math.floor(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }

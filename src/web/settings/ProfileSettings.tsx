@@ -5,6 +5,7 @@ import { plural } from '../../shared/text.ts';
 import type { ProximityEntry, Settings, StoriesView } from '../../shared/types.ts';
 import { api } from '../api.ts';
 import { AgentChat } from '../Chat.tsx';
+import { useBack } from '../common.tsx';
 import type { ChatPrefill } from '../Chat.tsx';
 import { ConditionsView } from './ConditionsView.tsx';
 import { MapView } from './MapView.tsx';
@@ -32,6 +33,7 @@ export function ProfileSettings({ settings, onChanged, ask }: { settings: Settin
   useEffect(() => {
     void load();
   }, [load]);
+  useBack(load);
 
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {

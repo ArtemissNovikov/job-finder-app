@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { UsageSummary } from '../../shared/types.ts';
 import { api } from '../api.ts';
+import { useBack } from '../common.tsx';
 
 const KIND_LABEL: Record<string, string> = {
   analysis: 'Анализ вакансий',
@@ -15,9 +16,9 @@ const KIND_LABEL: Record<string, string> = {
 
 export function UsageView() {
   const [data, setData] = useState<UsageSummary[] | null>(null);
-  useEffect(() => {
-    api.usage().then(setData, () => setData(null));
-  }, []);
+  const load = () => api.usage().then(setData, () => undefined);
+  useEffect(() => void load(), []);
+  useBack(load);
   if (!data) return null;
   const tokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)} тыс.` : String(n));
   return (

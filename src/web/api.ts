@@ -36,12 +36,17 @@ export interface ContactInput {
   name?: string | null;
 }
 
-async function request<T>(method: string, path: string, body?: unknown, okStatuses: number[] = [409]): Promise<T> {
+export class Unanswered extends Error {}
+
+async function request<T>(method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<T> {
   const raw = body instanceof Blob;
   const response = await fetch(path, {
     method,
     headers: body === undefined ? undefined : { 'content-type': raw ? body.type : 'application/json' },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
+  }).catch(() => {
+    window.dispatchEvent(new Event('jf-lost'));
+    throw new Unanswered('приложение не отвечает');
   });
   if (!response.ok && !okStatuses.includes(response.status)) {
     const { error } = record(await response.json().catch(() => null));
