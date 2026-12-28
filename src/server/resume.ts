@@ -1,7 +1,7 @@
 import { transaction } from './db.ts';
 import type { Db } from './db.ts';
 import type { Reason, Settings, VacancyCard } from '../shared/types.ts';
-import { isPositiveVerdict } from '../shared/types.ts';
+import { isPositiveVerdict, standingVerdict } from '../shared/types.ts';
 import { readResumeChoice } from '../shared/resume.ts';
 import type { ResumeDoc, ResumeHeader, ResumeLang, ResumeView } from '../shared/resume.ts';
 import { strings } from '../shared/read.ts';
@@ -59,7 +59,7 @@ export function getView(db: Db, vacancyId: number): ResumeView {
   const failed = repo.resumeError(db, vacancyId);
   const lang = current?.lang ?? failed?.lang ?? vacancyLang(card);
   const missing = missingFor(db, settings, lang);
-  const applicable = isPositiveVerdict(card.row.verdict);
+  const applicable = isPositiveVerdict(standingVerdict(card.row));
   const doc = current?.doc ?? null;
   const status: ResumeView['status'] = !applicable
     ? 'not_applicable'

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ApplicationRow, VacancyStatus } from '../shared/types.ts';
-import { AFTER_APPLY_STATUSES, CONTACT_TYPE_LABEL, STATUS_LABEL } from '../shared/types.ts';
+import { AFTER_APPLY_STATUSES, CONTACT_TYPE_LABEL, STATUS_LABEL, companyLabel } from '../shared/types.ts';
 import { oneOf } from '../shared/read.ts';
 import { api } from './api.ts';
-import { RowTask, SortHeader, formatTime, keysOf, rowStripe, sortRows, useList, useSort } from './common.tsx';
-import type { SortColumn } from './common.tsx';
+import { RowTask, SortHeader, formatTime, keysOf, rowStripe, sortRows, statusSet, useList, useSort } from './common.tsx';
+import type { SortColumn, ToastData } from './common.tsx';
 
 type Filter = 'active' | 'finished' | 'skipped';
 const FILTER_LABEL: Record<Filter, string> = { active: 'Активные', finished: 'Завершённые', skipped: 'Пропущенные' };
@@ -26,6 +26,7 @@ export function Applications(props: {
   narrow: boolean;
   onOpen: (id: number) => void;
   onRows: (rows: ApplicationRow[]) => void;
+  onToast: (toast: ToastData) => void;
   onChanged: () => void;
 }) {
   const [filter, setFilter] = useState<Filter>('active');
@@ -43,14 +44,14 @@ export function Applications(props: {
       <div className="list-toolbar">
         <div className="segmented">
           {keysOf(FILTER_LABEL).map((f) => (
-            <button key={f} className={f === filter ? 'active' : ''} onClick={() => setFilter(f)}>
+            <button key={f} className={f === filter && !query.trim() ? 'active' : ''} onClick={() => (setFilter(f), setQuery(''))}>
               {FILTER_LABEL[f]}
             </button>
           ))}
         </div>
         <input
           className="search"
-          placeholder="Поиск: вакансия, компания, @ник, почта, имя рекрутера"
+          placeholder="Поиск по всем откликам: вакансия, компания, @ник, почта, имя рекрутера"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -90,7 +91,7 @@ export function Applications(props: {
                   <div className="row-title">
                     <span>{row.title}</span>
                   </div>
-                  <div className="muted small row-sub">{row.company ?? 'Неизвестно'}</div>
+                  <div className="muted small row-sub">{companyLabel(row) ?? 'Неизвестно'}</div>
                   <RowTask row={row} />
                 </td>
                 {!props.narrow && (
@@ -101,9 +102,10 @@ export function Applications(props: {
                         onChange={async (e) => {
                           const status = oneOf(choicesFor(row.status), e.target.value);
                           if (!status) return;
-                          await api.setStatus(row.id, status);
-                          setReload((n) => n + 1);
-                          props.onChanged();
+                          const { event } = await api.setStatus(row.id, status);
+                          const changed = () => (setReload((n) => n + 1), props.onChanged());
+                          changed();
+                          props.onToast({ text: statusSet(row, status), undo: () => api.undo(row.id, event).then(changed) });
                         }}
                       >
                         {choicesFor(row.status).map((s) => (

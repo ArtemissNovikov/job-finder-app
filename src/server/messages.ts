@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Db } from './db.ts';
 import type { ApplicationMessage, MessageFormat, ProximityEntry, Reason, Settings } from '../shared/types.ts';
-import { MESSAGE_FORMAT_LABEL, isPositiveVerdict } from '../shared/types.ts';
+import { MESSAGE_FORMAT_LABEL, isPositiveVerdict, standingVerdict } from '../shared/types.ts';
 import { orNull, readable, record, strings, text } from '../shared/read.ts';
 import { getCard, saveMessage } from './applications.ts';
 import { getStoriesDoc, listProximityMap, renderProximityMap } from './profile.ts';
@@ -129,8 +129,7 @@ export async function generateMessage(
 ): Promise<MessageOutcome> {
   const { db, sandboxDir, stylePath, resumePath, command = 'claude' } = options;
   const card = getCard(db, vacancyId);
-  const verdict = card.row.verdict;
-  if (!isPositiveVerdict(verdict)) {
+  if (!isPositiveVerdict(standingVerdict(card.row))) {
     return { kind: 'error', message: 'сообщение пишется только для подходящих вакансий (BR-08)' };
   }
   const maxChars = maxCharsFor(request.format, settings, request.maxChars);

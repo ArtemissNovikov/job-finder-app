@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { VERDICTS, VERDICT_LABEL, refusalKind } from '../shared/types.ts';
+import { VERDICTS, VERDICT_LABEL, companyLabel, refusalKind } from '../shared/types.ts';
 import type { VacancyRow } from '../shared/types.ts';
 import { api } from './api.ts';
 import { RowTask, SortHeader, VerdictBadge, daysAgo, isUnseen, mainReason, notes, rowStripe, sortRows, sourceGroup, sourceLabel, useList, useSort } from './common.tsx';
@@ -190,7 +190,7 @@ function VacancyTable(props: {
                   <span>{row.title}</span>
                 </div>
                 <div className="muted small row-sub">
-                  {row.company ?? 'Неизвестно'} · {sourceLabel(row.sourceId)}
+                  {companyLabel(row) ?? 'Неизвестно'} · {sourceLabel(row.sourceId)}
                   {narrow && (
                     <>
                       {' · '}

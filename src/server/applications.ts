@@ -1,7 +1,7 @@
 import type { Db } from './db.ts';
 import { transaction } from './db.ts';
 import type { ApplicationRow, ApplyWarning, Channel, ContactType, StatusEvent, VacancyCard, VacancyStatus, Verdict } from '../shared/types.ts';
-import { ACTIVE_STATUSES, AFTER_APPLY_STATUSES, FINISHED_STATUSES, RECHECK_STATUSES, VERDICTS, VERDICT_LABEL, verdictStatus } from '../shared/types.ts';
+import { ACTIVE_STATUSES, AFTER_APPLY_STATUSES, FINISHED_STATUSES, RECHECK_STATUSES, VERDICTS, VERDICT_LABEL, companyLabel, verdictStatus } from '../shared/types.ts';
 import * as repo from './repo.ts';
 import { daysSince, ddmm } from '../shared/time.ts';
 import { normalizeCompany, normalizeText } from './dedup.ts';
@@ -178,17 +178,18 @@ export function sweepIgnored(db: Db, at = new Date()): number {
   return ids.length;
 }
 
+const companiesOf = (row: { company: string | null; client: string | null }) => [row.company, row.client].flatMap((name) => (name ? [normalizeCompany(name)] : []));
+
 export function applyWarnings(db: Db, id: number, contactValues: string[] = []): ApplyWarning[] {
-  const v = vacancy(db, id);
+  const row = repo.findVacancy(db, id);
+  if (!row) throw new ActionError('вакансия не найдена');
   const warnings: ApplyWarning[] = [];
-  if (v.company) {
-    const key = normalizeCompany(v.company);
-    const tz = repo.getSettings(db).timeZone;
-    for (const o of repo.otherApplications(db, id)) {
-      if (normalizeCompany(o.company) !== key) continue;
-      const date = o.appliedAt ? ` от ${ddmm(new Date(o.appliedAt), tz)}` : '';
-      warnings.push({ kind: 'company', text: `В ${o.company} уже есть ваш отклик${date}: «${o.title}».` });
-    }
+  const own = companiesOf(row);
+  const tz = repo.getSettings(db).timeZone;
+  for (const o of own.length ? repo.otherApplications(db, id) : []) {
+    if (!companiesOf(o).some((name) => own.includes(name))) continue;
+    const date = o.appliedAt ? ` от ${ddmm(new Date(o.appliedAt), tz)}` : '';
+    warnings.push({ kind: 'company', text: `В ${companyLabel(o)} уже есть ваш отклик${date}: «${o.title}».` });
   }
   const seen = new Set<string>();
   for (const value of contactValues) {
@@ -244,20 +245,21 @@ export function recheck(db: Db, ids: number[]): number[] {
 export type ApplicationFilter = 'active' | 'finished' | 'skipped';
 
 const FILTER_STATUSES: Record<ApplicationFilter, VacancyStatus[]> = { active: ACTIVE_STATUSES, finished: FINISHED_STATUSES, skipped: ['skipped'] };
+const SEARCHED = Object.values(FILTER_STATUSES).flat();
 
 export function listApplications(db: Db, filter: ApplicationFilter, query: string): ApplicationRow[] {
-  const rows = repo.listVacancies(db, FILTER_STATUSES[filter], 'updated').map((row) => ({
+  const q = query.trim();
+  const rows = repo.listVacancies(db, q ? SEARCHED : FILTER_STATUSES[filter], 'updated').map((row) => ({
     ...row,
     contacts: repo.contactsOf(db, row.id),
     daysWithoutReply: row.status === 'applied' && row.lastContactAt ? daysSince(row.lastContactAt) : null,
   }));
-  const q = query.trim();
   if (!q) return rows;
   const text = normalizeText(q);
   const contact = normalizeContact(q);
   return rows.filter(
     (r) =>
-      normalizeText(`${r.title} ${r.company ?? ''}`).includes(text) ||
+      normalizeText(`${r.title} ${r.company ?? ''} ${r.client ?? ''}`).includes(text) ||
       r.contacts.some((c) => normalizeContact(c.value).includes(contact) || (c.name && normalizeText(c.name).includes(text))),
   );
 }

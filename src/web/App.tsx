@@ -201,6 +201,7 @@ export function App() {
                 narrow={split}
                 onOpen={open}
                 onRows={setNavRows}
+                onToast={setToast}
                 onChanged={changed}
               />
             )}

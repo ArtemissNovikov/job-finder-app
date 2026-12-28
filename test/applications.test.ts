@@ -6,6 +6,9 @@ import * as repo from '../src/server/repo.ts';
 import * as app from '../src/server/applications.ts';
 import { highlight } from '../src/web/highlight.ts';
 import type { Reason, Verdict } from '../src/shared/types.ts';
+import { generateMessage } from '../src/server/messages.ts';
+import * as resume from '../src/server/resume.ts';
+import { launches } from './fake-claude.ts';
 import { undoLast } from './support.ts';
 
 function freshDb() {
@@ -281,4 +284,55 @@ test('08 ST-04: перепроверка — только «К решению» 
   const [open, rejected, skipped] = [analyzed(db, 1, 'ok'), analyzed(db, 2, 'no'), analyzed(db, 3, 'ok')];
   app.skip(db, skipped);
   assert.deepEqual(app.recheck(db, [open, rejected, skipped, 999]), [open, rejected]);
+});
+
+/** Вакансия с фактами из анализа: публикатор и клиент агентства. */
+function published(db: ReturnType<typeof freshDb>, n: number, company: string | null, agencyClient: string | null) {
+  ingest(db, 'demo', { externalId: String(n), url: `https://example.com/${n}`, title: `Аналитик ${n}`, company, description: `Вакансия номер ${n}, свой текст ${'y'.repeat(n)}.`, publishedAt: null });
+  const [job] = repo.claimJobs(db, 1);
+  repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1, details: { facts: { publisher: agencyClient ? 'agency' : 'employer', agencyClient } } });
+  return job.vacancyId;
+}
+
+test('BR-08, BR-09: отметили «Подходит» — письмо и резюме доступны; отметили «Не подходит» — нет', async () => {
+  const db = freshDb();
+  const [right, wrong] = [analyzed(db, 1, 'no'), analyzed(db, 2, 'ok')];
+  app.disagree(db, right, 'ok', 'подходит');
+  app.disagree(db, wrong, 'no', 'не подходит');
+  const letter = (id: number) =>
+    launches((sandboxDir) => generateMessage({ db, sandboxDir, stylePath: 'rules/messages.md' }, id, { format: 'email', maxChars: null, wishes: '' }, repo.getSettings(db)), {
+      is_error: false, result: '', usage: {}, structured_output: { subject: 'Отклик', text: 'Добрый день!', stories: [], gaps: [] },
+    });
+  assert.equal((await letter(right)).calls.length, 1);
+  assert.equal((await letter(wrong)).calls.length, 0, 'модель не вызвана');
+  assert.notEqual(resume.getView(db, right).status, 'not_applicable');
+  assert.equal(resume.getView(db, wrong).status, 'not_applicable');
+});
+
+test('CR-03: поиск — по всем откликам, какая бы вкладка ни была открыта, и по клиенту агентства', () => {
+  const db = freshDb();
+  const [active, declined, skipped, inbox] = [published(db, 1, 'Redwood', null), published(db, 2, 'Talent Hub', 'Redwood'), analyzed(db, 3, 'ok', 'Redwood'), analyzed(db, 4, 'ok', 'Redwood')];
+  app.apply(db, active, []);
+  app.apply(db, declined, []);
+  app.setStatus(db, declined, 'declined');
+  app.skip(db, skipped);
+  const ids = (filter: app.ApplicationFilter, query: string) => app.listApplications(db, filter, query).map((r) => r.id).sort((a, b) => a - b);
+  for (const filter of ['active', 'finished', 'skipped'] as const) assert.deepEqual(ids(filter, 'redwood'), [active, declined, skipped]);
+  assert.deepEqual([ids('active', ' '), ids('finished', ''), ids('skipped', '')], [[active], [declined], [skipped]]);
+  assert.equal(repo.findVacancy(db, inbox)?.status, 'to_decide');
+});
+
+test('D-9: предупреждение об отклике видит и клиента агентства — в обе стороны', () => {
+  const db = freshDb();
+  const direct = published(db, 1, 'ООО Redwood', null);
+  const agency = published(db, 2, 'Talent Hub', 'Redwood');
+  const other = published(db, 3, 'Other Agency', 'Redwood');
+  const nobody = published(db, 4, 'Other Agency', null);
+  app.apply(db, direct, []);
+  assert.deepEqual(app.applyWarnings(db, agency).map((w) => w.kind), ['company']);
+  app.undoStatus(db, direct, repo.lastStatusEvent(db, direct) ?? 0);
+  app.apply(db, agency, []);
+  assert.match(app.applyWarnings(db, direct)[0].text, /^В Talent Hub · для Redwood уже есть ваш отклик/);
+  assert.equal(app.applyWarnings(db, other).length, 1, 'тот же клиент у другого агентства');
+  assert.deepEqual(app.applyWarnings(db, nobody), []);
 });

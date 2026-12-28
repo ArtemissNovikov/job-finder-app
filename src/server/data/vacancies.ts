@@ -73,7 +73,10 @@ function toMapProposal(value: unknown): MapProposal | null {
 
 export type StoredVacancy = VacancyRow & { updatedAt: string };
 
-const VACANCY_SELECT = `SELECT v.id, v.title, v.company, v.status, v.status_owner, v.verdict, v.analysis_error,
+const CLIENT = `(SELECT iif(json_valid(a.result_json), json_extract(a.result_json, '$.facts.agencyClient'), NULL)
+                 FROM analyses a WHERE a.vacancy_id = v.id ORDER BY a.id DESC LIMIT 1) AS client`;
+
+const VACANCY_SELECT = `SELECT v.id, v.title, v.company, ${CLIENT}, v.status, v.status_owner, v.verdict, v.analysis_error,
               v.seen_at, v.channel, v.last_contact_at, v.ready_result, v.updated_at,
               p.source_id, p.url, p.published_at,
               (SELECT a.reasons_json FROM analyses a WHERE a.vacancy_id = v.id ORDER BY a.id DESC LIMIT 1) AS reasons_json,
@@ -93,6 +96,7 @@ function toVacancy(row: Row): StoredVacancy {
     id,
     title: text(row, 'title'),
     company: textOrNull(row, 'company'),
+    client: read.orNull(row.client),
     sourceId: text(row, 'source_id'),
     url: text(row, 'url'),
     publishedAt: textOrNull(row, 'published_at'),
@@ -187,15 +191,15 @@ export function silentApplications(db: Db, threshold: string): number[] {
   return all(db, "SELECT id FROM vacancies WHERE status = 'applied' AND last_contact_at IS NOT NULL AND last_contact_at <= ?", threshold).map((row) => number(row, 'id'));
 }
 
-export function otherApplications(db: Db, id: number): { title: string; company: string; appliedAt: string | null }[] {
+export function otherApplications(db: Db, id: number): (Pick<VacancyRow, 'title' | 'company' | 'client'> & { appliedAt: string | null })[] {
   const rows = all(
     db,
-    `SELECT v.title, v.company, (SELECT MIN(e.at) FROM status_events e WHERE e.vacancy_id = v.id AND e.status = 'applied') AS applied_at
-       FROM vacancies v WHERE v.id != ? AND v.company IS NOT NULL AND v.status IN (${marks(AFTER_APPLY_STATUSES)})`,
+    `SELECT v.title, v.company, ${CLIENT}, (SELECT MIN(e.at) FROM status_events e WHERE e.vacancy_id = v.id AND e.status = 'applied') AS applied_at
+       FROM vacancies v WHERE v.id != ? AND v.status IN (${marks(AFTER_APPLY_STATUSES)})`,
     id,
     ...AFTER_APPLY_STATUSES,
   );
-  return readAll(rows, (row) => ({ title: text(row, 'title'), company: text(row, 'company'), appliedAt: textOrNull(row, 'applied_at') }));
+  return readAll(rows, (row) => ({ title: text(row, 'title'), company: textOrNull(row, 'company'), client: read.orNull(row.client), appliedAt: textOrNull(row, 'applied_at') }));
 }
 
 export function addDisagreement(db: Db, vacancyId: number, verdicts: { system: Verdict | null; correct: Verdict }, comment: string | null, at: string): number {

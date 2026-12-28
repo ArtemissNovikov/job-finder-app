@@ -18,8 +18,10 @@ import {
   CONTACT_TYPE_LABEL,
   MESSAGE_FORMAT_LABEL,
   STATUS_LABEL,
+  companyLabel,
   contactCompany,
   isPositiveVerdict,
+  standingVerdict,
 } from '../shared/types.ts';
 import { daysSince } from '../shared/time.ts';
 import { oneOf, record } from '../shared/read.ts';
@@ -28,7 +30,7 @@ import { api } from './api.ts';
 import { highlight } from './highlight.ts';
 import { linkedinSearchLinks } from './linkedin.ts';
 import type { ToastData } from './common.tsx';
-import { StatusBadge, VerdictBadge, formatTime, keysOf, SECOND_CLICK_MS, levelToAssessment, sourceLabel, useBack, useFailure, useOnce } from './common.tsx';
+import { StatusBadge, VerdictBadge, formatTime, keysOf, SECOND_CLICK_MS, levelToAssessment, sourceLabel, statusSet, useBack, useFailure, useOnce } from './common.tsx';
 import { useMessageEdit } from './drafts.ts';
 import { CardInterviews, InterviewReview } from './Interviews.tsx';
 import { ResumeBlock } from './Resume.tsx';
@@ -123,11 +125,13 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
     }
   };
 
+  const undoable = (text: string, { event }: Done) => onToast({ text, undo: () => api.undo(id, event).then(onChanged) });
+
   if (unloaded && !card) return <aside className="card"><p className="warn-text">{unloaded}</p></aside>;
   if (!card) return <aside className="card"><p className="muted">Загрузка…</p></aside>;
 
   const { row } = card;
-  const canMessage = isPositiveVerdict(row.verdict);
+  const canMessage = isPositiveVerdict(standingVerdict(row));
   const applied = AFTER_APPLY_STATUSES.includes(row.status);
   const reviewed = reviewOf === null ? undefined : card.interviews.find((i) => i.id === reviewOf);
 
@@ -164,7 +168,7 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
           {row.title} <VerdictBadge verdict={row.verdict} error={row.analysisError} />
         </h2>
         <p className="muted">
-          {row.company ?? 'Компания неизвестна'} · {sourceLabel(row.sourceId)} · <StatusBadge status={row.status} />
+          {companyLabel(row) ?? 'Компания неизвестна'} · {sourceLabel(row.sourceId)} · <StatusBadge status={row.status} />
           {row.statusOwner === 'user' && row.status === 'rejected' && ' · отсеяно вами'}
         </p>
         <div className="card-actions">
@@ -232,7 +236,7 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
           />
         )}
 
-        {applied && <YourApplication card={card} onReload={() => load()} onChanged={onChanged} onChat={onChat} />}
+        {applied && <YourApplication card={card} onReload={() => load()} onChanged={onChanged} onDone={undoable} onChat={onChat} />}
 
         {(row.status === 'to_decide' || row.status === 'skipped' || applied) && (
           <People
@@ -243,10 +247,11 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
             onPick={async (contact) => {
               if (applied) {
                 await once(async () => {
-                  await api.addContact(id, contact);
+                  const repeated = (await api.applyCheck(id, [contact])).filter((w) => w.kind === 'contact');
+                  const done = await api.addContact(id, contact);
                   await load();
                   onChanged();
-                  onToast({ text: `Добавлен контакт: ${contact.value}` });
+                  undoable([`Добавлен контакт: ${contact.value}.`, ...repeated.map((w) => `⚠ ${w.text}`)].join(' '), done);
                 });
               } else {
                 setPicked((list) => [...list, contact]);
@@ -264,7 +269,7 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
           <HighlightedText text={card.description} reasons={row.reasons} />
         </section>
 
-        <History card={card} onChanged={() => (load(), onChanged())} />
+        <History card={card} onChanged={() => (load(), onChanged())} onDone={undoable} />
       </div>
     </aside>
   );
@@ -277,6 +282,21 @@ function guessContactType(value: string): ContactType {
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return 'email';
   if (/^\+?[\d\s()-]{7,}$/.test(v)) return 'phone';
   return 'other';
+}
+
+function useApplyCheck(id: number, contacts: ContactInput[], known: ApplyWarning[]): ApplyWarning[] {
+  const [warnings, setWarnings] = useState(known);
+  useEffect(() => {
+    let latest = true;
+    const timer = setTimeout(() => {
+      api.applyCheck(id, contacts).then((next) => latest && setWarnings(next), () => undefined);
+    }, 400);
+    return () => {
+      latest = false;
+      clearTimeout(timer);
+    };
+  }, [contacts, id]);
+  return warnings;
 }
 
 function ApplyFlow(props: {
@@ -301,16 +321,9 @@ function ApplyFlow(props: {
       return [...filled, ...fresh];
     });
   }, [props.picked]);
-  const [warnings, setWarnings] = useState<ApplyWarning[]>(card.warnings);
+  const warnings = useApplyCheck(card.row.id, contacts, card.warnings);
   const [busy, setBusy] = useState(false);
   const { error, setError, fail } = useFailure(`Отклик не отмечен: «${card.row.title}»`);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      api.applyCheck(card.row.id, contacts).then(setWarnings, () => undefined);
-    }, 400);
-    return () => clearTimeout(timer);
-  }, [contacts, card.row.id]);
 
   const defaultFormat: MessageFormat = factsContact && guessContactType(factsContact) === 'telegram' ? 'telegram' : 'email';
   const [resumeSummary, setResumeSummary] = useState('');
@@ -732,15 +745,17 @@ function Messages({
   );
 }
 
-function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyCard; onReload: () => Promise<void>; onChanged: () => void; onChat: (prefill: string) => void }) {
+function YourApplication({ card, onReload, onChanged, onDone, onChat }: { card: VacancyCard; onReload: () => Promise<void>; onChanged: () => void; onDone: (text: string, done: Done) => void; onChat: (prefill: string) => void }) {
   const { row } = card;
   const [adding, setAdding] = useState(false);
   const [contact, setContact] = useState<ContactInput>({ type: 'telegram', value: '', name: '' });
+  const written = useMemo(() => [contact], [contact]);
+  const repeated = useApplyCheck(row.id, written, []).filter((w) => w.kind === 'contact');
   const { error, setError, fail } = useFailure(`Контакт не добавлен: «${row.title}»`);
   const [saving, once] = useOnce();
   const days = row.lastContactAt ? daysSince(row.lastContactAt) : null;
   const [resumeSummary, setResumeSummary] = useState('');
-  const canMessage = isPositiveVerdict(row.verdict);
+  const canMessage = isPositiveVerdict(standingVerdict(row));
   const lastFormat: MessageFormat = [...card.messages].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.format ?? 'email';
 
   return (
@@ -754,9 +769,10 @@ function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyC
             onChange={async (e) => {
               const status = oneOf(AFTER_APPLY_STATUSES, e.target.value);
               if (!status) return;
-              await api.setStatus(row.id, status);
+              const done = await api.setStatus(row.id, status);
               await onReload();
               onChanged();
+              onDone(statusSet(row, status), done);
             }}
           >
             {AFTER_APPLY_STATUSES.map((s) => (
@@ -784,6 +800,11 @@ function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyC
       {adding ? (
         <div>
           <ContactsEditor contacts={[contact]} onChange={([c]) => setContact(c)} />
+          {repeated.map((w, i) => (
+            <p key={i} className="warn-text small">
+              ⚠ {w.text}
+            </p>
+          ))}
           <div className="row-gap">
             <button
               className="primary"
@@ -792,11 +813,12 @@ function YourApplication({ card, onReload, onChanged, onChat }: { card: VacancyC
                 once(async () => {
                   setError(null);
                   try {
-                    await api.addContact(row.id, contact);
+                    const done = await api.addContact(row.id, contact);
                     setAdding(false);
                     setContact({ type: 'telegram', value: '', name: '' });
                     await onReload();
                     onChanged();
+                    onDone(`Добавлен контакт: ${contact.value}`, done);
                   } catch (e) {
                     fail(e);
                   }
@@ -1005,7 +1027,7 @@ function HighlightedText({ text, reasons }: { text: string; reasons: Reason[] })
 
 const MANUAL_STATUSES: VacancyStatus[] = ['to_decide', 'skipped', ...AFTER_APPLY_STATUSES];
 
-function History({ card, onChanged }: { card: VacancyCard; onChanged: () => void }) {
+function History({ card, onChanged, onDone }: { card: VacancyCard; onChanged: () => void; onDone: (text: string, done: Done) => void }) {
   return (
     <details className="history">
       <summary>История ({card.history.length})</summary>
@@ -1026,8 +1048,9 @@ function History({ card, onChanged }: { card: VacancyCard; onChanged: () => void
             onChange={async (e) => {
               const status = oneOf(MANUAL_STATUSES, e.target.value);
               if (!status) return;
-              await api.setStatus(card.row.id, status);
+              const done = await api.setStatus(card.row.id, status);
               onChanged();
+              onDone(statusSet(card.row, status), done);
             }}
           >
             <option value="">—</option>

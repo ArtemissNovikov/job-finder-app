@@ -29,6 +29,15 @@ export function isPositiveVerdict(verdict: Verdict | null | undefined): boolean 
   return verdict === 'ok' || verdict === 'caveats';
 }
 
+export function standingVerdict(row: Pick<VacancyRow, 'verdict' | 'userVerdict'>): Verdict | null {
+  return row.userVerdict ?? row.verdict;
+}
+
+export function companyLabel({ company, client }: Pick<VacancyRow, 'company' | 'client'>): string | null {
+  if (!client || client === company) return company;
+  return `${company ?? 'Агентство'} · для ${client}`;
+}
+
 export const STATUSES = ['new', 'to_decide', 'rejected', 'skipped', 'applied', 'ignored', 'reply', 'screen', 'tech', 'fit', 'offer', 'declined'] as const;
 export type VacancyStatus = (typeof STATUSES)[number];
 
@@ -270,6 +279,7 @@ export interface VacancyRow {
   id: number;
   title: string;
   company: string | null;
+  client: string | null;
   sourceId: string;
   url: string;
   publishedAt: string | null;

@@ -42,6 +42,8 @@ export function rowStripe(row: VacancyRow): { className: string; title?: string 
   return { className: 'stripe' };
 }
 
+export const statusSet = (row: { title: string }, status: VacancyStatus) => `Статус «${STATUS_LABEL[status]}»: ${row.title}`;
+
 export function disagreeText(verdict: Verdict | null): string {
   return verdict ? `Не согласен с вердиктом «${VERDICT_LABEL[verdict]}». ` : 'Не согласен с разбором. ';
 }

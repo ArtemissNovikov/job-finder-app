@@ -1,0 +1,82 @@
+// «Мои отклики» и «Ваш отклик»: отмена смены статуса, повтор контакта, поиск, клиент агентства.
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import type { VacancyCard } from '../src/shared/types.ts';
+import { ALPHA, BETA, card, idOf, open, toast } from './page.ts';
+
+const GAMMA = 'Аналитик (Логистика)';
+const DELTA = 'Аналитик данных (Ритейл)';
+const now = async (page: Page, id: number): Promise<VacancyCard> => (await page.request.get(`/api/vacancies/${id}`)).json();
+async function applied(page: Page, title: string, contact: string): Promise<number> {
+  const id = await idOf(page, title);
+  await page.request.post(`/api/vacancies/${id}/apply`, { data: { contacts: [{ type: 'telegram', value: contact, name: '' }] } });
+  await page.goto('/');
+  await page.locator('nav.tabs').getByRole('button', { name: /^Мои отклики/ }).click();
+  return id;
+}
+const yours = (page: Page) => card(page).locator('.panel', { has: page.getByRole('heading', { name: 'Ваш отклик' }) });
+
+test('ST-02: смена статуса отменяется — в карточке, в таблице и у нового контакта', async ({ page }) => {
+  const id = await applied(page, ALPHA, '@first_recruiter');
+  const status = async () => (await now(page, id)).row.status;
+  await page.locator('tr', { hasText: ALPHA }).getByRole('combobox').selectOption('reply');
+  await expect(toast(page)).toContainText('Ответ рекрутера');
+  expect(await status()).toBe('reply');
+  await toast(page).getByRole('button', { name: 'Отменить' }).click();
+  await expect(page.locator('tr', { hasText: ALPHA }).getByRole('combobox')).toHaveValue('applied');
+
+  await open(page, ALPHA);
+  await yours(page).getByRole('combobox').first().selectOption('offer');
+  await expect(toast(page)).toContainText('Оффер');
+  await toast(page).getByRole('button', { name: 'Отменить' }).click();
+  await expect(yours(page).getByRole('combobox').first()).toHaveValue('applied');
+
+  await yours(page).getByRole('button', { name: 'Написать ещё одному рекрутеру' }).click();
+  await yours(page).getByPlaceholder('@ник, почта или ссылка').fill('@second_recruiter');
+  await yours(page).getByRole('button', { name: /^Добавить — написал/ }).click();
+  await expect(toast(page)).toContainText('@second_recruiter');
+  await toast(page).getByRole('button', { name: 'Отменить' }).click();
+  await expect(yours(page).locator('.contact-list li')).toHaveCount(1);
+  expect((await now(page, id)).contacts.map((c) => c.value)).toEqual(['@first_recruiter']);
+});
+
+test('CR-04: контакт уже есть в другом отклике — «Ваш отклик» предупреждает до записи', async ({ page }) => {
+  await applied(page, BETA, '@same_recruiter');
+  await applied(page, GAMMA, '@other_recruiter');
+  await open(page, GAMMA);
+  await yours(page).getByRole('button', { name: 'Написать ещё одному рекрутеру' }).click();
+  await yours(page).getByPlaceholder('@ник, почта или ссылка').fill('@same_recruiter');
+  await expect(yours(page)).toContainText(`уже есть в отклике: «${BETA}»`);
+  await yours(page).getByPlaceholder('@ник, почта или ссылка').fill('@brand_new');
+  await expect(yours(page)).not.toContainText('уже есть в отклике');
+
+  // Ответ про прежний контакт пришёл позже ответа про новый.
+  let release = () => undefined as void;
+  const late = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/apply-check', async (route) => {
+    if (route.request().postData()?.includes('@same_recruiter')) await late;
+    await route.continue();
+  });
+  const asked = page.waitForRequest((r) => r.url().endsWith('/apply-check'));
+  await yours(page).getByPlaceholder('@ник, почта или ссылка').fill('@same_recruiter');
+  await asked;
+  const answered = page.waitForResponse((r) => r.url().endsWith('/apply-check'));
+  await yours(page).getByPlaceholder('@ник, почта или ссылка').fill('@brand_new');
+  await answered;
+  const old = page.waitForResponse((r) => r.url().endsWith('/apply-check'));
+  release();
+  await old;
+  await page.waitForTimeout(200);
+  await expect(yours(page)).not.toContainText('уже есть в отклике');
+});
+
+test('CR-03: поиск находит завершённый отклик с вкладки «Активные» и говорит, что ищет везде', async ({ page }) => {
+  const id = await applied(page, DELTA, '@delta_recruiter');
+  await page.request.put(`/api/vacancies/${id}/status`, { data: { status: 'declined' } });
+  await page.reload();
+  await page.locator('nav.tabs').getByRole('button', { name: /^Мои отклики/ }).click();
+  await expect(page.locator('tr', { hasText: DELTA })).toHaveCount(0);
+  await page.getByPlaceholder(/^Поиск по всем откликам/).fill('delta_recruiter');
+  await expect(page.locator('tr', { hasText: DELTA })).toBeVisible();
+  await expect(page.locator('.segmented button.active')).toHaveCount(0);
+});

@@ -4,7 +4,7 @@ import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import { oneOf } from '../shared/read.ts';
 import { RESUME_LANGS } from '../shared/resume.ts';
 import { FoundInFile, disagreeText, keysOf, useBack, useFailure, useOnce } from './common.tsx';
-import { ACTIVE_STATUSES, isPositiveVerdict } from '../shared/types.ts';
+import { ACTIVE_STATUSES, isPositiveVerdict, standingVerdict } from '../shared/types.ts';
 import { ProposalList, awaitingOf } from './Proposals.tsx';
 import { api } from './api.ts';
 import { WAVE_BARS, clock, useDictation } from './dictation.ts';
@@ -104,7 +104,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       api.card(vacancyId).then(
         (card) => {
           title.current = `«${card.row.title}»`;
-          setContext({ status: card.row.status, verdict: card.row.userVerdict ?? card.row.verdict, interviews: card.interviews.filter((i) => i.outcome === null).length });
+          setContext({ status: card.row.status, verdict: standingVerdict(card.row), interviews: card.interviews.filter((i) => i.outcome === null).length });
         },
         () => undefined,
       );
