@@ -6,7 +6,7 @@ import { TITLE_BATCH } from './analysis/title-screen.ts';
 import type { TitleDecision, TitleScreen } from './analysis/title-screen.ts';
 import { failureText } from './analysis/types.ts';
 import type { FilterPreview, SourceModule } from './sources/types.ts';
-import { filterBlocked, filterTitle } from '../shared/filters.ts';
+import { filterBlocked, filterTitle, roleChange } from '../shared/filters.ts';
 import type { Filter, FilterSource } from '../shared/filters.ts';
 import type { Role } from '../shared/role.ts';
 import type { FilterNumbers } from '../shared/setup.ts';
@@ -19,9 +19,9 @@ interface CheckCard {
 
 interface Result {
   version: string;
+  role: Role;
   cards: CheckCard[];
   truncated: boolean;
-  stale: boolean;
 }
 
 export interface FilterCheckRow extends FilterNumbers {
@@ -53,6 +53,7 @@ export interface FilterCheck {
 
 const SOURCES: FilterSource[] = ['linkedin', 'hirify'];
 const versionOf = (f: Filter) => JSON.stringify([f.source, f.keywords, f.place, f.remote, f.level, f.geoId, f.feed?.criteria ?? null]);
+const isStale = (r: Result, now: Role): boolean => JSON.stringify(r.role.foreignProfessions) !== JSON.stringify(now.foreignProfessions);
 const numbersOf = (r: Result): FilterNumbers => ({
   found: r.cards.length,
   kept: r.cards.filter((c) => c.decision === 'keep').length,
@@ -91,7 +92,12 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
   function pending(): Filter[] {
     sync();
     const connected = connectedSources(db);
-    return repo.getSettings(db).filters.filter((f) => !f.approved && results.get(f.id)?.stale !== false && f.roleIds.length > 0 && filterBlocked(f, connected) === null);
+    const { filters, role } = repo.getSettings(db);
+    const checked = (f: Filter) => {
+      const result = results.get(f.id);
+      return result !== undefined && !isStale(result, role);
+    };
+    return filters.filter((f) => !f.approved && !checked(f) && f.roleIds.length > 0 && filterBlocked(f, connected) === null);
   }
 
   async function run(todo: Filter[]): Promise<CheckSummary> {
@@ -124,7 +130,9 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
           }
           try {
             const decisions = await screen(preview.cards.map((c) => c.title), role);
-            results.set(f.id, { version: versionOf(f), truncated: preview.truncated, stale: false, cards: preview.cards.map((c, i) => ({ externalId: c.externalId, title: c.title, decision: decisions[i] })) });
+            const now = repo.getSettings(db).role;
+            if (f.roleIds.some((id) => roleChange(role, now, id))) throw new Error('роль изменилась, пока шла проверка, — проверьте фильтр ещё раз');
+            results.set(f.id, { version: versionOf(f), role, truncated: preview.truncated, cards: preview.cards.map((c, i) => ({ externalId: c.externalId, title: c.title, decision: decisions[i] })) });
             errors.delete(f.id);
             if (f.reset) repo.updateSettings(db, { filters: repo.getSettings(db).filters.map((x) => (x.id === f.id && x.reset?.reason !== 'hirify_missing' ? { ...x, reset: null } : x)) });
             summary.checked.push(f);
@@ -141,8 +149,9 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
   return {
     state() {
       sync();
+      const { role } = repo.getSettings(db);
       const rows: Record<string, FilterCheckRow> = {};
-      for (const [id, r] of results) rows[id] = { ...numbersOf(r), truncated: r.truncated, stale: r.stale };
+      for (const [id, r] of results) rows[id] = { ...numbersOf(r), truncated: r.truncated, stale: isStale(r, role) };
       return { running, checking: [...checking], rows, errors: Object.fromEntries(errors) };
     },
     numbers(id) {
@@ -192,13 +201,12 @@ export function createFilterCheck(options: { db: Db; sources: SourceModule[]; ti
         }
         for (const [id, cards] of next) {
           const r = results.get(id);
-          if (r) results.set(id, { ...r, cards, stale: false });
+          if (r) results.set(id, { ...r, cards, role });
         }
         return true;
       })()
         .catch((error) => {
           log('warn', 'повторный отбор по названию не прошёл', String(error));
-          for (const [id, r] of results) results.set(id, { ...r, stale: true });
           return false;
         })
         .then((ok) => {

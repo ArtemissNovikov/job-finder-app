@@ -268,6 +268,8 @@ export function withoutRoleEdit(filters: Filter[], edit: Undone, roles: { now: R
   });
 }
 
+const feedInAccount = (f: Filter | undefined): string | null => (f?.source === 'hirify' && f.reset?.reason !== 'hirify_missing' ? f.feed.name : null);
+
 export async function returnFeeds(db: Db, edit: Undone, hirifyKey: () => Promise<string | null>): Promise<void> {
   const current = repo.getSettings(db).filters;
   const target = withoutEdit(current, edit);
@@ -275,14 +277,14 @@ export async function returnFeeds(db: Db, edit: Undone, hirifyKey: () => Promise
   if (!key) return;
   const access = { db, key };
   for (const f of current) {
-    if (f.source !== 'hirify' || !f.feed.name) continue;
-    const { name } = f.feed;
-    if (target.find((t) => t.id === f.id)?.feed?.name !== name) await removeFeed(access, name).catch((error) => log('warn', 'hirify: отмена — поиск не удалён', String(error)));
+    const name = feedInAccount(f);
+    if (name && feedInAccount(target.find((t) => t.id === f.id)) !== name) await removeFeed(access, name).catch((error) => log('warn', 'hirify: отмена — поиск не удалён', String(error)));
   }
   for (const t of target) {
-    if (t.source !== 'hirify' || !t.feed.name || t.reset?.reason === 'hirify_missing') continue;
+    const name = feedInAccount(t);
+    if (t.source !== 'hirify' || !name) continue;
     const now = current.find((f) => f.id === t.id);
-    if (JSON.stringify(now?.feed) !== JSON.stringify(t.feed)) await saveFeed(access, t.feed.name, t.feed.criteria).catch((error) => log('warn', 'hirify: отмена — поиск не возвращён', String(error)));
+    if (JSON.stringify(now?.feed) !== JSON.stringify(t.feed)) await saveFeed(access, name, t.feed.criteria).catch((error) => log('warn', 'hirify: отмена — поиск не возвращён', String(error)));
   }
 }
 

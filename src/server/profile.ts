@@ -80,23 +80,22 @@ export function termsHashOf({ conditions, role }: Pick<Settings, 'conditions' | 
   return hashText(JSON.stringify(lists.map(sorted)));
 }
 
-const sameSubject = (subject: string) => {
-  const wanted = subject.trim().toLowerCase();
-  return (e: { subject: string }) => e.subject.toLowerCase() === wanted;
-};
-
-export function findMapEntry(db: Db, subject: string): ProximityEntry | null {
-  return listProximityMap(db).find(sameSubject(subject)) ?? null;
+function bySubject<T extends { subject: string }>(entries: T[], subject: string): T | null {
+  const wanted = subject.trim();
+  return entries.find((e) => e.subject === wanted) ?? entries.find((e) => e.subject.toLowerCase() === wanted.toLowerCase()) ?? null;
 }
 
+export const findMapEntry = (db: Db, subject: string): ProximityEntry | null => bySubject(listProximityMap(db), subject);
+export const findMapSubject = (db: Db, subject: string): { id: number; subject: string } | null => bySubject(repo.mapSubjects(db), subject);
+
 export function upsertMapEntry(db: Db, entry: MapEntryInput, replaces?: string | null): void {
-  const old = repo.mapSubjects(db).find(sameSubject(replaces ?? entry.subject));
+  const old = findMapSubject(db, replaces ?? entry.subject);
   if (old) repo.updateMapEntry(db, old.id, entry);
   else repo.addMapEntry(db, entry);
 }
 
 export function deleteMapEntry(db: Db, subject: string): void {
-  const old = repo.mapSubjects(db).find(sameSubject(subject));
+  const old = findMapSubject(db, subject);
   if (old) repo.removeMapEntry(db, old.id);
 }
 

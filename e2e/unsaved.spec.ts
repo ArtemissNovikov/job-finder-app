@@ -2,6 +2,7 @@
 import { expect, test } from '@playwright/test';
 import type { Route } from '@playwright/test';
 import type { ResumeDoc, ResumeView } from '../src/shared/resume.ts';
+import type { Conversation } from '../src/shared/types.ts';
 import { ALPHA, BETA, EPSILON, FAKE_MIC, MINE, action, card, chatField, failing, goTo, held, idOf, letter, letterIn, open, talk, toast, unanswered, withLetter } from './page.ts';
 
 test.beforeEach(async ({ page }) => {
@@ -399,6 +400,48 @@ test('NFR-41: реплика дошла, а ответ потерялся — в
   for (const tab of [page, other]) await expect(chatField(tab)).toHaveValue('');
   expect(await talk(page, id)).toEqual(['Дошедший вопрос', 'Вопрос в пути']);
   await page.request.delete(`/api/agent/${id}`);
+});
+
+test('NFR-41: реплика записана, а ответ упал — она в ленте одна: в поле не возвращается ни сразу, ни после «Повторить»', async ({ page }) => {
+  const id = await idOf(page, ALPHA);
+  await page.request.delete(`/api/agent/${id}`);
+  const talked: Conversation = await (await page.request.get(`/api/agent/${id}`)).json();
+  const add = (role: 'user' | 'agent', text: string) => talked.messages.push({ id: talked.messages.length + 1, role, text, proposals: [], applied: [], errors: [], recheck: null, createdAt: new Date().toISOString() });
+  let full = false;
+  await page.route(`**/api/agent/${id}`, async (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: talked });
+    if (!full) add('user', 'Записанный вопрос');
+    talked.interrupted = !full;
+    await route.fulfill({ status: 500, json: { error: 'диск занят' } });
+  });
+  await page.route(`**/api/agent/${id}/retry`, async (route) => {
+    add('agent', 'Ответ со второго раза.');
+    talked.interrupted = false;
+    await route.fulfill({ json: talked });
+  });
+  await open(page, ALPHA);
+  await action(page, 'Агент').click();
+  const said = page.locator('.chat .msg.user');
+  const say = page.getByRole('button', { name: 'Отправить', exact: true });
+  await chatField(page).fill('Записанный вопрос');
+  await say.click();
+  await expect(page.locator('.chat .chat-input .warn-text')).toContainText('диск занят');
+  await expect(page.locator('.chat-log')).toContainText('Ответ агента прервался');
+  await expect(chatField(page)).toHaveValue('');
+  await expect(say).toBeDisabled();
+  await page.locator('.chat-log').getByRole('button', { name: 'Повторить' }).click();
+  await expect(page.locator('.chat-log')).toContainText('Ответ со второго раза.');
+  await expect(chatField(page)).toHaveValue('');
+  await expect(said).toHaveText(['Записанный вопрос']);
+
+  // Тот же текст ещё раз, но теперь сервер его не записал: прежняя такая же реплика — не она.
+  full = true;
+  await page.waitForTimeout(1100);
+  await chatField(page).fill('Записанный вопрос');
+  await say.click();
+  await expect(chatField(page)).toHaveValue('Записанный вопрос');
+  await expect(said).toHaveCount(1);
+  await chatField(page).fill('');
 });
 
 test('NFR-41: «Вернуть мою правку» не стирает новую несохранённую — они меняются местами', async ({ page }) => {

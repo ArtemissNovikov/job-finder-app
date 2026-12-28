@@ -221,7 +221,7 @@ export function buildApp(deps: AppDeps) {
       tasks: {
         working: workingCount(),
         ready: repo.countReady(db),
-        now: [...workingKinds(), ...(agent.isAnswering(db) ? (['agent'] as const) : [])],
+        now: [...workingKinds(), ...(agent.isBusy(db) ? (['agent'] as const) : [])],
       },
       settings,
       setupPassed: setup.passed(db),

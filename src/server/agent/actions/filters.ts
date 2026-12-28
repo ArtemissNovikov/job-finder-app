@@ -50,18 +50,24 @@ export const filtersSet = defineAction<{ ops: FilterOp[]; notDone: string[] }, {
 export const filterApprove = defineAction({
   help: '- filter_approve {"ids": [номера из <filters>], "approved": true или false} — отметить фильтры подходящими или снять отметку: только после того, как соискатель в разговоре согласился.',
   mode: 'immediate',
-  parse({ db }, params) {
-    const ids = readable(params.ids, String);
+  parse({ db, filterNumbers }, params) {
     const { filters, role } = repo.getSettings(db);
-    const named = filters.filter((f) => ids.includes(f.id));
-    if (!named.length) throw new ActionFailure('ids — номера фильтров из <filters>');
-    return { filters, role, named, approved: params.approved !== false };
+    const approved = params.approved !== false;
+    const marked: Filter[] = [];
+    const skipped = new Map<string, string[]>();
+    for (const id of new Set(readable(params.ids, String))) {
+      const f = filters.find((x) => x.id === id);
+      const why = !f ? 'таких фильтров нет' : f.approved === approved ? `отметка уже ${approved ? 'стоит' : 'снята'}` : approved && (f.reset || filterNumbers?.(id) == null) ? 'ещё не проверены — сначала «Проверить фильтры»' : null;
+      if (f && !why) marked.push(f);
+      if (why) skipped.set(why, [...(skipped.get(why) ?? []), f ? filterTitle(role, f) : id]);
+    }
+    const left = [...skipped].map(([why, titles]) => `${why}: ${titles.join('; ')}`);
+    if (!marked.length) throw new ActionFailure(left.join(' · ') || 'ids — номера фильтров из <filters>');
+    return { filters, role, marked, approved, left };
   },
-  describe: (_ctx, { role, named, approved }) => `Фильтры · ${approved ? 'подходят' : 'снять отметку'}: ${named.map((f) => filterTitle(role, f)).join('; ')}`,
-  apply({ db, filterNumbers, onFilters }, { filters: before, named, approved }) {
-    const can = (f: Filter) => !approved || f.approved || (filterNumbers?.(f.id) != null && !f.reset);
-    const after = before.map((f) => (named.includes(f) && can(f) ? { ...f, approved } : f));
-    if (JSON.stringify(before) === JSON.stringify(after)) throw new ActionFailure(named.every(can) ? 'отметки уже такие' : 'эти фильтры ещё не проверены — сначала «Проверить фильтры»');
+  describe: (_ctx, { role, marked, approved, left }) => [`Фильтры · ${approved ? 'подходят' : 'снять отметку'}: ${marked.map((f) => filterTitle(role, f)).join('; ')}`, ...left.map((line) => `Не меняется, ${line}`)].join('. '),
+  apply({ db, onFilters }, { filters: before, marked, approved }) {
+    const after = before.map((f) => (marked.includes(f) ? { ...f, approved } : f));
     repo.updateSettings(db, { filters: after });
     return { change: { before, after }, followUp: onFilters };
   },

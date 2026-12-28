@@ -65,8 +65,12 @@ test('25: пустой профиль проходит настройку — р
   await expect(next('Роль готова, дальше')).toBeDisabled();
   await chat.getByRole('button', { name: 'Да' }).click();
   await expect(pane.locator('.onb-table')).toContainText('Бизнес- и системный аналитик');
-  await say('беру первую');
-  await expect(pane.locator('.onb-table')).toContainText('Product Owner');
+  // Страницу обновили, пока агент отвечает, — ответ появляется сам.
+  await say('беру первую, не торопись');
+  await expect(chat).toContainText('Агент отвечает…');
+  await page.reload();
+  await expect(chat).toContainText('Агент отвечает…');
+  await expect(pane.locator('.onb-table')).toContainText('Product Owner', { timeout: 20_000 });
   // UC-08: галочка грейда — сразу, серой строкой в разговоре. Галочка рисуется по ответу сервера, поэтому click, а не
   // check: check сверяет состояние сразу после щелчка и на медленной машине падает раньше ответа.
   await pane.getByLabel(/Lead и выше у роли «Product Owner»/).click();

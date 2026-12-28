@@ -577,6 +577,7 @@ export interface Conversation {
   messages: ChatMessage[];
   awaiting: number[];
   interrupted: boolean;
+  answering: boolean;
   historyLimit: number;
 }
 

@@ -8,6 +8,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
+import { databaseReport } from '../src/server/db-check.ts';
 import { MIGRATIONS, migrate, openDb } from '../src/server/db.ts';
 import { startErrorPage } from '../src/server/start-error.ts';
 
@@ -109,6 +110,35 @@ test('NFR-38: база новее приложения — не запускае
   assert.deepEqual(readdirSync(join(dataDir, 'backups')), []);
   assert.ok(before.equals(readFileSync(join(dataDir, 'jobfinder.db'))));
   assert.match(startErrorPage(join(dataDir, 'jobfinder.log')), /<p>[^<]*база новее приложения[^<]*npm run restore/);
+  rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+test('ADR 0017: настройки в базе испорчены — приложение не запускается, базу не меняет и называет, как вернуть копию', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'jf-broken-'));
+  const dataDir = join(root, 'data');
+  mkdirSync(dataDir, { recursive: true });
+  const db = openDb(join(dataDir, 'jobfinder.db'));
+  migrate(db);
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'settings'").all()) db.exec(`DROP TRIGGER "${String(name)}"`);
+  const broken = '{"concurrency": 7, "messageModel": "son';
+  db.prepare("INSERT INTO settings (key, value) VALUES ('settings', ?)").run(broken);
+  db.close();
+
+  const server = startServer(root, dataDir, await freePort());
+  const timer = setTimeout(() => server.kill(), 60_000);
+  await once(server, 'exit');
+  clearTimeout(timer);
+  assert.equal(server.exitCode, 1);
+  const page = startErrorPage(join(dataDir, 'jobfinder.log'));
+  assert.match(page, /<p>[^<]*испорчены настройки \(settings\)[^<]*npm run restore/);
+  assert.doesNotMatch(page, /messageModel/, 'содержимое в журнал не пишем');
+  const doctor = databaseReport(join(dataDir, 'jobfinder.db'));
+  assert.equal(doctor.level, 'fail', 'doctor не говорит «исправлять не нужно»');
+  assert.match(doctor.detail, /испорчены настройки \(settings\).*npm run restore/);
+  assert.deepEqual(readdirSync(join(dataDir, 'backups')), [], 'копия испорченной базы не вытесняет хорошие');
+  const after = openDb(join(dataDir, 'jobfinder.db'));
+  assert.equal(after.prepare("SELECT value FROM settings WHERE key = 'settings'").get()?.value, broken, 'не затёрто');
+  after.close();
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 

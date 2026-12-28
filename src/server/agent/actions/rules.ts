@@ -1,9 +1,11 @@
 import * as repo from '../../repo.ts';
 import { strings } from '../../../shared/read.ts';
 import { MESSAGE_RULE_MAX, cleanRules } from '../../../shared/resume.ts';
-import { ActionFailure, defineAction } from '../action.ts';
+import { ActionFailure, defineAction, fieldLines } from '../action.ts';
 import type { Action } from '../action.ts';
 import { requireLeft } from '../undo.ts';
+
+const listed = (rules: string[]) => ({ Список: rules.map((rule, i) => `${i + 1}. ${rule}`).join('; ') });
 
 function rulesAction({ help, field, whose, maxLength }: { help: string; field: 'resumeRules' | 'messageRules'; whose: 'резюме' | 'сообщений'; maxLength?: number }): Action {
   return defineAction({
@@ -13,12 +15,15 @@ function rulesAction({ help, field, whose, maxLength }: { help: string; field: '
       const next = cleanRules(params.rules, maxLength);
       if (!next) throw new ActionFailure(`правила ${whose} — списком`);
       const before = repo.getSettings(db)[field];
-      const added = next.filter((rule) => !before.includes(rule));
-      const removed = before.filter((rule) => !next.includes(rule));
-      if (!added.length && !removed.length) throw new ActionFailure(`в правилах ${whose} ничего не меняется`);
-      return { before, next, added, removed };
+      if (JSON.stringify(before) === JSON.stringify(next)) throw new ActionFailure(`в правилах ${whose} ничего не меняется`);
+      return { before, next };
     },
-    describe: (_ctx, { added, removed }) => `Правила ${whose} · ${[...added.map((rule) => `+ «${rule}»`), ...removed.map((rule) => `− «${rule}»`)].join(' · ')}`,
+    describe(_ctx, { before, next }) {
+      const added = next.filter((rule) => !before.includes(rule)).map((rule) => `+ «${rule}»`);
+      const removed = before.filter((rule) => !next.includes(rule)).map((rule) => `− «${rule}»`);
+      const onlyAppended = before.every((rule, i) => next[i] === rule);
+      return [`Правила ${whose} · ${[...added, ...removed].join(' · ') || 'новый порядок'}`, ...(onlyAppended ? [] : fieldLines(listed(before), listed(next)))].join('\n');
+    },
     apply({ db }, { before, next }) {
       repo.updateSettings(db, { [field]: next });
       return { change: { before, after: next } };

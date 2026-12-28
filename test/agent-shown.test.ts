@@ -54,7 +54,7 @@ const CASES: Record<AgentActionType, Case[] | string> = {
     { what: 'новая', params: () => ({ subject: 'Kafka', kind: 'tool', level: 'near', evidence: 'два года', aliases: 'Apache Kafka', section: 'Инструменты' }) },
     { what: 'все поля', params: () => ({ subject: 'PostgreSQL', replaces: 'SQL', kind: 'skill', level: 'far', evidence: 'читал', aliases: 'PG', section: 'Открыто' }) },
     { what: 'основание длиннее строки', params: () => ({ subject: 'SQL', kind: 'tool', level: 'have', evidence: 'новое длинное основание '.repeat(20).trim(), aliases: 'Postgres', section: 'Навыки' }) },
-    { what: 'синонимы стёрты', params: () => ({ subject: 'SQL', kind: 'tool', level: 'have', evidence: 'год в банке', section: 'Навыки' }) },
+    { what: 'синонимы стёрты', params: () => ({ subject: 'SQL', kind: 'tool', level: 'have', evidence: 'год в банке', aliases: [], section: 'Навыки' }) },
   ],
   map_delete: [{ what: 'запись', params: () => ({ subject: 'SQL' }) }],
   map_fill: [{ what: 'новая и прежняя', params: () => ({ entries: [{ subject: 'Kafka', section: 'Инструменты', evidence: 'два года' }, { subject: 'SQL', section: 'Общее', evidence: 'три года' }] }) }],

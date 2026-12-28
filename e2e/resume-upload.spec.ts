@@ -2,6 +2,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import type { Settings } from '../src/shared/types.ts';
+import { chatField, held } from './page.ts';
 
 const EXPERIENCE = 'Business analyst with 6 years in payments.\nLumen Pay — Business Analyst, 2019–2024: payment reconciliation.';
 const headers = async (page: Page) => {
@@ -38,6 +39,55 @@ test('25 UC-06: контакта нет в новом файле — в форм
   await expect(field('Telegram')).toHaveValue('@demo_ru');
   await send(3);
   expect((await headers(page)).ru).toMatchObject({ email: 'alex.demo@example.com', telegram: '@demo_ru' });
+  await page.request.put('/api/settings', { data: { resumeHeaders: { en: null, ru: null } } });
+  await page.request.delete('/api/agent/settings');
+});
+
+test('08 ON-04: резюме отправлено, чат закрыли и открыли — агент всё ещё отвечает, вторую реплику не послать, ответ появляется сам', async ({ page }) => {
+  await page.request.delete('/api/agent/settings');
+  await page.goto('/');
+  const chat = page.locator('.chat');
+  const open = () => page.getByRole('button', { name: /Агент/ }).first().click();
+  await open();
+  await chat.locator('input[type=file]').setInputFiles({ name: 'cv.txt', mimeType: 'text/plain', buffer: Buffer.from(`Alex Demin\nalex.demo@example.com\n\n${EXPERIENCE}`, 'utf8') });
+  const release = await held(page, '**/api/resume-upload/*/confirm', 'POST');
+  await chat.getByRole('button', { name: 'Отправить агенту' }).click();
+  await expect(chat).toContainText('Агент отвечает…');
+  await chat.getByRole('button', { name: /закрыть/ }).click();
+  await expect(chat).toHaveCount(0);
+  await open();
+  await expect(chat).toContainText('Агент отвечает…');
+  await chatField(page).fill('вторая реплика');
+  await expect(chat.getByRole('button', { name: 'Отправить', exact: true })).toBeDisabled();
+  release();
+  await expect(chat.locator('.msg.agent')).toContainText('Тестовый ответ агента.', { timeout: 20_000 });
+  await expect(chat.locator('.msg.user')).toContainText('Моё резюме из файла');
+  await expect(chat).not.toContainText('Агент отвечает…');
+  await expect(chat.getByRole('button', { name: 'Отправить', exact: true })).toBeEnabled();
+  await chatField(page).fill('');
+  await page.request.put('/api/settings', { data: { resumeHeaders: { en: null, ru: null } } });
+  await page.request.delete('/api/agent/settings');
+});
+
+test('NFR-41: резюме не записалось — форма на месте; записалось, а ответ упал — форма закрыта, второй раз резюме не уйдёт', async ({ page }) => {
+  await page.request.delete('/api/agent/settings');
+  await page.goto('/');
+  await page.getByRole('button', { name: /Агент/ }).first().click();
+  const chat = page.locator('.chat');
+  const send = chat.getByRole('button', { name: 'Отправить агенту' });
+  await chat.locator('input[type=file]').setInputFiles({ name: 'cv.txt', mimeType: 'text/plain', buffer: Buffer.from(`Alex Demin\nalex.demo@example.com\n\n${EXPERIENCE}`, 'utf8') });
+  let recorded = false;
+  await page.route('**/api/resume-upload/*/confirm', async (route) => {
+    if (recorded) await route.fetch();
+    await route.fulfill({ status: 500, json: { error: 'диск занят' } });
+  });
+  await send.click();
+  await expect(chat.locator('.chat-input .warn-text')).toContainText('диск занят');
+  await expect(send).toBeEnabled();
+  recorded = true;
+  await send.click();
+  await expect(chat.locator('.msg.user')).toHaveCount(1);
+  await expect(send).toHaveCount(0);
   await page.request.put('/api/settings', { data: { resumeHeaders: { en: null, ru: null } } });
   await page.request.delete('/api/agent/settings');
 });

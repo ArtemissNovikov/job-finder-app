@@ -1546,8 +1546,8 @@ export function toVerdict(value: unknown): Verdict | null {
   {
     what: '25 ER-MOD-08: после неудачного повторного отбора фильтр не проверить',
     file: 'src/server/filter-check.ts',
-    from: 'results.get(f.id)?.stale !== false',
-    to: '!results.has(f.id)',
+    from: 'return result !== undefined && !isStale(result, role);',
+    to: 'return result !== undefined;',
     tests: ['failures'],
   },
   {
@@ -1763,8 +1763,8 @@ export function toVerdict(value: unknown): Verdict | null {
   {
     what: 'ADR 0012: реплика помечена прерванной, пока агент отвечает',
     file: 'src/server/agent/conversation.ts',
-    from: '!answering.get(db)?.has(convId)',
-    to: '!answering.has({} as Db)',
+    from: '!isAnswering(db, convId) && repo',
+    to: 'repo',
     tests: ['setup-agent'],
   },
   {
@@ -2789,7 +2789,7 @@ export function toVerdict(value: unknown): Verdict | null {
   {
     what: '08: «Выключить» не знает об ответе агента',
     file: 'src/server/app.ts',
-    from: `agent.isAnswering(db) ? (['agent'] as const) : []`,
+    from: `agent.isBusy(db) ? (['agent'] as const) : []`,
     to: '[]',
     tests: ['interrupted'],
   },
@@ -2914,5 +2914,118 @@ export function toVerdict(value: unknown): Verdict | null {
     from: "[...shown, vacancyId]",
     to: "telegram ? [...shown, vacancyId] : shown",
     tests: ['spend-hirify'],
+  },
+  {
+    what: 'ADR 0012: map_set не назвал синонимы — прежние стёрты',
+    file: 'src/server/agent/actions/map.ts',
+    from: 'aliases === undefined || aliases === null ?',
+    to: 'aliases === null ?',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: 'ADR 0012: map_fill стирает синонимы прежней записи',
+    file: 'src/server/agent/actions/map.ts',
+    from: 'aliasesOf(e, findMapEntry(db, subject))',
+    to: `aliasesOf(e, findMapEntry(db, ''))`,
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: '06: map_set на занятое название — ошибка базы вместо отказа',
+    file: 'src/server/agent/actions/map.ts',
+    from: 'if (old && taken && taken.id !== old.id)',
+    to: 'if (old && taken && taken.id < 0)',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: '06: из двух записей, отличающихся регистром, правится не та',
+    file: 'src/server/profile.ts',
+    from: 'entries.find((e) => e.subject === wanted) ?? entries.find(',
+    to: 'entries.find(',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: '25 FL-05: filter_approve называет и тех, кто отметку не получит',
+    file: 'src/server/agent/actions/filters.ts',
+    from: `      if (f && !why) marked.push(f);
+      if (why) skipped`,
+    to: `      if (f) marked.push(f);
+      if (!f && why) skipped`,
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: '25 FL-05: filter_approve отмечает сброшенный фильтр',
+    file: 'src/server/agent/actions/filters.ts',
+    from: '(f.reset || filterNumbers?.(id) == null)',
+    to: 'filterNumbers?.(id) == null',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: '05 DS-09: отмена оставляет в аккаунте hirify поиск, созданный заново',
+    file: 'src/server/filters.ts',
+    from: 'if (name && feedInAccount(target.find((t) => t.id === f.id)) !== name)',
+    to: 'if (name && target.find((t) => t.id === f.id)?.feed?.name !== name)',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: '19 RS-18: переставить правила нельзя — «ничего не меняется»',
+    file: 'src/server/agent/actions/rules.ts',
+    from: 'if (JSON.stringify(before) === JSON.stringify(next))',
+    to: 'if (before.length === next.length && before.every((rule) => next.includes(rule)))',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: '19 RS-18: новый порядок правил в предложении не показан',
+    file: 'src/server/agent/actions/rules.ts',
+    from: 'before.every((rule, i) => next[i] === rule)',
+    to: 'before.every((rule) => next.includes(rule))',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: 'ADR 0012: разговор не знает, что реплика в работе',
+    file: 'src/server/agent/conversation.ts',
+    from: '    answering: isAnswering(db, convId),',
+    to: '    answering: false,',
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: 'ADR 0012: после сбоя ответа разговор вечно «отвечает»',
+    file: 'src/server/agent/conversation.ts',
+    from: `  try {
+    return await work();
+  } finally {
+    open.delete(convId);
+  }`,
+    to: `  const done = await work();
+  open.delete(convId);
+  return done;`,
+    tests: ['agent-leftovers'],
+  },
+  {
+    what: 'ADR 0017: doctor не замечает испорченных настроек',
+    file: 'src/server/db-check.ts',
+    from: 'if (version > 0) settingsReadable(db);',
+    to: 'if (version < 0) settingsReadable(db);',
+    tests: ['startup'],
+  },
+  {
+    what: 'ADR 0017: с испорченными настройками приложение запускается, как новое',
+    file: 'src/server/db.ts',
+    from: 'if (broken.length) throw',
+    to: 'if (broken.length < 0) throw',
+    tests: ['startup'],
+  },
+  {
+    what: '25 FL-05: проверка по старой роли снимает новый «!»',
+    file: 'src/server/filter-check.ts',
+    from: 'if (f.roleIds.some((id) => roleChange(role, now, id)))',
+    to: 'if (f.roleIds.some((id) => roleChange(now, now, id)))',
+    tests: ['filter-check'],
+  },
+  {
+    what: '25 FL-05: числа по старым чужим профессиям выглядят свежими',
+    file: 'src/server/filter-check.ts',
+    from: '{ version: versionOf(f), role, truncated',
+    to: '{ version: versionOf(f), role: now, truncated',
+    tests: ['filter-check'],
   },
 ];

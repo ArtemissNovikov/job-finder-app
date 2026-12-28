@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { configPaths } from './config.ts';
-import { MIGRATIONS, NewerDatabaseError, knownVersion, migrate, openDb, openReadOnly } from './db.ts';
+import { BrokenSettingsError, MIGRATIONS, NewerDatabaseError, knownVersion, migrate, openDb, openReadOnly, settingsReadable } from './db.ts';
 import type { OpenDb } from './db.ts';
 
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -42,6 +42,7 @@ export function databaseReport(path = configPaths().dbPath): DatabaseReport {
   try {
     db = openReadOnly(path);
     const version = knownVersion(db);
+    if (version > 0) settingsReadable(db);
     if (version < MIGRATIONS.length) return { level: 'ok', detail: `версия ${version}, обновится при запуске до ${MIGRATIONS.length}`, fix: null };
     const broken = Object.entries(brokenRows(db));
     if (!broken.length) return { level: 'ok', detail: `версия ${version}, все строки по правилам`, fix: null };
@@ -51,7 +52,7 @@ export function databaseReport(path = configPaths().dbPath): DatabaseReport {
       fix: 'Данные на месте, приложение работает. Новых таких строк база не примет.',
     };
   } catch (error) {
-    if (error instanceof NewerDatabaseError) return { level: 'fail', detail: error.message, fix: null };
+    if (error instanceof NewerDatabaseError || error instanceof BrokenSettingsError) return { level: 'fail', detail: error.message, fix: null };
     return { level: 'fail', detail: `не читается: ${error instanceof Error ? error.message : String(error)}`, fix: 'Копии базы: npm run restore' };
   } finally {
     db?.close();

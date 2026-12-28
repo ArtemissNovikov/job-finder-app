@@ -31,24 +31,30 @@ export async function sendMessage(deps: AgentDeps, vacancyId: number | null, tex
   const agreed = agreedTo(db, convId, text);
   if (agreed.length) return { kind: 'ok', conversation: await confirmProposals(deps, vacancyId, agreed, { said: text.trim() }) };
   repo.addMessage(db, convId, 'user', text.trim());
-  return whileAnswering(db, convId, () => answer(deps, vacancyId, convId));
+  return respond(deps, vacancyId, convId);
 }
 
 export async function retryMessage(deps: AgentDeps, vacancyId: number | null): Promise<SendOutcome> {
   const { db } = deps;
   const convId = repo.findConversation(db, vacancyId);
   if (convId === null || !isInterrupted(db, convId)) throw new ActionError('отвечать не на что: последняя реплика уже с ответом или агент ещё отвечает');
-  return whileAnswering(db, convId, () => answer(deps, vacancyId, convId));
+  return respond(deps, vacancyId, convId);
 }
 
-async function answer(deps: AgentDeps, vacancyId: number | null, convId: number): Promise<SendOutcome> {
+async function respond(deps: AgentDeps, vacancyId: number | null, convId: number): Promise<SendOutcome> {
+  const limit = await whileAnswering(deps.db, convId, () => answer(deps, vacancyId, convId));
+  const conversation = getConversation(deps.db, vacancyId);
+  return limit === null ? { kind: 'ok', conversation } : { kind: 'limit', message: limit, conversation };
+}
+
+async function answer(deps: AgentDeps, vacancyId: number | null, convId: number): Promise<string | null> {
   const { db } = deps;
   const pause = repo.getWorkerState(db).pause;
   if (pause?.reason === 'limit' && (!pause.resetAt || Date.parse(pause.resetAt) > Date.now())) {
     const when = pause.resetAt ? `сбросится в ${shortTime(new Date(pause.resetAt))}` : 'время сброса неизвестно';
     const message = `Лимит подписки исчерпан, ${when}. Реплика сохранена — отправьте её снова после сброса.`;
     repo.addMessage(db, convId, 'app', message);
-    return { kind: 'limit', message, conversation: getConversation(db, vacancyId) };
+    return message;
   }
 
   const history = repo.storedMessages(db, convId);
@@ -103,18 +109,18 @@ async function answer(deps: AgentDeps, vacancyId: number | null, convId: number)
   if (read.kind === 'limit') {
     const message = `Лимит подписки исчерпан${read.resetAt ? `, сбросится в ${shortTime(read.resetAt)}` : ''}. Реплика сохранена — отправьте её снова после сброса.`;
     repo.addMessage(db, convId, 'app', message);
-    return { kind: 'limit', message, conversation: getConversation(db, vacancyId) };
+    return message;
   }
   if (read.kind !== 'ok') {
     log('warn', `агент настройки: ${read.message}`);
     repo.addMessage(db, convId, 'app', `Агент не ответил: ${failureText(read)}`);
-    return { kind: 'ok', conversation: getConversation(db, vacancyId) };
+    return null;
   }
 
   const { reply, actions } = readAnswer(read.output);
   const data = await handleActions(deps, { convId, vacancyId }, actions);
   repo.addMessage(db, convId, 'agent', reply, data);
-  return { kind: 'ok', conversation: getConversation(db, vacancyId) };
+  return null;
 }
 
 export function sttSources(db: Db): string[] {

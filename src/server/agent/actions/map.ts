@@ -1,8 +1,9 @@
-import { KIND_LABEL, LEVEL_LABEL, deleteMapEntry, findMapEntry, levelFor, upsertMapEntry } from '../../profile.ts';
+import type { Db } from '../../db.ts';
+import { KIND_LABEL, LEVEL_LABEL, deleteMapEntry, findMapEntry, findMapSubject, levelFor, upsertMapEntry } from '../../profile.ts';
 import type { MapEntryInput } from '../../profile.ts';
-import { orNull, readable, record } from '../../../shared/read.ts';
+import { orNull, readable, record, strings } from '../../../shared/read.ts';
 import { MAP_SECTIONS } from '../../../shared/setup.ts';
-import type { ProximityKind, ProximityLevel } from '../../../shared/types.ts';
+import type { ProximityEntry, ProximityKind, ProximityLevel } from '../../../shared/types.ts';
 import { ActionFailure, defineAction, exportFile, fieldLines, optStr, str } from '../action.ts';
 import type { Params, Undo } from '../action.ts';
 import { requireLeft, touched } from '../undo.ts';
@@ -42,7 +43,10 @@ const undo: Undo<MapChange> = {
 const details = (e: MapEntryInput) => ({ Тип: KIND_LABEL[e.kind], 'Чем подтверждается': e.evidence, Синонимы: e.aliases, Раздел: e.section });
 const entryText = (e: MapEntryInput) => [`${LEVEL_LABEL[e.level]} [${KIND_LABEL[e.kind]}]`, e.section, e.evidence && `«${e.evidence}»`, e.aliases && `синонимы: ${e.aliases}`].filter(Boolean).join(' · ');
 
-function mapInput(params: Params): { entry: MapEntryInput; replaces: string | null } {
+const aliasesOf = ({ aliases }: Params, old: ProximityEntry | null): string | null =>
+  aliases === undefined || aliases === null ? (old?.aliases ?? null) : optStr(Array.isArray(aliases) ? strings(aliases).join(', ') : aliases);
+
+function mapInput(db: Db, params: Params): { entry: MapEntryInput; replaces: string | null; old: ProximityEntry | null } {
   const subject = str(params.subject);
   const kind = KIND_IN[str(params.kind).toLowerCase()];
   const level = LEVEL_IN[str(params.level).toLowerCase()];
@@ -50,22 +54,23 @@ function mapInput(params: Params): { entry: MapEntryInput; replaces: string | nu
   if (!kind) throw new ActionFailure(`неизвестный тип записи карты: ${String(params.kind)}`);
   if (!level) throw new ActionFailure(`неизвестный уровень: ${String(params.level)}`);
   if (levelFor(kind, level) !== level) throw new ActionFailure('домен не бывает «далеко» (06 MR-11) — «близко» с оговоркой');
-  return {
-    entry: { subject, kind, level, evidence: optStr(params.evidence), aliases: optStr(params.aliases), source: 'seeker', section: optStr(params.section) },
-    replaces: optStr(params.replaces),
-  };
+  const replaces = optStr(params.replaces);
+  const old = findMapEntry(db, replaces ?? subject);
+  if (replaces && !old) throw new ActionFailure(`в карте нет записи «${replaces}»`);
+  const taken = findMapSubject(db, subject);
+  if (old && taken && taken.id !== old.id) throw new ActionFailure(`запись «${taken.subject}» в карте уже есть: поправь её саму, а «${old.subject}» удали`);
+  const section = optStr(params.section) ?? old?.section ?? 'Открыто';
+  return { entry: { subject, kind, level, evidence: optStr(params.evidence), aliases: aliasesOf(params, old), source: 'seeker', section }, replaces, old };
 }
 
 export const mapSet = defineAction({
-  help: '- map_set {"subject", "kind": "skill|tool|domain|role", "level": "have|near|far", "evidence", "section", "aliases": null, "replaces": прежнее название или null} — добавить или изменить запись карты.',
+  help: '- map_set {"subject", "kind": "skill|tool|domain|role", "level": "have|near|far", "evidence", "section", "aliases": ["синоним", …], "replaces": прежнее название или null} — добавить или изменить запись карты. aliases — синонимы целиком новым списком; не меняешь — не передавай, прежние останутся; [] — убрать все.',
   mode: 'confirm',
   parse({ db }, params) {
-    const { entry, replaces } = mapInput(params);
-    const old = findMapEntry(db, replaces ?? entry.subject);
-    if (replaces && !old) throw new ActionFailure(`в карте нет записи «${replaces}»`);
-    const next = { ...entry, section: entry.section ?? old?.section ?? 'Открыто' };
-    if (old && old.subject === next.subject && entryText(old) === entryText(next)) throw new ActionFailure(`в записи карты «${old.subject}» ничего не меняется`);
-    return { entry: next, replaces, old };
+    const input = mapInput(db, params);
+    const { entry, old } = input;
+    if (old && old.subject === entry.subject && entryText(old) === entryText(entry)) throw new ActionFailure(`в записи карты «${old.subject}» ничего не меняется`);
+    return input;
   },
   describe(_ctx, { entry, old }) {
     const was = !old ? 'новая · ' : old.level === entry.level ? '' : `${LEVEL_LABEL[old.level]} → `;
@@ -95,20 +100,20 @@ export const mapDelete = defineAction({
   undo,
 });
 
-function filledEntry(value: unknown): MapEntryInput | null {
+const filledEntry = (db: Db) => (value: unknown): MapEntryInput | null => {
   const e = record(value);
   const subject = str(e.subject);
   if (!subject) return null;
   const section = MAP_SECTIONS.find((x) => x.toLowerCase() === str(e.section).toLowerCase()) ?? 'Навыки';
   const kind = KIND_IN[str(e.kind).toLowerCase()] ?? (section === 'Инструменты' ? 'tool' : section === 'Домены' ? 'domain' : 'skill');
-  return { subject, kind, level: 'have', evidence: optStr(e.evidence), aliases: optStr(e.aliases), source: 'seeker', section };
-}
+  return { subject, kind, level: 'have', evidence: optStr(e.evidence), aliases: aliasesOf(e, findMapEntry(db, subject)), source: 'seeker', section };
+};
 
 export const mapFill = defineAction({
   help: '- map_fill {"entries": [{"subject": "что умеет", "section": "Общее" | "Навыки" | "Инструменты" | "Домены", "evidence": "где и сколько — из резюме"}]} — записи карты уровня «есть» из резюме, все одним действием. В «Общее» — стаж в роли (по датам мест работы), образование, уровень английского, если они есть в резюме. Запись, которая есть только в списке навыков, без места и срока, — evidence: "только в списке навыков".',
   mode: 'setup',
-  parse(_ctx, params) {
-    const entries = readable(params.entries, filledEntry);
+  parse({ db }, params) {
+    const entries = readable(params.entries, filledEntry(db));
     if (!entries.length) throw new ActionFailure('entries — записи карты, хотя бы одна');
     return entries;
   },

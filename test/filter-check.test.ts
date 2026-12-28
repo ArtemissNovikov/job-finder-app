@@ -8,6 +8,8 @@ import type { CheckSummary } from '../src/server/filter-check.ts';
 import type { TitleScreen } from '../src/server/analysis/title-screen.ts';
 import type { FilterPreview, SourceModule } from '../src/server/sources/types.ts';
 import { DEFAULT_ROLE, sanitizeRole, withRoleIds } from '../src/shared/role.ts';
+import type { Role } from '../src/shared/role.ts';
+import { resetByRoleChange } from '../src/shared/filters.ts';
 import type { Filter, FilterBase, FilterSource } from '../src/shared/filters.ts';
 import { byText } from './support.ts';
 
@@ -20,7 +22,7 @@ const filter = (id: string, source: FilterSource, more: Partial<FilterBase> = {}
   ...(source === 'linkedin' ? { source, level: null, geoId: '1', feed: null } : { source, level: null, geoId: null, feed: { id: feedId, name: id, criteria: {} } }), ...more,
 });
 
-function setup(previews: Record<string, FilterPreview | 'throw'>) {
+function setup(previews: Record<string, FilterPreview | 'throw'>, during: () => void = () => undefined) {
   const db = openDb(':memory:');
   migrate(db);
   repo.updateSettings(db, { role, linkedinLoggedIn: true, conditions: { ...repo.getSettings(db).conditions, anyFormat: ['RS'] } });
@@ -36,6 +38,7 @@ function setup(previews: Record<string, FilterPreview | 'throw'>) {
         if (p === 'throw') throw new Error(`${id} просит войти заново`);
         emit(f.id, p);
       }
+      during();
     },
   });
   const screened: string[][] = [];
@@ -98,6 +101,44 @@ test('25 ER-CHK-01, ER-CHK-02, ER-MOD-07: сбой одного источник
   assert.equal(check.numbers('c'), null);
 });
 
+test('25 FL-05: роль сменилась посреди проверки — новый «!» на месте, чисел по старой роли нет, фильтр ждёт повторной проверки', async () => {
+  let change: Partial<Role> | null = null;
+  const { db, check, run } = setup({ a: cards('Line Cook'), b: cards('Line Cook', 'Senior Line Cook') }, () => {
+    if (!change) return;
+    const s = repo.getSettings(db);
+    const next = { ...s.role, ...change };
+    repo.updateSettings(db, { role: next, filters: resetByRoleChange(s.filters, s.role, next, (id) => check.numbers(id) !== null).filters });
+  });
+  repo.updateSettings(db, { filters: [filter('a', 'linkedin', { reset: { reason: 'role', note: 'изменена роль' } }), filter('b', 'linkedin')] });
+  const [row] = role.roles;
+  change = { roles: [{ ...row, grades: { ...row.grades, senior: { fits: false, condition: '' } } }] };
+  let summary = await run();
+  assert.deepEqual(summary.checked, []);
+  assert.deepEqual(summary.failed.map((x) => [x.filter.id, x.reason]), ['a', 'b'].map((id) => [id, 'роль изменилась, пока шла проверка, — проверьте фильтр ещё раз']));
+  assert.deepEqual(repo.getSettings(db).filters.map((f) => f.reset?.note ?? null), ['изменён грейд Senior у роли «Line cook»', null]);
+  assert.deepEqual([check.numbers('a'), check.numbers('b'), check.pending().map((f) => f.id)], [null, null, ['a', 'b']]);
+
+  change = null;
+  summary = await run();
+  assert.deepEqual([summary.checked.length, summary.failed.length, repo.getSettings(db).filters.map((f) => f.reset), check.numbers('b')?.found], [2, 0, [null, null], 2]);
+});
+
+test('25 FL-05: чужие профессии сменились посреди проверки — числа помечены устаревшими у всех проверенных, проверить можно ещё раз', async () => {
+  let foreign: string[] | null = null;
+  const { db, check, run } = setup({ a: cards('Baker'), b: cards('Baker', 'Cook') }, () => {
+    if (foreign) repo.updateSettings(db, { role: { ...repo.getSettings(db).role, foreignProfessions: foreign } });
+  });
+  repo.updateSettings(db, { filters: [filter('a', 'linkedin')] });
+  await run();
+  repo.updateSettings(db, { filters: [filter('a', 'linkedin'), filter('b', 'linkedin')] });
+  foreign = ['baker'];
+  await run();
+  assert.deepEqual(['a', 'b'].map((id) => [check.state().rows[id].kept, check.state().rows[id].stale]), [[1, true], [2, true]]);
+  assert.deepEqual(check.pending().map((f) => f.id), ['a', 'b']);
+  await run();
+  assert.deepEqual(['a', 'b'].map((id) => [check.state().rows[id].kept, check.state().rows[id].stale]), [[0, false], [1, false]]);
+});
+
 test('25 FL-05: изменённый или сброшенный фильтр теряет числа; чужие профессии — повторный отбор без источников', async () => {
   const { db, check, run, asked, screened, failScreen } = setup({ a: cards('Line Cook', 'Baker', 'Pastry Chef'), b: cards('Cook') });
   repo.updateSettings(db, { filters: [filter('a', 'linkedin'), filter('b', 'linkedin')] });
@@ -113,6 +154,7 @@ test('25 FL-05: изменённый или сброшенный фильтр т
   assert.deepEqual(screened.at(-2), ['Line Cook', 'Baker', 'Pastry Chef']);
 
   // Повторный отбор не удался — числа прежние, с пометкой.
+  repo.updateSettings(db, { role });
   failScreen(true);
   assert.equal(await new Promise<boolean>((resolve) => check.rescreen(resolve)), false);
   assert.deepEqual([check.state().rows.a.kept, check.state().rows.a.stale], [1, true]);

@@ -529,12 +529,19 @@ export function madeBeforeUpdate(copy: string): boolean {
   }
 }
 
+export class BrokenSettingsError extends Error {}
+
+export function settingsReadable(db: OpenDb): void {
+  const broken = db.prepare('SELECT key FROM settings WHERE NOT json_valid(value)').all().map(({ key }) => String(key));
+  if (broken.length) throw new BrokenSettingsError(`испорчены настройки (${broken.join(', ')}). Верните копию базы: npm run restore`);
+}
+
 export async function backupOnStart(dbPath: string, backupDir: string, keep = 10, keepBeforeUpdate = 3): Promise<string | null> {
   if (!existsSync(dbPath)) return null;
   const source = new OpenDb(dbPath, { readOnly: true });
   const target = join(backupDir, `jobfinder-${backupStamp()}.db`);
   try {
-    knownVersion(source);
+    if (knownVersion(source) > 0) settingsReadable(source);
     await backup(source, `${target}.part`);
     renameSync(`${target}.part`, target);
   } finally {

@@ -24,18 +24,19 @@ interface ChatProps {
 
 const answering = new Map<string, Promise<Conversation>>();
 
-function ask(vacancyId: number | null, said: string): Promise<Conversation> {
+function awaited(vacancyId: number | null, coming: Promise<Conversation>): Promise<Conversation> {
   const draft = draftOf(vacancyId);
-  const answer = sendDraft(draft, said, () => api.say(vacancyId, said)).finally(() => answering.delete(draft));
+  const answer = coming.finally(() => answering.delete(draft));
   answering.set(draft, answer);
   return answer;
 }
 
-function retry(vacancyId: number | null): Promise<Conversation> {
-  const draft = draftOf(vacancyId);
-  const answer = api.retryAnswer(vacancyId).finally(() => answering.delete(draft));
-  answering.set(draft, answer);
-  return answer;
+async function answered(vacancyId: number | null): Promise<Conversation> {
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const next = await api.conversation(vacancyId).catch(() => null);
+    if (next && !next.answering) return next;
+  }
 }
 
 let usedHint = 0;
@@ -120,12 +121,13 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       const next = await api.conversation(vacancyId);
       if (turn === asked.current) show(next);
       setUnloaded(null);
+      if (next.answering && !answering.has(draft)) void follow(awaited(vacancyId, answered(vacancyId)));
     } catch (e) {
       setUnloaded(e instanceof Error ? e.message : String(e));
     }
   };
 
-  const follow = async (answer: Promise<Conversation>) => {
+  const follow = async (answer: Promise<Conversation>): Promise<Conversation | null> => {
     setWaiting(true);
     setError(null);
     try {
@@ -133,9 +135,12 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       show(next);
       const last = next.messages[next.messages.length - 1];
       if (last?.applied.length) onChanged();
+      return next;
     } catch (e) {
       if (alive.current || !onScreen.has(draft)) fail(e);
-      api.conversation(vacancyId).then(show, () => undefined);
+      const now = await api.conversation(vacancyId).catch(() => null);
+      if (now) show(now);
+      return now;
     } finally {
       setWaiting(false);
     }
@@ -146,7 +151,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
     if (!said || waiting || saving) return;
     setConversation((c) => (c ? { ...c, messages: [...c.messages, localMessage(said)] } : c));
     setSuggested('');
-    await follow(ask(vacancyId, said));
+    await follow(awaited(vacancyId, sendDraft(draft, said, () => api.say(vacancyId, said))));
   };
 
   const sayYes = async (agreed: AgentProposal[]) => {
@@ -168,17 +173,11 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
 
   const sendResume = async (contacts: ResumeContacts, lang: 'en' | 'ru') => {
     if (!upload || waiting) return;
-    setWaiting(true);
-    setError(null);
-    try {
-      show(await api.confirmResume(upload.id, contacts, lang));
-      setUpload(null);
-      onChanged();
-    } catch (e) {
-      fail(e);
-    } finally {
-      setWaiting(false);
-    }
+    const before = conversation?.messages.length ?? 0;
+    const next = await follow(awaited(vacancyId, api.confirmResume(upload.id, contacts, lang)));
+    if (!next || next.messages.length <= before) return;
+    setUpload(null);
+    onChanged();
   };
 
   const clear = async () => {
@@ -252,7 +251,7 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
         {conversation?.interrupted && !waiting && !saving && (
           <p className="warn-text small">
             Ответ агента прервался. Реплика сохранена.{' '}
-            <button type="button" onClick={() => void follow(retry(vacancyId))}>
+            <button type="button" onClick={() => void follow(awaited(vacancyId, api.retryAnswer(vacancyId)))}>
               Повторить
             </button>
           </p>

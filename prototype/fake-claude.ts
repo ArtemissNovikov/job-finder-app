@@ -90,6 +90,7 @@ if (has('requirements') && has('map_proposals')) {
   const step = /сейчас шаг «([^»]+)»/.exec(system)?.[1] ?? '';
   const replicas = prompt.split(/\r?\n/).filter((l) => l.startsWith('[соискатель] ')).map((l) => l.slice(13));
   const said = (replicas.at(-1) ?? '').toLowerCase();
+  if (/не торопись/.test(said)) delay = 6000;
   const self = !/Ответь на последнюю реплику соискателя/.test(prompt);
   const confirmed = /приложение его уже записало/.test(prompt);
   const act = (op: string, type: string, params: unknown, proposal: number | null = null) => ({ op, type, proposal, summary: type, params_json: JSON.stringify(params) });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { ApplicationMessage, MessageFormat } from '../shared/types.ts';
 import { oneOf, orNull, readable, record, text } from '../shared/read.ts';
-import { Unanswered, api } from './api.ts';
+import { api } from './api.ts';
 
 const PREFIX = 'jf.draft.';
 const drafts = new Map<string, string>();
@@ -68,9 +68,16 @@ export function useDraft(name: string): string {
 }
 
 const sentName = (name: string) => `${name}.sent`;
+const CLOCK_SLACK_MS = 1000;
+
+function readSent(name: string): { said: string; at: number } {
+  const draft = readDraft(sentName(name));
+  const { said, at } = readJson(draft);
+  return { said: orNull(said) ?? draft, at: Number(at) || 0 };
+}
 
 function returnToDraft(name: string): void {
-  const said = readDraft(sentName(name));
+  const { said } = readSent(name);
   const typed = readDraft(name);
   writeDraft(sentName(name), '');
   if (said) writeDraft(name, typed.trim() ? `${said}\n${typed}` : said);
@@ -79,25 +86,21 @@ function returnToDraft(name: string): void {
 export async function sendDraft<T>(name: string, said: string, send: () => Promise<T>): Promise<T> {
   // Замок виден всем вкладкам и снимается вместе со страницей: пока он есть, реплику ещё отправляют.
   return navigator.locks.request(sentName(name), async () => {
-    writeDraft(sentName(name), said);
+    writeDraft(sentName(name), JSON.stringify({ said, at: Date.now() }));
     writeDraft(name, '');
-    try {
-      const answer = await send();
-      writeDraft(sentName(name), '');
-      return answer;
-    } catch (error) {
-      if (!(error instanceof Unanswered)) returnToDraft(name);
-      throw error;
-    }
+    const answer = await send();
+    writeDraft(sentName(name), '');
+    return answer;
   });
 }
 
-export function settleSent(name: string, messages: { role: string; text: string }[]): void {
+export function settleSent(name: string, messages: { role: string; text: string; createdAt: string }[]): void {
   if (!readDraft(sentName(name))) return;
   void navigator.locks.request(sentName(name), { ifAvailable: true }, (lock) => {
-    const said = lock && readDraft(sentName(name));
-    if (!said) return;
-    if (messages.findLast((m) => m.role === 'user')?.text === said) writeDraft(sentName(name), '');
+    const { said, at } = readSent(name);
+    if (!lock || !said) return;
+    const last = messages.findLast((m) => m.role === 'user');
+    if (last?.text === said && Date.parse(last.createdAt) >= at - CLOCK_SLACK_MS) writeDraft(sentName(name), '');
     else returnToDraft(name);
   });
 }

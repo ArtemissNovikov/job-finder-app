@@ -17,10 +17,12 @@ export async function whileAnswering<T>(db: Db, convId: number, work: () => Prom
   }
 }
 
-export const isAnswering = (db: Db): boolean => (answering.get(db)?.size ?? 0) > 0;
+export const isBusy = (db: Db): boolean => (answering.get(db)?.size ?? 0) > 0;
+
+const isAnswering = (db: Db, convId: number | null): boolean => convId !== null && answering.get(db)?.has(convId) === true;
 
 export function isInterrupted(db: Db, convId: number | null): boolean {
-  return convId !== null && !answering.get(db)?.has(convId) && repo.storedMessages(db, convId).at(-1)?.role === 'user';
+  return convId !== null && !isAnswering(db, convId) && repo.storedMessages(db, convId).at(-1)?.role === 'user';
 }
 
 export function getConversation(db: Db, vacancyId: number | null, scope: string | null = null): Conversation {
@@ -31,6 +33,7 @@ export function getConversation(db: Db, vacancyId: number | null, scope: string 
     vacancyId,
     historyLimit: repo.getSettings(db).agentHistoryLimit,
     interrupted: isInterrupted(db, convId),
+    answering: isAnswering(db, convId),
     awaiting: awaitingProposals(messages.map((m) => m.data)).map((p) => p.id),
     messages: messages.map((m) => ({
       id: m.id,

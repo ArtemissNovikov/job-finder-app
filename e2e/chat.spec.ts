@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { ProximityEntry } from '../src/shared/types.ts';
 import { VACANCIES } from './data.ts';
+import { idOf } from './page.ts';
 
 test('25 ER-MOD: приложение закрыли, пока агент отвечал, — реплика на месте, «Повторить» приносит ответ', async ({ page }) => {
   await page.goto('/');
@@ -15,6 +16,38 @@ test('25 ER-MOD: приложение закрыли, пока агент отв
   await expect(log.getByRole('button', { name: 'Повторить' })).toHaveCount(0);
   await expect(log.getByText('Что в этой вакансии главное?')).toHaveCount(1);
 });
+
+for (const where of ['общий чат', 'чат вакансии']) {
+  test(`ADR 0012: страницу обновили, пока агент отвечает, — ответ появляется сам: ${where}`, async ({ page }) => {
+    const chat = page.locator('.chat');
+    const open = async () => {
+      if (where === 'общий чат') return page.getByRole('button', { name: /Агент/ }).first().click();
+      await page.locator('tr', { hasText: VACANCIES[5].title }).click();
+      await page.locator('.card').getByRole('button', { name: /Агент/ }).click();
+    };
+    await page.goto('/');
+    const talk = `/api/agent/${where === 'общий чат' ? 'settings' : await idOf(page, VACANCIES[5].title)}`;
+    await page.request.delete(talk);
+    await open();
+    await chat.getByPlaceholder('Наговорите или напишите…').fill('подумай, не торопись');
+    await chat.getByRole('button', { name: 'Отправить' }).click();
+    // До сервера реплика ещё не дошла — обновление её оборвёт, и она вернётся в поле: это другой случай (unsaved.spec.ts).
+    await expect.poll(async () => (await (await page.request.get(talk)).json()).answering).toBe(true);
+    await expect(chat).toContainText('Агент отвечает…');
+    await page.reload();
+    await open();
+    await expect(chat).toContainText('подумай, не торопись');
+    await expect(chat).toContainText('Агент отвечает…');
+    await expect(chat).not.toContainText('Ответ агента прервался');
+    await chat.getByPlaceholder('Наговорите или напишите…').fill('ещё вопрос');
+    await expect(chat.getByRole('button', { name: 'Отправить' })).toBeDisabled();
+
+    await expect(chat).toContainText('Ответ на долгий вопрос.', { timeout: 20_000 });
+    await expect(chat).not.toContainText('Агент отвечает…');
+    await expect(chat.getByText('подумай, не торопись')).toHaveCount(1);
+    await expect(chat.getByRole('button', { name: 'Отправить' })).toBeEnabled();
+  });
+}
 
 test('ADR 0012: «Да» у каждого предложения и «Да» у последнего — записано, отменяется', async ({ page }) => {
   const errors: string[] = [];
