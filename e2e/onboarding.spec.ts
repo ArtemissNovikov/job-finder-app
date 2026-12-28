@@ -56,6 +56,12 @@ test('25: пустой профиль проходит настройку — р
   // UC-07: агент сам предлагает таблицу ролей; после «да» — смежная роль по номеру.
   await expect(pane.getByRole('heading', { name: 'Роль' })).toBeVisible();
   await expect(chat).toContainText('По резюме предлагаю такую роль');
+  // UC-06: контакта нет в новом файле — в поле прежний; ушли с шага без кнопки — действует прежнее резюме.
+  await steps.getByRole('button', { name: /1\. Резюме/ }).click();
+  await page.locator('input[type=file]').setInputFiles({ name: 'cv-2.txt', mimeType: 'text/plain', buffer: Buffer.from(RESUME.replace(' · +374 55 000 000', ''), 'utf8') });
+  await expect(pane.locator('.onb-drop')).toContainText('cv-2.txt');
+  await expect(pane.locator('.onb-form input').nth(2)).toHaveValue('+374 55 000 000');
+  await steps.getByRole('button', { name: /2\. Роль/ }).click();
   await expect(next('Роль готова, дальше')).toBeDisabled();
   await chat.getByRole('button', { name: 'Да' }).click();
   await expect(pane.locator('.onb-table')).toContainText('Бизнес- и системный аналитик');

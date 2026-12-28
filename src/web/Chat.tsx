@@ -3,7 +3,7 @@ import type { AgentProposal, ChatMessage, Conversation, VacancyStatus, Verdict }
 import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import { oneOf } from '../shared/read.ts';
 import { RESUME_LANGS } from '../shared/resume.ts';
-import { disagreeText, keysOf, useBack, useFailure, useOnce } from './common.tsx';
+import { FoundInFile, disagreeText, keysOf, useBack, useFailure, useOnce } from './common.tsx';
 import { ACTIVE_STATUSES, isPositiveVerdict } from '../shared/types.ts';
 import { ProposalList, awaitingOf } from './Proposals.tsx';
 import { api } from './api.ts';
@@ -223,11 +223,17 @@ export function AgentChat({ vacancyId, prefill, onClose, onChanged }: ChatProps)
       <div className="chat-log">
         {!conversation && !(error ?? unloaded) && <p className="muted">Загрузка…</p>}
         {conversation?.messages.length === 0 && (
-          <p className="muted small">
-            {vacancyId === null
-              ? 'Расскажите, что поправить: карту близости, истории, мои условия, роль, настройки или фильтры источников.'
-              : 'Расскажите, с чем не согласны, какой опыт добавить, или вставьте сообщение HR об интервью. Правки агент сначала предложит — применит после «да».'}
-          </p>
+          <>
+            <p className="muted small">
+              {vacancyId === null
+                ? 'Расскажите, что поправить: карту близости, истории, мои условия, роль, настройки или фильтры источников.'
+                : 'Расскажите, с чем не согласны, какой опыт добавить, или вставьте сообщение HR об интервью. Правки агент сначала предложит — применит после «да».'}
+            </p>
+            <p className="small">
+              Свои контакты и личные данные писать не нужно: текст из чата уходит в Claude как есть.
+              {vacancyId === null && ' Резюме добавьте файлом — «📎 Резюме»: из него контакты приложение уберёт само.'}
+            </p>
+          </>
         )}
         {conversation?.messages.map((m, i) => (
           <Fragment key={m.id}>
@@ -357,8 +363,10 @@ function Message({ message: m, awaiting, busy, onYes, onUndo, onRecheck }: Messa
 const CONTACT_LABEL: Record<keyof ResumeContacts, string> = { name: 'Имя', email: 'Почта', phone: 'Телефон', linkedin: 'LinkedIn', telegram: 'Telegram' };
 
 function ResumeContactsForm({ upload, busy, onSend, onCancel }: { upload: ResumeUploadBrief; busy: boolean; onSend: (contacts: ResumeContacts, lang: 'en' | 'ru') => void; onCancel: () => void }) {
-  const [contacts, setContacts] = useState<ResumeContacts>(upload.found);
+  const [edits, setEdits] = useState<Partial<ResumeContacts>>({});
   const [lang, setLang] = useState(upload.lang);
+  const kept = upload.kept[lang];
+  const contacts = { ...upload.found, ...kept, ...edits };
   return (
     <form
       className="resume-contacts"
@@ -368,12 +376,13 @@ function ResumeContactsForm({ upload, busy, onSend, onCancel }: { upload: Resume
       }}
     >
       <div className="small">
-        <b>{upload.fileName}</b> — {upload.chars} символов. Контакты из резюме пойдут в шапку резюме, а агенту текст уйдёт без них. Проверьте, что нашлось, и допишите, если чего-то нет:
+        <b>{upload.fileName}</b> — {upload.chars} символов. Контакты из резюме пойдут в шапку резюме, а агенту текст уйдёт без них. Проверьте, что нашлось, и допишите, если чего-то нет. Пустое поле сотрёт контакт и в шапке:
       </div>
       {keysOf(CONTACT_LABEL).map((key) => (
         <label key={key} className="small">
           {CONTACT_LABEL[key]}
-          <input value={contacts[key]} placeholder="не нашлось" onChange={(e) => setContacts({ ...contacts, [key]: e.target.value })} />
+          <input value={contacts[key]} placeholder="не нашлось" onChange={(e) => setEdits({ ...edits, [key]: e.target.value })} />
+          <FoundInFile kept={kept[key]} found={upload.found[key]} onTake={() => setEdits({ ...edits, [key]: upload.found[key] })} />
         </label>
       ))}
       <label className="small">

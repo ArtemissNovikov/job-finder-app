@@ -6,35 +6,14 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout } from 'node:timers/promises';
 import { migrate, openDb } from '../src/server/db.ts';
-import type { Db } from '../src/server/db.ts';
 import * as repo from '../src/server/repo.ts';
 import * as agent from '../src/server/agent.ts';
 import { STYLE_PRESETS, nextStyle, styleCss, styleOf } from '../src/shared/resume-style.ts';
 import { analyzeDesign, getDesign, maskedFirstPage } from '../src/server/resume-design.ts';
-import { buildApp } from '../src/server/app.ts';
 import { launches } from './fake-claude.ts';
-import { pdfOf, pdfWith } from './pdf.ts';
-import { idleWorker } from './support.ts';
+import { pdfOf, pdfWith, readable } from './pdf.ts';
+import { serverOf } from './support.ts';
 import { streamResult } from '../src/server/analysis/claude.ts';
-
-function serverOf(db: Db, dir: string, sandboxDir: string) {
-  return buildApp({
-    db,
-    worker: idleWorker(db),
-    sources: [],
-    webDir: dir,
-    proximityMapPath: join(dir, 'map.md'),
-    stylePath: join(dir, 'style.md'),
-    resumePath: join(dir, 'resume.md'),
-    storiesPath: join(dir, 'stories.md'),
-    profileDir: dir,
-    sandboxDir,
-    dataDir: dir,
-    whisper: { exe: '', model: '', dir },
-    selfUrl: 'http://127.0.0.1:0',
-    onShutdown: () => undefined,
-  });
-}
 
 test('RS-19: не выбрано — «Классическое»; вариант целиком, поля поверх; неверное отбрасывается, числа — в пределах', () => {
   assert.deepEqual(styleOf(null), STYLE_PRESETS.classic);
@@ -109,26 +88,12 @@ async function untouched(png: Buffer): Promise<string[]> {
   return PAGE_LINES.filter((line, i) => RESUME_PAGE.open.includes(line) && shown[i].equals(wanted[i]));
 }
 
-/** Строки, где на картинке есть хоть одна тёмная точка: закрашенная полоса — серая. */
-async function readable(png: Buffer): Promise<string[]> {
-  const { createCanvas, loadImage } = await import('@napi-rs/canvas');
-  const image = await loadImage(png);
-  const ctx = createCanvas(image.width, image.height).getContext('2d');
-  ctx.drawImage(image, 0, 0);
-  const scale = image.width / 595;
-  return PAGE_LINES.filter((_, i) => {
-    const { data } = ctx.getImageData(0, Math.floor((62 + 14 * (i + 1) - 9) * scale), image.width, Math.floor(9 * scale));
-    for (let p = 0; p < data.length; p += 4) if (data[p] < 140) return true;
-    return false;
-  });
-}
-
 test('ON-08, NFR-35: первая страница PDF — картинкой; закрашен каждый контакт, а не только подтверждённые, остальное видно', async () => {
   const page = await maskedFirstPage(pdfOf(PAGE_LINES), [{ name: 'Alex Demin', email: 'alex.demo@example.com', linkedin: 'linkedin.com/in/demo-alex' }]);
   assert.ok(page, 'страница отрисована');
   assert.equal(page.png.subarray(1, 4).toString('latin1'), 'PNG');
   assert.ok(Math.abs(page.scale - 794 / 595) < 0.01, 'ширина картинки — как лист приложения');
-  assert.deepEqual(await readable(page.png), RESUME_PAGE.open);
+  assert.deepEqual(await readable(page.png, PAGE_LINES), RESUME_PAGE.open);
   assert.deepEqual(await untouched(page.png), RESUME_PAGE.open);
 });
 
@@ -151,7 +116,7 @@ test('NFR-35: на картинке нет полей формы, вставле
     ], { resources: '/XObject << /Im1 6 0 R >>' }),
     колонки: pdfWith([
       line(50, 780, 'A L E X', 20), line(300, 780, 'Business Analyst'), line(50, 755, 'D E M I N', 20), line(50, 735, '+374 55'), line(300, 735, 'Lumen Pay'), line(50, 720, '000 000'), line(300, 720, 'Yerevan'),
-      line(50, 705, 'example.com'), line(300, 705, 'SQL'), line(50, 690, 'second-1a2b3c'), line(50, 675, 'github.com/demo-second-1a2b3c'), line(50, 660, '+374 * 55 * 000 * 000, room 7'), open,
+      line(50, 705, 'example.com'), line(300, 705, 'SQL'), line(50, 690, 'second-1a2b3c'), line(50, 675, 'example.org/demo-second-1a2b3c_ba'), line(50, 660, '+374 * 55 * 000 * 000, room 7'), open,
     ].join('')),
     'дефис без ширины': pdfWith(line(50, 780, 'Alex Demin') + line(50, 700, '8-900-123-45-67', 14) + line(50, 620, 'gyp@example.com', 40) + open, [
       ((map) => `<< /Length ${map.length} >>\nstream\n${map}\nendstream`)('/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def /CMapType 2 def 1 begincodespacerange <00> <ff> endcodespacerange 1 beginbfchar <2d> <00ad> endbfchar endcmap end end'),
@@ -191,7 +156,7 @@ test('NFR-35: из загруженного PDF в Claude не доходит н
   assert.match(calls[2].system, /<resume_design>[\s\S]*Одна колонка/);
   const image = calls.map(({ prompt }) => /"data":"([^"]+)"/.exec(prompt)?.[1]).find((data) => data !== undefined);
   assert.ok(image, 'картинка ушла');
-  assert.deepEqual(await readable(Buffer.from(image, 'base64')), RESUME_PAGE.open);
+  assert.deepEqual(await readable(Buffer.from(image, 'base64'), PAGE_LINES), RESUME_PAGE.open);
   const said = calls.map(({ system, prompt }) => system + prompt).join('\n');
   for (const secret of [/A L E X/, /Alex Demin/i, /\.demo@/, /55 000 000/, /demo-alex/, /d e m o/, /demo-second/, /cv\.pdf/]) assert.doesNotMatch(said, secret);
   for (const line of RESUME_PAGE.open) assert.ok(said.includes(line), line);

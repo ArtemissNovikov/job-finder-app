@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { undoStatus } from '../src/server/applications.ts';
+import { buildApp } from '../src/server/app.ts';
 import type { Db } from '../src/server/db.ts';
 import * as repo from '../src/server/repo.ts';
 import { Worker } from '../src/server/worker.ts';
@@ -20,6 +21,25 @@ export const idleWorker = (db: Db): Worker =>
 export function undoLast(db: Db, vacancyId: number): void {
   undoStatus(db, vacancyId, repo.lastStatusEvent(db, vacancyId) ?? 0);
 }
+
+/** Приложение целиком, без сети: источников нет, анализ стоит. */
+export const serverOf = (db: Db, dir: string, sandboxDir: string) =>
+  buildApp({
+    db,
+    worker: idleWorker(db),
+    sources: [],
+    webDir: dir,
+    proximityMapPath: join(dir, 'map.md'),
+    stylePath: join(dir, 'style.md'),
+    resumePath: join(dir, 'resume.md'),
+    storiesPath: join(dir, 'stories.md'),
+    profileDir: dir,
+    sandboxDir,
+    dataDir: dir,
+    whisper: { exe: '', model: '', dir },
+    selfUrl: 'http://127.0.0.1:0',
+    onShutdown: () => undefined,
+  });
 
 /** Номер правки в журнале: без него правку не отменить. */
 export function editIdOf(applied: AgentApplied): number {

@@ -3,8 +3,8 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Db } from './db.ts';
 import * as repo from './repo.ts';
-import { EMPTY_HEADER } from '../shared/resume.ts';
-import type { ResumeHeader, ResumeLang } from '../shared/resume.ts';
+import { EMPTY_HEADER, RESUME_LANGS } from '../shared/resume.ts';
+import type { ResumeLang } from '../shared/resume.ts';
 import type { ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import { CONTACT_FIELDS, MAX_RESUME_CHARS, extractResume, findContacts, resumeLang, withoutContacts } from './resume-file.ts';
 import type { PdfLine, ResumeKind } from './resume-file.ts';
@@ -56,9 +56,12 @@ export async function receive(profileDir: string, bytes: Uint8Array, fileName: s
   const found = findContacts(text);
   const settings = db ? repo.getSettings(db) : null;
   const lang = resumeLang(text);
-  const header = settings?.resumeHeaders?.[lang] ?? null;
-  const manual: Partial<ResumeContacts> = {};
-  for (const key of settings?.resumeFile ? settings.contactsManual : []) if (header?.[key]?.trim()) manual[key] = header[key];
+  const manual = settings?.resumeFile ? settings.contactsManual : [];
+  const kept: ResumeUploadBrief['kept'] = { en: {}, ru: {} };
+  for (const headerLang of RESUME_LANGS) {
+    const header = settings?.resumeHeaders[headerLang];
+    for (const key of CONTACT_FIELDS) if (header?.[key].trim() && (!found[key] || manual.includes(key))) kept[headerLang][key] = header[key];
+  }
   const upload: Upload = {
     id: randomUUID(),
     fileName,
@@ -74,7 +77,7 @@ export async function receive(profileDir: string, bytes: Uint8Array, fileName: s
   };
   uploads.set(upload.id, upload);
   const warning = pages && text.length / pages < THIN_PAGE_CHARS ? 'Текста в файле мало для такого числа страниц — часть резюме могла оказаться картинкой. Проверьте, что в файле есть текст, а не снимок страницы.' : null;
-  return { id: upload.id, fileName, kind: upload.kind, lang, found, chars: text.length, pages, warning, manual };
+  return { id: upload.id, fileName, kind: upload.kind, lang, found, chars: text.length, pages, warning, kept };
 }
 
 export function discard(id: string): void {
@@ -100,14 +103,14 @@ export function confirm(db: Db, id: string, contacts: ResumeContacts, lang: Resu
     telegram: contacts.telegram?.trim() ?? '',
   };
   const settings = repo.getSettings(db);
-  const filled: Partial<ResumeHeader> = {};
-  for (const key of CONTACT_FIELDS) if (clean[key]) filled[key] = clean[key];
+  const before = settings.resumeHeaders[lang];
   const known = [clean, contacts, upload.found, settings.resumeHeaders.en, settings.resumeHeaders.ru].filter((set) => set !== null);
   const { text } = withoutContacts(upload.text, known);
   writeFileSync(upload.path, upload.bytes);
-  const contactsManual = CONTACT_FIELDS.filter((k) => clean[k] && !same(clean[k], k === 'linkedin' ? shortLink(upload.found[k]) : upload.found[k]));
+  const inFile = { ...upload.found, linkedin: shortLink(upload.found.linkedin) };
+  const contactsManual = CONTACT_FIELDS.filter((k) => clean[k] && !same(clean[k], inFile[k]) && (!same(clean[k], before?.[k] ?? '') || settings.contactsManual.includes(k)));
   repo.updateSettings(db, {
-    resumeHeaders: { ...settings.resumeHeaders, [lang]: { ...EMPTY_HEADER, ...settings.resumeHeaders[lang], ...filled } },
+    resumeHeaders: { ...settings.resumeHeaders, [lang]: { ...EMPTY_HEADER, ...before, ...clean } },
     profileText: text,
     resumeFile: { fileName: upload.fileName, lang, pages: upload.pages, uploadedAt: new Date().toISOString() },
     contactsManual,

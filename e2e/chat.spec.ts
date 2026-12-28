@@ -29,3 +29,17 @@ test('ADR 0012: «Да» у каждого предложения и «Да» у
   await expect(chat.locator('.applied.undone')).toContainText('Temporal');
   expect(errors, 'ошибки в консоли браузера').toEqual([]);
 });
+
+test('NFR-35: пустой чат предупреждает, что контакты и личные данные писать не нужно; в общем — советует приложить резюме файлом', async ({ page }) => {
+  await page.request.delete('/api/agent/settings');
+  await page.goto('/');
+  await page.getByRole('button', { name: /Агент/ }).first().click();
+  const log = page.locator('.chat-log');
+  await expect(log).toContainText('контакты и личные данные писать не нужно');
+  await expect(log).toContainText('Резюме добавьте файлом');
+  await page.locator('.chat').getByRole('button', { name: /закрыть/ }).click();
+  await page.locator('tr', { hasText: VACANCIES[4].title }).click();
+  await page.locator('.card').getByRole('button', { name: /Агент/ }).click();
+  await expect(log).toContainText('контакты и личные данные писать не нужно');
+  await expect(log).not.toContainText('файлом');
+});

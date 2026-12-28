@@ -8,7 +8,7 @@ import { LANGUAGE_LABEL } from '../shared/conditions.ts';
 import { GRADES, GRADE_LABEL } from '../shared/role.ts';
 import { FILTER_SOURCES, SOURCE_LABEL } from '../shared/filters.ts';
 import type { FilterSource } from '../shared/filters.ts';
-import { SECOND_CLICK_MS } from './common.tsx';
+import { FoundInFile, SECOND_CLICK_MS } from './common.tsx';
 import { MAP_SECTIONS, MARK_LABEL, STEP_BUTTON, STEP_HINT, STEP_TITLE, WELCOME, hasAgent } from '../shared/setup.ts';
 import type { FilterRow, OnbStep, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
 import type { AgentProposal, ChatMessage } from '../shared/types.ts';
@@ -201,7 +201,7 @@ function ResumeStep({ view, busy, act, setError }: { view: OnboardingView; busy:
       if (pending.current) api.onbDropUpload(pending.current).catch(() => undefined);
       pending.current = brief.id;
       setUpload(brief);
-      setContacts({ ...brief.found, ...brief.manual });
+      setContacts({ ...brief.found, ...brief.kept[brief.lang] });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -269,8 +269,7 @@ function ResumeStep({ view, busy, act, setError }: { view: OnboardingView; busy:
           <div className="onb-form">
             {CONTACT_FIELDS.map(({ key, label }) => {
               const found = upload?.found[key] ?? '';
-              const manual = upload?.manual[key];
-              const differs = manual !== undefined && found && found !== manual;
+              const kept = upload?.kept[upload.lang][key];
               return (
                 <label key={key}>
                   <span>{label}</span>
@@ -282,15 +281,7 @@ function ResumeStep({ view, busy, act, setError }: { view: OnboardingView; busy:
                       placeholder={upload ? 'не найдено в резюме — впишите, если есть' : ''}
                       onChange={(e) => setContacts({ ...contacts, [key]: e.target.value })}
                     />
-                    {differs && (
-                      <span className="onb-other small muted">
-                        Вписано вами. В новом файле найдено другое: <b>{found}</b>
-                        <button type="button" onClick={() => setContacts({ ...contacts, [key]: found })}>
-                          Взять это
-                        </button>
-                        <span>из текста резюме уберутся оба</span>
-                      </span>
-                    )}
+                    <FoundInFile kept={kept} found={found} onTake={() => setContacts({ ...contacts, [key]: found })} />
                   </span>
                 </label>
               );

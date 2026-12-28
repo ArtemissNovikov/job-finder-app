@@ -60,6 +60,19 @@ export function RowTask({ row }: { row: VacancyRow }) {
   return null;
 }
 
+export function FoundInFile({ kept, found, onTake }: { kept: string | undefined; found: string; onTake: () => void }) {
+  if (!kept || !found || kept === found) return null;
+  return (
+    <span className="onb-other small muted">
+      Вписано вами. В новом файле найдено другое: <b>{found}</b>
+      <button type="button" onClick={onTake}>
+        Взять это
+      </button>
+      <span>из текста резюме уберутся оба</span>
+    </span>
+  );
+}
+
 export type Theme = 'dark' | 'light';
 
 export function savedTheme(): Theme {

@@ -1,5 +1,27 @@
-/** Минимальный PDF с текстом по строкам. */
-export const pdfOf = (lines: string[], place = '50 780 Td') => pdfWith(`BT /F1 12 Tf ${place} 14 TL ${lines.map((l) => `(${l}) '`).join(' ')} ET`);
+// Минимальный PDF с текстом по строкам — и картинка, которую приложение из него сделало.
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+
+const CYRILLIC = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def /CMapType 2 def 1 begincodespacerange <00> <ff> endcodespacerange 1 beginbfrange <c0> <ff> <0410> endbfrange endcmap end end';
+const oneByte = (line: string) => line.replace(/[А-я]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x410 + 0xc0));
+
+export function pdfOf(lines: string[], place = '50 780 Td'): Uint8Array {
+  const stream = `BT /F1 12 Tf ${place} 14 TL ${lines.map((l) => `(${oneByte(l)}) '`).join(' ')} ET`;
+  if (!/[А-я]/.test(lines.join())) return pdfWith(stream);
+  return pdfWith(stream, [`<< /Length ${CYRILLIC.length} >>\nstream\n${CYRILLIC}\nendstream`], { font: '/Encoding /WinAnsiEncoding /ToUnicode 6 0 R' });
+}
+
+/** Строки `pdfOf(lines)`, где на картинке есть хоть одна тёмная точка: закрашенная полоса — серая. */
+export async function readable(png: Buffer, lines: string[]): Promise<string[]> {
+  const image = await loadImage(png);
+  const ctx = createCanvas(image.width, image.height).getContext('2d');
+  ctx.drawImage(image, 0, 0);
+  const scale = image.width / 595;
+  return lines.filter((_, i) => {
+    const { data } = ctx.getImageData(0, Math.floor((62 + 14 * (i + 1) - 9) * scale), image.width, Math.floor(9 * scale));
+    for (let p = 0; p < data.length; p += 4) if (data[p] < 140) return true;
+    return false;
+  });
+}
 
 /** `more` — объекты с шестого: таблица символов шрифта, поле формы, вставленная картинка. */
 export function pdfWith(stream: string, more: string[] = [], { page = '', resources = '', font = '' } = {}): Uint8Array {

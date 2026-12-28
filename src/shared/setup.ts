@@ -189,7 +189,7 @@ export interface ResumeUploadBrief {
   chars: number;
   pages: number | null;
   warning: string | null;
-  manual: Partial<ResumeContacts>;
+  kept: Record<'en' | 'ru', Partial<ResumeContacts>>;
 }
 
 export interface FilterNumbers {

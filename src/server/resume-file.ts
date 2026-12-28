@@ -188,6 +188,9 @@ const DATES = new RegExp(DATE, 'g');
 const DATE_BEFORE = new RegExp(`^${DATE}[\\s${DASH}]*`);
 const DATE_AFTER = new RegExp(`[\\s(${DASH}]+${DATE}$`);
 const PERIOD_BEFORE = new RegExp(`^${DATE}\\s*[${DASH}]`);
+const YEAR_AFTER = new RegExp(` [${DASH}] ${YEAR}$`);
+const PHONE_START = /^[+(078]/;
+const CUT = '\0';
 const PHONE = /\+?\d[\d\s().‐‑–-]{7,}\d/g;
 const MAX_CANDIDATE = 80;
 
@@ -198,6 +201,16 @@ function withoutDates(value: string): string {
   return next === value ? value : withoutDates(next);
 }
 
+function phonesInRow(numbers: string): string[] {
+  const phones = [''];
+  for (const group of numbers.split(' ')) {
+    const last = phones[phones.length - 1];
+    if (digitsIn(last) >= 9 && (PHONE_START.test(group) || last.startsWith(`${group} `))) phones.push(group);
+    else phones[phones.length - 1] = `${last} ${group}`.trim();
+  }
+  return phones;
+}
+
 function phoneIn(candidate: string): string {
   if (digitsIn(candidate) > 15 && candidate.includes('\n')) return candidate.split('\n').map((line) => phoneIn(line.trim())).find(Boolean) ?? '';
   if (candidate.length > MAX_CANDIDATE) return '';
@@ -205,19 +218,58 @@ function phoneIn(candidate: string): string {
   if (!rest || ROUND_NUMBER.test(rest)) return '';
   const [digits, left] = [digitsIn(candidate), digitsIn(rest)];
   if (rest !== candidate && left <= 15 && left >= (/^[+(0]/.test(rest) ? 9 : 10)) return rest;
-  return digits >= 9 && digits <= 15 && !PERIOD_BEFORE.test(candidate) ? candidate : '';
+  if (left > 15) {
+    const row = phonesInRow(rest);
+    return row.length > 1 && row.every((phone) => digitsIn(phone) >= 9 && phoneIn(phone)) ? row[0] : '';
+  }
+  return digits >= 9 && digits <= 15 && !PERIOD_BEFORE.test(candidate) && !YEAR_AFTER.test(candidate) ? candidate : '';
 }
 
 const LINKEDIN_LABELLED = /linkedin[ \t]{0,5}[:|\-–]?[ \t]{0,5}\/?(in\/[\w%-]{3,})/i;
+const LINKEDIN = 'linkedin|линкедин';
+const TELEGRAM = 'telegram|телеграм|tg';
+const NETWORK = `${LINKEDIN}|${TELEGRAM}|skype|скайп|github|gitlab|facebook|фейсбук|fb|instagram|twitter|vk`;
+const NICK_LABELLED = new RegExp(`(?<![\\p{L}\\p{N}./-])(${NETWORK})(?: id)?[ \\t]{0,5}(:[ \\t]{0,5}\\n|[:|–—-]?)[ \\t]{0,5}(@?(?:live:)?[\\w.-]{3,64})(?![\\w/@:])`, 'giu');
+const NOT_NICK = /^(?:actions|ads|api|bots?|business|content|copilot|enterprise|learning|marketing|pages|premium|projects|recruiter|sales)$/i;
+const CONTACT_NEXT = new RegExp(`^[,/]?[ \\t]*(?:$|[${CUT}|·•;)]|https?:|www\\.|[\\w.+-]*@|\\+?[\\d(][\\d ().-]{7}|(?:${NETWORK}|e?-?mail|почта)(?!\\p{L}))`, 'iu');
+
+interface Nick {
+  label: string;
+  nick: string;
+  at: number;
+  end: number;
+}
+
+function labelledNicks(text: string): Nick[] {
+  return [...text.matchAll(NICK_LABELLED)].flatMap((found) => {
+    const [whole, label, colon, said] = found;
+    const nick = said.replace(/[.-]+$/, '');
+    const end = found.index + whole.length;
+    const next = text.slice(end, end + MAX_CANDIDATE).split('\n', 1)[0];
+    const marked = /^@|:/.test(nick);
+    const odd = /^[a-z][\w.-]*[\d_.-]/i.test(nick);
+    const person = colon !== '' || !/github|gitlab/i.test(label);
+    const ends = CONTACT_NEXT.test(next);
+    const isNick = colon === ':' ? marked || ends || (odd && /^(?:,| *[^\p{Ll}\s])/u.test(next)) : person && (marked || (odd && /^[a-z]/.test(nick))) && ends;
+    return isNick && !NOT_NICK.test(nick) ? [{ label, nick, at: end - said.length, end }] : [];
+  });
+}
+
+const EMAIL_AT = '(?:@|[ \\t]{0,3}[[({][ \\t]?(?:at|собака|@)[ \\t]?[\\])}][ \\t]{0,3})';
+const EMAIL_DOT = '(?:\\.|[ \\t]{0,3}[[({][ \\t]?(?:dot|точка)[ \\t]?[\\])}][ \\t]{0,3})';
+const EMAIL = new RegExp(`(?<![\\w.+-])[\\w.+-]+${EMAIL_AT}[\\w-]+(?:${EMAIL_DOT}[\\w-]+)+`, 'i');
+const plainEmail = (value: string) => value.replace(new RegExp(EMAIL_AT, 'gi'), '@').replace(new RegExp(EMAIL_DOT, 'gi'), '.');
 
 export function findContacts(text: string): FoundContacts {
-  const email = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(text)?.[0] ?? '';
-  const short = LINKEDIN_LABELLED.exec(text)?.[1];
-  const linkedin = /(?:https?:\/\/)?(?:[\w-]+\.)?linkedin\.com\/in\/[\w%-]+\/?/i.exec(text)?.[0] ?? (short ? `linkedin.com/${short}` : '');
+  const email = plainEmail(EMAIL.exec(text)?.[0] ?? '');
+  const nicks = labelledNicks(text);
+  const nickAt = (network: string) => nicks.find(({ label }) => new RegExp(network, 'i').test(label))?.nick.replace(/^@/, '') ?? '';
+  const short = LINKEDIN_LABELLED.exec(text)?.[1] ?? (nickAt(LINKEDIN) && `in/${nickAt(LINKEDIN)}`);
+  const linkedin = /(?:https?:\/\/)?(?:[\w-]+\.)?linkedin\.com\/in\/[\p{L}\p{N}_%-]+\/?/iu.exec(text)?.[0] ?? (short && `linkedin.com/${short}`);
   const telegram =
-    /(?:https?:\/\/)?t\.me\/[\w]{4,}/i.exec(text)?.[0] ??
-    /(?:telegram|телеграм|tg)\s*[:\-–]?\s*(@[\w]{4,})/i.exec(text)?.[1] ??
-    /(?<![\p{L}\p{N}_.])(@[A-Za-z][\w]{3,})(?![\w.@-]*\.[a-z])/u.exec(text)?.[1] ??
+    /(?:https?:\/\/)?(?<![\w-])(?:t|telegram)\.me\/[\w]{4,}/i.exec(text)?.[0] ??
+    /^\w{4,}$/.exec(nickAt(TELEGRAM))?.[0].replace(/^/, '@') ??
+    /(?<![\p{L}\p{N}_.])(@[A-Za-z][\w]{3,})(?![\w.@-]*\.[a-z]|\/?[\w-])/u.exec(text)?.[1] ??
     '';
   let phone = '';
   for (const m of text.matchAll(PHONE)) {
@@ -257,8 +309,9 @@ const bare = (value: string, host: RegExp) =>
   value.trim().replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(host, '').replace(/^@/, '').replace(/[/?#].*$/, '');
 const letters = (value: string, gap: string) => Array.from(value.replace(/\s+/g, '')).map(esc).join(gap);
 const loose = (value: string) => letters(value, '\\s*');
+const looseEmail = (value: string) => loose(value).replaceAll('@', EMAIL_AT).replaceAll('\\.', EMAIL_DOT);
 const spaced = (value: string) => new RegExp(letters(value, '\\s+'), 'giu');
-const alone = (nick: string) => new RegExp(`(?<![\\w@./-])${esc(nick)}(?![\\w-])`, 'gi');
+const alone = (nick: string) => new RegExp(`(?<![\\w-])${esc(nick)}(?![\\w-])`, 'gi');
 
 const linkedinNick = (contacts: Partial<FoundContacts>) => bare(contacts.linkedin ?? '', /^(?:[\w-]+\.)?linkedin\.com\/(?:in\/)?/i);
 const telegramNick = (contacts: Partial<FoundContacts>) => bare(contacts.telegram ?? '', /^(?:t|telegram)\.me\//i);
@@ -266,7 +319,7 @@ const telegramNick = (contacts: Partial<FoundContacts>) => bare(contacts.telegra
 export function contactPatterns(contacts: Partial<FoundContacts>): RegExp[] {
   const out: RegExp[] = [];
   const email = contacts.email?.trim() ?? '';
-  if (email.length >= 3) out.push(new RegExp(loose(email), 'gi'));
+  if (email.length >= 3) out.push(new RegExp(looseEmail(email), 'gi'));
   const linkedin = linkedinNick(contacts);
   if (linkedin.length >= 3) {
     out.push(new RegExp(`(?:https?://)?(?:[\\w-]+\\.)?linkedin\\.com/in/${loose(linkedin)}/?(?:\\?[^\\s]*)?`, 'gi'));
@@ -282,28 +335,68 @@ export function contactPatterns(contacts: Partial<FoundContacts>): RegExp[] {
   const digits = (contacts.phone ?? '').replace(/\D/g, '');
   if (digits.length >= 7) out.push(new RegExp(`\\+?\\(?${digits.split('').join(`[\\s().${DASH}]*`)}\\)?`, 'g'));
   const name = (contacts.name ?? '').trim().split(/\s+/).filter(Boolean);
-  if (name.join('').length >= 3) out.push(new RegExp(name.map(esc).join('\\s+'), 'giu'), spaced(name.join('')));
+  if (name.join('').length >= 3) out.push(new RegExp(name.map(esc).join('\\s+'), 'giu'));
   return out;
 }
 
-const CUT = '\0';
 const MAX_CONTACTS = 20;
 const LINKEDIN_ALONE = /(?<=^[ \t]{0,20}|[^\p{L}\p{N}\s/.@_(-][ \t]{0,5}|\((?=\/?in\/[\w%]*[-\d]))\/?in\/(?!out)[\w%-]{3,}\/?(?=[ \t]{0,20}(?:$|[\0|·•,;)—–]|\.(?:\s|$)))/gimu;
 
+const PROFILE_LINK =
+  /(?:https?:\/\/)?(?<![\w-])(?:(?:[\w-]+\.)?(?:github|gitlab|facebook|fb|instagram|twitter|vk|t|telegram)\.(?:com|me)\/[^\s\0|·•,;()<>"»]+|[\w-]+\.github\.io(?:\/[\w./-]*)?|skype:[\w.:-]{3,}(?:\?\w+)?)/gi;
+const HANDLE = /(?<![\p{L}\p{N}_.@])@[A-Za-z]\w*-[\w-]+(?![\w./-])/gu;
+
 const blank = (found: string) => found.replace(/[^\n]/g, CUT);
+const blankAt = (text: string, at: number, end: number) => text.slice(0, at) + blank(text.slice(at, end)) + text.slice(end);
+
+const CYRILLIC = 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя';
+const LATIN = 'a b v g d e e zh z i i k l m n o p r s t u f h ts ch sh sh  i  e iu ia'.split(' ');
+const SPELLINGS: [RegExp, string][] = [
+  [/shch|sch/g, 'sh'], [/kh/g, 'h'], [/tz/g, 'ts'], [/ph/g, 'f'], [/x/g, 'ks'], [/ck|c(?!h)|q/g, 'k'], [/w/g, 'v'], [/[yj]/g, 'i'], [/['’]/g, ''], [/i+[eo]/g, 'e'], [/(.)\1+/g, '$1'], [/er$/, 'r'],
+];
+const sound = (word: string) =>
+  SPELLINGS.reduce((out, [from, to]) => out.replace(from, to), word.normalize('NFC').toLowerCase().replace(/[а-яё]/g, (letter) => LATIN[CYRILLIC.indexOf(letter)]));
+
+const WORD = /\p{L}[\p{L}\p{M}'’-]*/gu;
+const SPACED_WORD = /(?<!\p{L})\p{L}(?:\s+\p{L}(?!\p{L})){2,}/gu;
+
+function cutName(text: string, name = ''): string {
+  const parts = (name.match(WORD) ?? []).map(sound);
+  if (!parts.length) return text;
+  const whole = [parts.join(''), parts.toReversed().join('')].map(sound);
+  let out = text.replace(SPACED_WORD, (found) => (whole.some((said) => sound(compact(found)).includes(said)) ? blank(found) : found));
+  const words = [...text.matchAll(WORD)].map((found) => ({ said: found[0], sound: sound(found[0]), at: found.index, end: found.index + found[0].length }));
+  const near = (word: (typeof words)[number], part: string) =>
+    word.sound === part || (/^\p{Lu}/u.test(word.said) && ((part.startsWith(word.sound) && (word.sound.length >= 3 || word.said.length === 1)) || (part.length >= 3 && word.sound.startsWith(part))));
+  words.slice(1).forEach((next, i) => {
+    const word = words[i];
+    if (!/^(?:[.,]?\s+|\.)$/.test(text.slice(word.end, next.at))) return;
+    const isName = parts.some((a, k) => parts.some((b, n) => k !== n && near(word, a) && near(next, b) && (word.sound === a || next.sound === b)));
+    if (isName) out = blankAt(out, word.at, next.end);
+  });
+  return out;
+}
+
+const cutNames = (text: string, sets: Partial<FoundContacts>[]) => sets.reduce((out, { name }) => cutName(out, name), text);
 
 function cutKnown(text: string, sets: Partial<FoundContacts>[]): string {
   return sets.flatMap(contactPatterns).reduce((out, pattern) => out.replace(pattern, blank), text);
 }
 
-function cutAll(text: string, known: (Partial<FoundContacts> | null)[]): string {
-  let out = cutKnown(text, known.filter((set) => set !== null));
+function cutLinks(text: string): string {
+  const cut = text.replace(PROFILE_LINK, blank);
+  return labelledNicks(cut).reduce((out, { at, end }) => blankAt(out, at, end), cut).replace(HANDLE, blank);
+}
+
+function cutAll(text: string, sets: (Partial<FoundContacts> | null)[]): string {
+  const known = sets.filter((set) => set !== null);
+  let out = cutLinks(cutKnown(text, known));
   for (let i = 0; i < MAX_CONTACTS; i++) {
     const next = cutKnown(out, [{ ...findContacts(out), name: '' }]);
     if (next === out) break;
     out = next;
   }
-  return out.replace(LINKEDIN_ALONE, blank);
+  return cutNames(out.replace(LINKEDIN_ALONE, blank), known);
 }
 
 const CONTACT_HINT = /@|linkedin|telegram|телеграм|t\.me\/|(?<![\p{L}\p{N}])in\/(?!out)\w{3}/iu;
@@ -312,10 +405,10 @@ const digitsOf = (value: string) => value.replace(/\D/g, '');
 const MIN_PIECE = 5;
 const longNumber = (row: string) => (row.match(/\d[\d\s().\-–—−‑/]{5,}\d/g) ?? []).some((found) => digitsIn(found.replace(DATES, ' ')) >= 7);
 
-const nameWords = (name = '') => name.toLowerCase().split(/\s+/).filter((word) => word.length >= 3);
+const nameWords = (name = '') => name.split(/\s+/).filter((word) => word.length >= 3).map(sound);
 
 function hasName({ text, parts }: PageRow, names: string[]): boolean {
-  const words = [...text.toLowerCase().split(/[^\p{L}\p{M}'’-]+/u), ...parts.map(({ str }) => compact(str)), compact(text)];
+  const words = [...(text.match(WORD) ?? []), ...parts.map(({ str }) => compact(str)), compact(text)].map(sound);
   return names.some((name) => words.includes(name));
 }
 
@@ -343,7 +436,7 @@ export function rowsWithContacts(rows: PageRow[], known: Partial<FoundContacts>[
 }
 
 export function stripContacts(text: string, sets: Partial<FoundContacts>[]): string {
-  return tidy(cutKnown(text, sets));
+  return tidy(cutNames(cutKnown(text, sets), sets));
 }
 
 function tidy(text: string): string {

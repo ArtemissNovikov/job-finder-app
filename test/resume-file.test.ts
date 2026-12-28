@@ -82,6 +82,9 @@ test('ON-04: контакты находятся без модели — поч�
   });
   const ru = 'РЕЗЮМЕ\nАлекс Демин\nОпыт: 2019 — 2023, Lumen Pay\nt.me/demo_alex';
   assert.deepEqual(findContacts(ru), { name: 'Алекс Демин', email: '', phone: '', linkedin: '', telegram: 't.me/demo_alex' });
+  const { email, linkedin, telegram } = findContacts('LinkedIn: demo-alex\nTelegram: demo_alex\nMail: alex.demo [at] example [dot] com');
+  assert.deepEqual([email, linkedin, telegram], ['alex.demo@example.com', 'linkedin.com/in/demo-alex', '@demo_alex'], 'в форму — обычным написанием');
+  assert.equal(findContacts('LinkedIn: in/demo-alex').linkedin, 'linkedin.com/in/demo-alex');
   assert.equal(resumeLang(ru), 'ru');
   assert.equal(resumeLang(RESUME), 'en');
 });
@@ -123,7 +126,7 @@ test('ON-04: загрузка → проверка контактов → шап
   assert.equal(brief.found.email, 'alex.demo@example.com');
   assert.ok(!existsSync(join(dir, 'resume-source.txt')), 'до подтверждения файл в папку профиля не ложится (25 UC-06 AF-1)');
   assert.equal(brief.pages, null);
-  assert.deepEqual(brief.manual, {});
+  assert.deepEqual(brief.kept, { en: {}, ru: {} });
 
   // Человек поправил телефон и дописал LinkedIn с протоколом — в шапку уходит видимым текстом.
   const { message } = resumeUpload.confirm(db, brief.id, { ...brief.found, phone: '+374 55 000-000', linkedin: 'https://www.linkedin.com/in/demo-alex/' }, 'en');
@@ -155,16 +158,18 @@ test('NFR-35: контакт вырезается и там, где его на�
   for (const contact of [
     'LinkedIn: in/demo-second', '(in/demo-second)', '+374 55 000 000  li.an@example.com  in/demo-second  @demo_alex', 'L I  A N', 'd e m o - a l e x', 'd e m o _ a l e x',
     'linkedin.com/in/demo-\nalex', 'li.an@example.\ncom', '+374 55 000\n000', '+374 55 00‑00‑00', '8 (900) 123-45-67\n8 (900) 765-43-21', 'li.an@second.example.org', 'linkedin.com/in/lian-1a2b3c',
-    'li.an@example.com@second_nick', '+374 55 000 000|@second_nick', '•@second_nick', `+374 55 123 456${' '.repeat(90)}`,
+    'li.an@example.com@second_nick', '+374 55 000 000|@second_nick', '•@second_nick', '•@second-nick', `+374 55 123 456${' '.repeat(90)}`,
   ]) assert.equal(left(contact).replace(/[()\s]/g, ''), '', contact);
   for (const kept of [
     'Compliance and reliance on alliance', 'Calls: in/outbound\nLed outbound sales, outbound share 40%', 'Site: example.in/portfolio\nPortfolio management', 'Log in/sign up flow',
     'Credential 1234 5678 9012 3456', 'Growth 10 20 30 40 50 60 70 80 90', 'User base: 2022 - 15 000 users, 2023 - 40 000 users', '01.2019 - 03.2021 120 500 000 AMD', '05.2019 - 08.21 Lumen Pay',
-    '2019-2020 2020-2021 2021-2022 2022-2023', 'In 2021 2 000 000 clients',
+    '2019-2020 2020-2021 2021-2022 2022-2023', '01.02.2019 31.12.2020 1234', 'In 2021 2 000 000 clients',
     'Обслуживал 15 000 — 20 000 клиентов', 'бюджет 100 000 — 150 000 AMD', 'Команда 12\n2019 — 2021 Lumen Pay', 'ГОСТ 34.602 — 2020', 'Cash flow (in/export), traffic (in/egress)',
+    'ГОСТ 34.602 - 2020', 'Angular (@angular/core)', 'GitHub, Node.js, React', 'GitHub: code review', 'GitHub: Actions', 'GitHub Copilot, GitLab CI/CD', 'LinkedIn: content, ads', 'Telegram: bot development', 'Skype:\nExperience', 'Счёт 40817 810 0 9991 0004312',
   ]) assert.equal(left(kept), kept);
   assert.equal(left(`+374 55 123 456${' '.repeat(90)}2019 Lumen Pay`).trim(), '2019 Lumen Pay', 'между телефоном и годом — отступ пробелами');
   assert.equal(left('+374 55 123 456 (12.05.1990)'), '(12.05.1990)');
+  assert.equal(left('habr.com/users/demo-alex'), 'habr.com/users/', 'тот же ник на другом сайте');
 });
 
 test('NFR-35: чистка длинного текста не зависает', () => {
@@ -201,17 +206,39 @@ test('25 UC-06: замена резюме — вписанное руками о
 
   const NEW = RESUME.replace('@demo_alex', 't.me/alex_second').replace('payments', 'lending') + '\nReach me: @my_own_nick';
   const second = await resumeUpload.receive(dir, new Uint8Array(Buffer.from(NEW, 'utf8')), 'cv-2.txt', db);
-  assert.deepEqual(second.manual, { telegram: '@my_own_nick' }, 'вписанное руками возвращается вместе с найденным в новом файле');
+  assert.deepEqual(second.kept.en, { telegram: '@my_own_nick' }, 'вписанное руками возвращается вместе с найденным в новом файле');
   assert.equal(second.found.telegram, 't.me/alex_second');
   assert.equal(repo.getSettings(db).resumeFile!.fileName, 'cv.txt', 'до кнопки шага действует прежнее резюме');
   assert.ok(repo.getSettings(db).profileText.includes('payments'));
 
-  resumeUpload.confirm(db, second.id, { ...second.found, telegram: second.manual.telegram }, 'en');
+  resumeUpload.confirm(db, second.id, { ...second.found, ...second.kept.en }, 'en');
   s = repo.getSettings(db);
   assert.equal(s.resumeHeaders.en!.telegram, '@my_own_nick');
   assert.equal(s.resumeFile!.fileName, 'cv-2.txt');
   assert.match(s.profileText, /lending/);
   assert.doesNotMatch(s.profileText, /alex_second|my_own_nick/, 'из текста вырезаны и выбранный контакт, и найденный в файле');
+});
+
+test('25 UC-05, UC-06: стёртое в форме стирается в шапке; чего нет в новом файле — форма показывает прежнее', async () => {
+  const db = openDb(':memory:');
+  migrate(db);
+  const dir = mkdtempSync(join(tmpdir(), 'jf-erase-'));
+  const load = (text: string) => resumeUpload.receive(dir, new Uint8Array(Buffer.from(text, 'utf8')), 'cv.txt', db);
+  const first = await load(RESUME);
+  resumeUpload.confirm(db, first.id, first.found, 'en');
+
+  const second = await load(RESUME.replace(' · +374 55 000 000', ''));
+  assert.equal(second.found.phone, '');
+  assert.deepEqual(second.kept.en, { phone: '+374 55 000 000' }, 'телефона в новом файле нет — в форме прежний');
+  resumeUpload.confirm(db, second.id, { ...second.found, ...second.kept.en }, 'en');
+  assert.equal(repo.getSettings(db).resumeHeaders.en!.phone, '+374 55 000 000');
+  assert.deepEqual(repo.getSettings(db).contactsManual, [], 'прежний телефон человек не вписывал');
+
+  const third = await load(RESUME);
+  resumeUpload.confirm(db, third.id, { ...third.found, phone: ' ', telegram: '' }, 'en');
+  const { phone, telegram, email } = repo.getSettings(db).resumeHeaders.en!;
+  assert.deepEqual([phone, telegram, email], ['', '', 'alex.demo@example.com'], 'стёртое стёрто, остальное на месте');
+  assert.doesNotMatch(repo.getSettings(db).profileText, /374|demo_alex/, 'стёртый контакт в текст не вернулся');
 });
 
 test('25 ER-RES-01, ER-RES-06: файл не принят — причина одна из трёх; мало текста на страницу — предупреждение', async () => {
