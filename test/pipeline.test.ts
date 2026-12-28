@@ -108,7 +108,7 @@ test('05 DS-06: не сохранилась — не виденная: у ист
   assert.deepEqual(['1', '2', '3'].map((id) => repo.isSeen(db, 'demo', id)), [true, false, true], 'старая по дате — виденная');
   assert.equal(failed.newCount, 1);
   assert.match(failed.error ?? '', /не сохранено вакансий: 1/);
-  assert.equal(repo.lastSourceSuccessAt(db, 'demo'), null, 'следующая проверка не сузит срок выдачи');
+  assert.equal(repo.lastSourceSuccessStart(db, 'demo'), null, 'следующая проверка не сузит срок выдачи');
 
   db.exec('DROP TRIGGER disk_full');
   const [next] = await runCheck(db, [source]);

@@ -4,10 +4,11 @@ import type { BrowserContext, Page } from '@playwright/test';
 import type { Db } from '../db.ts';
 import type { LinkedinBlock, LinkedinState } from '../../shared/types.ts';
 import { BLOCK_TEXT } from '../../shared/types.ts';
+import { record, strings, text } from '../../shared/read.ts';
 import { filterTitle } from '../../shared/filters.ts';
 import type { FilterLevel } from '../../shared/filters.ts';
 import type { RawPublication, SourceModule, TitleCard } from './types.ts';
-import { getSetting, getSettings, lastSourceSuccessAt, saveUnreadCards, setSetting, unreadCards, updateSettings } from '../repo.ts';
+import { getSetting, getSettings, lastSourceSuccessStart, saveUnreadCards, setSetting, unreadCards, updateSettings } from '../repo.ts';
 import type { UnreadCard } from '../repo.ts';
 import { log } from '../log.ts';
 import { hintsFromHeader, jobUrl, levelKept, parseAgo, readCardsInPage, readJobInPage, scrollListInPage, searchUrl } from './linkedin-page.ts';
@@ -19,7 +20,10 @@ export const PROFILE_DIR = configPaths().linkedinProfileDir;
 const MAX_PAGES = 4;
 const TRIAL_READS = 3;
 const NOTHING_READ = 'linkedinNothingRead';
-const DAY_MS = 86_400_000;
+const FAILED_READS = 'linkedinFailedReads';
+const HOUR_MS = 3_600_000;
+const RETRY_FAILED_MS = 20 * HOUR_MS;
+const FRESH_MS = 23 * HOUR_MS;
 
 const pause = (min: number, max: number) => new Promise((r) => setTimeout(r, min + Math.random() * (max - min)));
 
@@ -139,8 +143,8 @@ export function createLinkedinSource(db: Db): LinkedinSource {
       const searches: LinkedinSearchQuery[] = on.flatMap((f) => (f.geoId ? [{ label: filterTitle(settings.role, f), keywords: f.keywords, geoId: f.geoId, remote: f.remote, level: f.level }] : []));
       if (on.length > searches.length) log('info', `LinkedIn: фильтров без номера места — ${on.length - searches.length}, по ним сбор не идёт`);
       if (searches.length === 0) throw new Error(on.length ? 'у включённых фильтров LinkedIn ещё не собран номер места' : 'нет включённых фильтров LinkedIn — попросите агента добавить фильтр');
-      const last = lastSourceSuccessAt(db, 'linkedin');
-      const tpr = last && Date.now() - Date.parse(last) < DAY_MS ? 'r86400' : 'r604800';
+      const last = lastSourceSuccessStart(db, 'linkedin');
+      const tpr = last && Date.now() - Date.parse(last) < FRESH_MS ? 'r86400' : 'r604800';
       const isOld = (id: string) => context.isKnown(id) || context.isSeen(id);
 
       busy = true;
@@ -179,19 +183,22 @@ export function createLinkedinSource(db: Db): LinkedinSource {
         saveUnreadCards(db, unread);
         const restored = context.restoredCards().map((c) => ({ id: c.externalId, title: c.title, company: c.company, location: null, postedAt: null }));
         const back = new Set(restored.map((c) => c.id));
+        const failed = new Map(Object.entries(record(getSetting(db, FAILED_READS))).map(([id, at]) => [id, text(at)]));
+        const worthOpening = (c: { id: string }) => !(now - Date.parse(failed.get(c.id) ?? '') < RETRY_FAILED_MS);
         const queues = searches.map((s) =>
-          unread.filter((c) => c.search === searchKey(s) && !back.has(c.id)).sort((a, b) => (b.postedAt ?? '').localeCompare(a.postedAt ?? '')),
+          unread.filter((c) => c.search === searchKey(s) && !back.has(c.id) && worthOpening(c)).sort((a, b) => (b.postedAt ?? '').localeCompare(a.postedAt ?? '')),
         );
         const kept = new Set((await context.screenTitles(takeTurns(queues).map(toTitleCard), settings.linkedinMaxReads)).map((c) => c.externalId));
-        const toOpen = [...restored, ...takeTurns(queues.map((q) => q.filter((c) => kept.has(c.id))))];
+        const tried = strings(getSetting(db, NOTHING_READ));
+        const toOpen = [...restored.filter(worthOpening), ...takeTurns(queues.map((q) => q.filter((c) => kept.has(c.id))))].sort((a, b) => tried.indexOf(a.id) - tried.indexOf(b.id) || Number(failed.has(a.id)) - Number(failed.has(b.id)));
 
         const limited = toOpen.slice(0, settings.linkedinMaxReads);
-        const trial = getSetting(db, NOTHING_READ) === true;
-        let opened = 0;
+        const opened: string[] = [];
+        const empty: string[] = [];
         let cause = 'LinkedIn, похоже, изменил страницу вакансии';
         for (const card of limited) {
-          if (trial && opened === TRIAL_READS && publications.length === 0) break;
-          opened++;
+          if (tried.length && opened.length === TRIAL_READS && publications.length === 0) break;
+          opened.push(card.id);
           try {
             await open(page, jobUrl(card.id));
             await page
@@ -199,8 +206,10 @@ export function createLinkedinSource(db: Db): LinkedinSource {
               .catch(() => undefined);
             const { description, header } = await step('страница вакансии', page.evaluate(readJobInPage));
             const placeLine = header.find((l) => / · /.test(l) && /ago/i.test(l));
-            if (description.length < 200) log('warn', `LinkedIn: у вакансии ${card.id} не прочитан текст (${description.length} симв.)`);
-            else
+            if (description.length < 200) {
+              empty.push(card.id);
+              log('warn', `LinkedIn: у вакансии ${card.id} не прочитан текст (${description.length} симв.)`);
+            } else
               publications.push({
                 externalId: card.id,
                 url: jobUrl(card.id),
@@ -218,10 +227,17 @@ export function createLinkedinSource(db: Db): LinkedinSource {
           await pause(2500, 5000);
         }
         if (!getSettings(db).linkedinLoggedIn) updateSettings(db, { linkedinLoggedIn: true });
-        log('info', `LinkedIn: фильтров ${searches.length}, за ${tpr === 'r86400' ? 'сутки' : 'неделю'}; новых ${fresh.size}, ждали с прошлых проверок ${unread.length - fresh.size}, взято по названию ${kept.size}, возвращено соискателем ${restored.length}, открыто ${opened}, прочитано ${publications.length}${toOpen.length > opened ? `, отложено ${toOpen.length - opened}` : ''}`);
-        if (opened) setSetting(db, NOTHING_READ, publications.length === 0);
-        if (opened && publications.length === 0) throw new Error(`открыто ${opened}, прочитано 0 — ${cause}`);
-        if (publications.length < opened) warning = [warning, `прочитано вакансий: ${publications.length} из ${opened}`].filter(Boolean).join(' · ');
+        log('info', `LinkedIn: фильтров ${searches.length}, за ${tpr === 'r86400' ? 'сутки' : 'неделю'}; новых ${fresh.size}, ждали с прошлых проверок ${unread.length - fresh.size}, взято по названию ${kept.size}, возвращено соискателем ${restored.length}, открыто ${opened.length}, прочитано ${publications.length}${toOpen.length > opened.length ? `, отложено ${toOpen.length - opened.length}` : ''}`);
+        const onlyKnownBad = opened.every((id) => empty.includes(id) && failed.has(id));
+        for (const id of empty) if (publications.length || onlyKnownBad) failed.set(id, failed.has(id) ? new Date(now).toISOString() : '');
+        const waiting = new Set([...unread, ...restored].map((c) => c.id));
+        setSetting(db, FAILED_READS, Object.fromEntries([...failed].filter(([id]) => waiting.has(id))));
+        if (publications.length) setSetting(db, NOTHING_READ, []);
+        else if (!onlyKnownBad) {
+          setSetting(db, NOTHING_READ, [...tried.filter((id) => waiting.has(id) && !opened.includes(id)), ...opened]);
+          throw new Error(`открыто ${opened.length}, прочитано 0 — ${cause}`);
+        }
+        if (publications.length < opened.length) warning = [warning, `прочитано вакансий: ${publications.length} из ${opened.length}`].filter(Boolean).join(' · ');
         return publications;
       } catch (error) {
         if (error instanceof Blocked) {

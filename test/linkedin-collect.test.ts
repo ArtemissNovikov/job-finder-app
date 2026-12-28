@@ -232,13 +232,86 @@ test('ADR 0013: ни один текст не прочитан — в следу
     assert.match((await w.check()).error ?? '', /^открыто 3, прочитано 0/);
     assert.equal(w.jobs().length, jobs);
   }
-  readable = ['3'];
+  assert.deepEqual(w.jobs().slice(-6), ['1', '2', '3', '4', '5', '6'], 'каждый раз пробуются другие');
+  readable = ['7'];
   w.wait(2);
   const back = await w.check();
   assert.deepEqual([back.newCount, back.error, back.warning, w.jobs().length], [1, null, 'прочитано вакансий: 1 из 10', 26]);
-  readable = [];
   w.wait(2);
-  assert.match((await w.check()).error ?? '', /^открыто 9, прочитано 0/, 'прошлая проверка что-то прочитала — эта обычная');
+  assert.equal((await w.check()).warning, 'прочитано вакансий: 0 из 9', 'прошлая проверка что-то прочитала — эта обычная');
+});
+
+test('ADR 0013, DS-05: вакансия не открывается, а остальные читаются — новым она не мешает, сбор не «сломан», после второй неудачи пробуется раз в сутки и не теряется', async (t) => {
+  let found = cards(1, 3);
+  let gone = ['1', '901', '902', '903'];
+  const w = world(t, { search: ({ page }) => (page ? [] : found), noText: (id) => gone.includes(id) }, { role: ROLE });
+  const chefs = ['901', '902', '903'].map((id) => card(Number(id), { title: `Chef ${id}` }));
+  found = chefs;
+  await w.check(noChefs());
+  for (const { id } of chefs) assert.ok(repo.restoreTitleDecision(w.db, 'linkedin', id));
+  found = [];
+  w.wait(2);
+  assert.match((await w.check(noChefs())).error ?? '', /^открыто 3, прочитано 0 — /, 'пока не читалось ничего — это сбой');
+  found = cards(1, 3);
+  w.wait(2);
+  const mixed = await w.check(noChefs());
+  assert.deepEqual([mixed.newCount, mixed.error, mixed.warning], [2, null, 'прочитано вакансий: 2 из 6'], 'новые читаются первыми');
+  assert.deepEqual(w.jobs().slice(3), ['1', '2', '3', '901', '902', '903']);
+  w.wait(2);
+  assert.equal((await w.check(noChefs())).warning, 'прочитано вакансий: 0 из 4', 'вторая попытка — сразу: страница могла просто не успеть');
+  for (let day = 0; day < 3; day++) {
+    const before = w.jobs().length;
+    w.wait(2);
+    const quiet = await w.check(noChefs());
+    assert.deepEqual([quiet.newCount, quiet.error, quiet.warning, w.jobs().length], [0, null, undefined, before], 'обычное «+0»');
+    w.wait(20);
+    const { error, warning } = await w.check(noChefs());
+    assert.deepEqual([error, warning], [null, 'прочитано вакансий: 0 из 4']);
+  }
+  gone = [];
+  w.wait(22);
+  assert.equal((await w.check(noChefs())).newCount, 4, 'открылись — прочитаны');
+});
+
+test('ADR 0013, DS-05: сеть пропадает посреди сбора — ни одна вакансия не теряется и не ждёт сутки', async (t) => {
+  let left = 2;
+  const w = world(t, { ...onePage(12), redirect: (url) => {
+    if (url.includes('/jobs/view/') && left-- <= 0) throw new Error('NS_ERROR_NET_RESET');
+    return null;
+  } });
+  let read = 0;
+  for (const works of [2, 2, 2, 0, 0, 0]) {
+    left = works;
+    const { newCount, error, warning } = await w.check();
+    assert.equal(newCount, works);
+    if (works) assert.match(warning ?? '', /^прочитано вакансий: 2 из /);
+    else assert.match(error ?? '', /прочитано 0 — .*NET_RESET/, 'нет сети — это сбой, а не беда отдельных вакансий');
+    read += newCount;
+    w.wait(1);
+  }
+  left = Infinity;
+  assert.equal((await w.check()).newCount, 12 - read);
+});
+
+test('ADR 0014: проверка почти через сутки берёт неделю — дальние фильтры открываются на минуты позже ближних', async (t) => {
+  const w = world(t, onePage(1));
+  await w.check();
+  w.wait(23.5);
+  await w.check();
+  assert.equal(w.searches().at(-1)?.get('f_TPR'), 'r604800');
+  w.wait(20);
+  await w.check();
+  assert.equal(w.searches().at(-1)?.get('f_TPR'), 'r86400');
+});
+
+test('ADR 0014: проверка шла четверть часа — вышедшее за это время не теряется: сутки считаются от её начала', async (t) => {
+  const w = world(t, endless, { linkedinMaxReads: 150 });
+  await w.check();
+  const [run] = w.db.prepare('SELECT started_at, finished_at FROM check_runs').all().map((r) => [Date.parse(String(r.started_at)), Date.parse(String(r.finished_at))]);
+  assert.ok(run[1] - run[0] > 10 * 60_000, 'проверка долгая');
+  w.wait(23 - 0.05);
+  await w.check();
+  assert.equal(w.searches().at(-1)?.get('f_TPR'), 'r604800');
 });
 
 test('ER-CHK-05: страница выдачи не читается — проверка фильтра это сбой, а не «ничего не найдено»', async (t) => {

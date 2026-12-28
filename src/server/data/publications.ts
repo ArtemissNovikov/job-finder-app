@@ -267,10 +267,10 @@ function toSourceResult(value: unknown, checkedAt: string): SourceResult | null 
   };
 }
 
-function finishedRuns(db: Db, limit: number): { finishedAt: string; results: SourceResult[] }[] {
-  return readAll(all(db, 'SELECT finished_at, results_json FROM check_runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT ?', limit), (row) => {
+function finishedRuns(db: Db, limit: number): { startedAt: string; finishedAt: string; results: SourceResult[] }[] {
+  return readAll(all(db, 'SELECT started_at, finished_at, results_json FROM check_runs WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT ?', limit), (row) => {
     const finishedAt = text(row, 'finished_at');
-    return { finishedAt, results: readable(json(row, 'results_json'), (item) => toSourceResult(item, finishedAt)) };
+    return { startedAt: text(row, 'started_at'), finishedAt, results: readable(json(row, 'results_json'), (item) => toSourceResult(item, finishedAt)) };
   });
 }
 
@@ -282,8 +282,8 @@ export function latestSourceResults(db: Db): { finishedAt: string; results: Sour
   return { finishedAt: runs[0].finishedAt, results: [...bySource.values()] };
 }
 
-export function lastSourceSuccessAt(db: Db, sourceId: string): string | null {
-  return finishedRuns(db, 50).find(({ results }) => results.some((r) => r.sourceId === sourceId && !r.error && !r.warning && !r.blocked))?.finishedAt ?? null;
+export function lastSourceSuccessStart(db: Db, sourceId: string): string | null {
+  return finishedRuns(db, 50).find(({ results }) => results.some((r) => r.sourceId === sourceId && !r.error && !r.warning && !r.blocked))?.startedAt ?? null;
 }
 
 export function listDuplicates(db: Db): DuplicateRow[] {
