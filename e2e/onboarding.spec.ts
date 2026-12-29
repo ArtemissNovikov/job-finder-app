@@ -1,4 +1,4 @@
-// Первичная настройка по шагам (22, разделы 4–5; 25 UC-01…UC-19): пустой профиль проходит шесть шагов до «Входящих».
+// Первичная настройка по шагам: пустой профиль проходит шесть шагов до «Входящих».
 // Сервер — e2e/server-empty.ts: подставной агент и источники макета. Один тест: шаги идут подряд на одном профиле.
 import { expect, test } from '@playwright/test';
 import type { Page, Route } from '@playwright/test';
@@ -20,7 +20,7 @@ Lumen Pay — Business Analyst, 2019–2024
 - Designed payment reconciliation with three partner banks.
 - Wrote API specifications for integrations.`;
 
-test('NFR-41: настройка — приложение пропало и вернулось: ошибка уходит сама', async ({ page }) => {
+test('настройка — приложение пропало и вернулось: ошибка уходит сама', async ({ page }) => {
   await page.goto('/');
   const error = page.locator('.onb-error');
   await expect(page.locator('.onb-steps')).toBeVisible();
@@ -44,8 +44,8 @@ async function atStep(page: Page, step: OnboardingView['openStep'], content: (vi
   await page.clock.pauseAt(Date.now() + 60_000);
 }
 
-test('UX-26: второй щелчок не снимает «Подходит» и не удаляет следующий фильтр', async ({ page }) => {
-  let filters: FilterRow[] = sanitizeFilters(['один', 'два', 'три'].map((keywords) => ({ id: keywords, source: 'linkedin', roleIds: ['r1'], keywords, place: { kind: 'anywhere' }, geoId: '1' }))).map((filter) => ({
+test('второй щелчок не снимает «Подходит» и не удаляет следующий фильтр', async ({ page }) => {
+  let filters: FilterRow[] = sanitizeFilters(['один', 'два', 'три'].map((keywords) => ({ id: keywords, source: 'linkedin', roleIds: ['r1'], keywords, place: { kind: 'country', code: 'RS' }, geoId: '1' }))).map((filter) => ({
     filter, title: `поиск ${filter.keywords}`, state: 'checked', numbers: null, reset: null, mismatch: null, noRole: null, blocked: null, error: null,
   }));
   const asked: string[] = [];
@@ -80,7 +80,7 @@ test('UX-26: второй щелчок не снимает «Подходит» 
   expect(asked).toEqual(['удалить один', 'удалить два']);
 });
 
-test('UX-26: второй щелчок не убирает следующую страну', async ({ page }) => {
+test('второй щелчок не убирает следующую страну', async ({ page }) => {
   let anyFormat = ['RS', 'ES', 'IT'];
   let asked = 0;
   await page.route('**/api/onboarding/countries', (route) => {
@@ -111,7 +111,7 @@ async function twice(page: Page, name: string | RegExp, between: () => Promise<u
   await caughtUp(page);
 }
 
-test('UX-26: второй щелчок по кнопке шага «Резюме» не закрывает шаг «Роль»', async ({ page }) => {
+test('второй щелчок по кнопке шага «Резюме» не закрывает шаг «Роль»', async ({ page }) => {
   let openStep: OnboardingView['openStep'] = 'resume';
   let shown: Partial<OnboardingView> = {};
   const asked: string[] = [];
@@ -134,7 +134,7 @@ test('UX-26: второй щелчок по кнопке шага «Резюме
   await expect.poll(() => asked).toEqual(['resume', 'role']);
 });
 
-test('UX-26, ADR 0012: второй щелчок по «Да» не соглашается с предложением, вставшим на его место; «да» словами — с номером последнего показанного', async ({ page }) => {
+test('второй щелчок по «Да» не соглашается с предложением, вставшим на его место; «да» словами — с номером последнего показанного', async ({ page }) => {
   let shown = 1;
   const talk = (): Conversation => ({
     vacancyId: null, historyLimit: 30, interrupted: false, answering: false, awaiting: [shown],
@@ -156,7 +156,7 @@ test('UX-26, ADR 0012: второй щелчок по «Да» не соглаш
   await expect.poll(() => said).toEqual([{ step: 'role', text: 'да', seen: 42 }]);
 });
 
-test('25: пустой профиль проходит настройку — резюме, роль, опыт, условия, источники — и попадает во «Входящие»', async ({ page }) => {
+test('пустой профиль проходит настройку — резюме, роль, опыт, условия, источники — и попадает во «Входящие»', async ({ page }) => {
   test.setTimeout(120_000);
   const errors: string[] = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -172,24 +172,24 @@ test('25: пустой профиль проходит настройку — р
   };
   const next = (name: string) => pane.getByRole('button', { name });
 
-  // UC-01: пустой шаг «Резюме» — приветствие текстом, остальное приложение недоступно, вперёд по шагам нельзя.
+  // Пустой шаг «Резюме» — приветствие текстом, остальное приложение недоступно, вперёд по шагам нельзя.
   await expect(pane.getByRole('heading', { name: 'Резюме' })).toBeVisible();
   await expect(pane).toContainText('Здравствуйте.');
   await expect(page.locator('nav.tabs')).toHaveCount(0);
   await expect(steps.getByRole('button', { name: /2\. Роль/ })).toBeDisabled();
   await expect(next('Контакты верны, дальше')).toBeDisabled();
 
-  // UC-05: файл → пять контактов на проверку; ненайденное поле пусто.
+  // Файл → пять контактов на проверку; ненайденное поле пусто.
   await page.locator('input[type=file]').setInputFiles({ name: 'cv.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdfOf(RESUME.replace(/[·–—]/g, '-').split('\n'))) });
   await expect(pane.locator('.onb-drop')).toContainText('cv.pdf · язык: английский');
   await expect(pane.locator('.onb-form input').nth(1)).toHaveValue('alex.demo@example.com');
   await expect(pane.locator('.onb-form input').nth(4)).toHaveValue('');
   await next('Контакты верны, дальше').click();
 
-  // UC-07: агент сам предлагает таблицу ролей; после «да» — смежная роль по номеру.
+  // Агент сам предлагает таблицу ролей; после «да» — смежная роль по номеру.
   await expect(pane.getByRole('heading', { name: 'Роль' })).toBeVisible();
   await expect(chat).toContainText('По резюме предлагаю такую роль', { timeout: 20_000 });
-  // UC-06: контакта нет в новом файле — в поле прежний; ушли с шага без кнопки — действует прежнее резюме.
+  // Контакта нет в новом файле — в поле прежний; ушли с шага без кнопки — действует прежнее резюме.
   await steps.getByRole('button', { name: /1\. Резюме/ }).click();
   await page.locator('input[type=file]').setInputFiles({ name: 'cv-2.txt', mimeType: 'text/plain', buffer: Buffer.from(RESUME.replace(' · +374 55 000 000', ''), 'utf8') });
   await expect(pane.locator('.onb-drop')).toContainText('cv-2.txt');
@@ -204,12 +204,12 @@ test('25: пустой профиль проходит настройку — р
   await page.reload();
   await expect(chat).toContainText('Агент отвечает…');
   await expect(pane.locator('.onb-table')).toContainText('Product Owner', { timeout: 20_000 });
-  // UC-08: галочка грейда — сразу, серой строкой в разговоре. Галочка рисуется по ответу сервера, поэтому click, а не
+  // Галочка грейда — сразу, серой строкой в разговоре. Галочка рисуется по ответу сервера, поэтому click, а не
   // check: check сверяет состояние сразу после щелчка и на медленной машине падает раньше ответа.
   await pane.getByLabel(/Lead и выше у роли «Product Owner»/).click();
   await expect(pane.getByLabel(/Lead и выше у роли «Product Owner»/)).toBeChecked();
   await expect(chat.locator('.onb-event')).toContainText('Вы включили Lead и выше у роли «Product Owner»');
-  // 25 ER-MOD: приложение закрывали, пока агент отвечал, — причина и «Повторить» на месте.
+  // Приложение закрывали, пока агент отвечал, — причина и «Повторить» на месте.
   await page.route('**/api/onboarding', async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...(await response.json()), agentFailed: true } });
@@ -220,7 +220,7 @@ test('25: пустой профиль проходит настройку — р
   await expect(pane).not.toContainText('Ответ агента прервался');
   await next('Роль готова, дальше').click();
 
-  // UC-09: записи из резюме одним списком; одна реплика на весь список.
+  // Записи из резюме одним списком; одна реплика на весь список.
   await expect(pane.getByRole('heading', { name: 'Опыт: что делали' })).toBeVisible();
   await expect(pane.locator('.onb-table')).toContainText('Kafka');
   // Второй щелчок двойного приходится на кнопку уже следующего шага — и его не закрывает.
@@ -245,17 +245,17 @@ test('25: пустой профиль проходит настройку — р
   await expect(pane.locator('.onb-table')).not.toContainText('Kafka');
   await next('Список верен, дальше').click();
 
-  // UC-10: частые требования — отметки номерами.
+  // Частые требования — отметки номерами.
   await expect(pane.getByRole('heading', { name: 'Опыт: чего не делали' })).toBeVisible();
   await expect(pane.locator('.onb-table')).toContainText('gRPC');
   await say('Делал: 3, 5. Похожее: 1. Остальное не делал');
   await expect(pane.locator('.onb-foot')).toContainText('Отмечено 12 из 12');
   await next('Отметки верны, дальше').click();
 
-  // UC-11, UC-12: страны — два списка с регионами; страна убирается щелчком, у метки региона «!».
+  // Страны — два списка с регионами; страна убирается щелчком, у метки региона «!».
   await expect(pane.getByRole('heading', { name: 'Условия' })).toBeVisible();
   await expect(chat).toContainText('Где готовы жить и работать в любом формате');
-  // FL-01: языка нет — шаг не закрыть, причина рядом с кнопкой.
+  // Языка нет — шаг не закрыть, причина рядом с кнопкой.
   await expect(pane.locator('.onb-foot')).toContainText('Нужен хотя бы один язык — назовите его агенту');
   await expect(next('Условия верны, дальше')).toBeDisabled();
   await say('В любом формате — ЕС и Сербия, без Франции. Удалённо — Португалия и страны Залива. Гемблинг не рассматриваю');
@@ -267,12 +267,13 @@ test('25: пустой профиль проходит настройку — р
   await expect(chat.locator('.onb-event').last()).toContainText('Вы убрали Германия из «В любом формате»');
   await next('Условия верны, дальше').click();
 
-  // UC-14: шаг открывается пустым; вход в LinkedIn — и агент сам предлагает фильтры; поля для адреса поиска нет.
+  // Шаг открывается пустым; вход в LinkedIn — и агент сам предлагает фильтры; поля для адреса поиска нет.
   await expect(pane.getByRole('heading', { name: 'Источники' })).toBeVisible();
   await expect(pane.locator('.onb-hint')).toContainText('Подключите источник');
   await expect(pane.getByRole('button', { name: 'Проверить фильтры' })).toBeDisabled();
   await expect(next('Закончить настройку')).toBeDisabled();
   await expect(pane.locator('input[placeholder*="linkedin.com"]')).toHaveCount(0);
+  await expect(pane).toContainText('вход через Google в этом окне не сработает');
   await pane.getByRole('button', { name: 'Войти в LinkedIn' }).click();
   await expect(chat).toContainText('предлагаю такие фильтры', { timeout: 20_000 });
   await expect(chat.locator('.onb-event')).toContainText('Вы вошли в LinkedIn');
@@ -281,13 +282,13 @@ test('25: пустой профиль проходит настройку — р
   await expect(rows.filter({ hasText: 'business analyst · Middle, Senior · Serbia' })).toContainText('не проверен');
   await expect(rows.filter({ hasText: 'European Union' })).toHaveCount(1);
 
-  // UC-16: проверка — числа у каждого фильтра, агент сам разбирает их.
+  // Проверка — числа у каждого фильтра, агент сам разбирает их.
   await pane.getByRole('button', { name: 'Проверить фильтры · 4' }).click();
   await expect(pane.locator('.onb-hint')).toContainText('Идёт проверка');
   await expect(steps.getByRole('button', { name: /5\. Условия/ })).toBeDisabled();
   await expect(chat).toContainText('Проверены новые фильтры: 4', { timeout: 30_000 });
   await expect(chat).toContainText('Проверил:', { timeout: 20_000 });
-  // UC-17, UC-19: «Подходит» у одного — и можно закончить; остальные останутся выключенными.
+  // «Подходит» у одного — и можно закончить; остальные останутся выключенными.
   await rows.filter({ hasText: 'Serbia' }).getByRole('button', { name: 'Подходит' }).click();
   await expect(rows.filter({ hasText: 'Serbia' })).toContainText('✓ Подходит');
   await expect(pane.locator('.onb-foot')).toContainText('Подходит 1 из 4. Остальные 3 останутся выключенными.');
@@ -296,7 +297,7 @@ test('25: пустой профиль проходит настройку — р
   // Настройка пройдена: открываются «Входящие», экран настройки больше не показывается.
   await expect(page.locator('nav.tabs')).toBeVisible();
   await expect(page.locator('.onb')).toHaveCount(0);
-  // RS-19: оформление файла разобрано, пока шла настройка, — «Агент» предлагает его, без «Да» ничего не меняется.
+  // Оформление файла разобрано, пока шла настройка, — «Агент» предлагает его, без «Да» ничего не меняется.
   await page.getByRole('button', { name: /Агент/ }).first().click();
   const offer = page.locator('.chat .msg.agent').first();
   await expect(offer).toContainText('Посмотрел, как оформлено ваше резюме');

@@ -4,14 +4,16 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { extractTitlePrompt } from '../src/server/analysis/title-screen.ts';
 import * as agent from '../src/server/agent.ts';
+import { stepTurn } from '../src/server/agent-setup.ts';
 import type { Db } from '../src/server/db.ts';
+import { listProximityMap, upsertMapEntry } from '../src/server/profile.ts';
 import * as repo from '../src/server/repo.ts';
 import * as setup from '../src/server/setup.ts';
 import { withRole } from '../src/shared/role.ts';
 import type { OnbStep } from '../src/shared/setup.ts';
 import { act, filter, hirifyAccount, wait, world } from './setup-world.ts';
 
-test('25 FL-05: фильтр сброшен правкой роли — новая проверка снимает «!», числа видны, фильтр можно отметить', async () => {
+test('фильтр сброшен правкой роли — новая проверка снимает «!», числа видны, фильтр можно отметить', async () => {
   const w = world();
   repo.updateSettings(w.db, { linkedinLoggedIn: true, filters: [filter({ reset: { reason: 'grade', note: 'изменён грейд' } })] });
   w.at('sources', ['resume', 'role', 'did', 'didnt', 'conditions']);
@@ -23,7 +25,7 @@ test('25 FL-05: фильтр сброшен правкой роли — нова
   assert.equal(setup.viewOf(w.deps).filters[0].state, 'approved');
 });
 
-test('06 RL-01: своя роль и её «как ещё называют» в чужие профессии не записываются — и когда роль добавили позже', async () => {
+test('своя роль и её «как ещё называют» в чужие профессии не записываются — и когда роль добавили позже', async () => {
   const w = world();
   await w.edit('role_set', { foreignProfessions: ['pastry chef', 'line cook', 'grill cook', 'baker'] });
   assert.deepEqual(repo.getSettings(w.db).role.foreignProfessions, ['pastry chef', 'baker']);
@@ -35,7 +37,7 @@ test('06 RL-01: своя роль и её «как ещё называют» в 
   assert.match(refused.errors?.[0] ?? '', /line cook.*ваша роль/i);
 });
 
-test('24, состав региона: агент получает страны региона с правками соискателя, а не их число', async () => {
+test('состав региона: агент получает страны региона с правками соискателя, а не их число', async () => {
   const w = world();
   await w.edit('region_edit', { region: 'Страны Персидского залива', country: 'Ирак', op: 'add' });
   w.at('conditions', ['resume', 'role', 'did', 'didnt']);
@@ -45,7 +47,7 @@ test('24, состав региона: агент получает страны 
   assert.equal(w.heard.length, 2);
 });
 
-test('05 DS-09: поиска нет в аккаунте hirify — агент создаёт его заново, «!» снимается, повтор — тоже поиск', async (t) => {
+test('поиска нет в аккаунте hirify — агент создаёт его заново, «!» снимается, повтор — тоже поиск', async (t) => {
   const missing = filter({ source: 'hirify', level: null, geoId: null, reset: { reason: 'hirify_missing', note: 'поиска нет в этом аккаунте hirify' }, feed: { id: 7, name: 'Прежний', criteria: { q: 'cook' } } });
   const w = world();
   repo.updateSettings(w.db, { filters: [missing] });
@@ -61,7 +63,7 @@ test('05 DS-09: поиска нет в аккаунте hirify — агент с
   assert.deepEqual([f.id, f.reset, f.feed], ['f1', null, account.feeds[0]]);
 });
 
-test('25 FL-02: роль поменял агент — строка о сбросе фильтров стоит в разговоре этого шага и «Источников»', async () => {
+test('роль поменял агент — строка о сбросе фильтров стоит в разговоре этого шага и «Источников»', async () => {
   const w = world([{ reply: 'Поправил.', actions: [act('role_set', { roles: [{ name: 'Line cook', aliases: ['Grill cook'], grades: { junior: false } }] })] }]);
   repo.updateSettings(w.db, { filters: [filter({ approved: true })] });
   w.at('role', ['resume']);
@@ -72,7 +74,7 @@ test('25 FL-02: роль поменял агент — строка о сбро�
   for (const step of ['role', 'sources'] as const) assert.deepEqual(events(step), ['Проверка сброшена у фильтров: 1 — изменён грейд Junior у роли «Line cook». На шаге «Источники» у них «!»'], step);
 });
 
-test('27: отказ от сферы на шаге «Условия» — правило в роли, фильтры и шаг «Источники» не тронуты: лишнего обращения к Claude нет', async () => {
+test('отказ от сферы на шаге «Условия» — правило в роли, фильтры и шаг «Источники» не тронуты: лишнего обращения к Claude нет', async () => {
   const w = world([{ reply: 'Записал.', actions: [act('role_set', { memoRules: { add: [GAMBLING] } })] }]);
   repo.updateSettings(w.db, { filters: [filter({ approved: true })] });
   w.at('conditions', ['resume', 'role', 'did', 'didnt', 'sources']);
@@ -82,7 +84,7 @@ test('27: отказ от сферы на шаге «Условия» — пра
   assert.deepEqual([role.memoRules, filters[0].approved, onboarding.steps.sources.stale], [[GAMBLING], true, false]);
 });
 
-test('25 ER-MOD: приложение закрыли, пока агент шага отвечал, — после запуска «Повторить» задаёт тот же вопрос', async () => {
+test('приложение закрыли, пока агент шага отвечал, — после запуска «Повторить» задаёт тот же вопрос', async () => {
   for (const reason of ['reply', 'confirmed'] as const) {
     const w = world(reason === 'confirmed' ? [{ reply: 'Предлагаю.', actions: [act('role_set', { name: 'шеф' }, 'propose')] }] : []);
     w.at('role', ['resume']);
@@ -111,7 +113,7 @@ test('25 ER-MOD: приложение закрыли, пока агент шаг
   }
 });
 
-test('25 ER-MOD: приложение закрыли, пока агент сам открывал шаг, — после запуска он ждёт «Повторить», а не зовёт Claude на каждый опрос', async () => {
+test('приложение закрыли, пока агент сам открывал шаг, — после запуска он ждёт «Повторить», а не зовёт Claude на каждый опрос', async () => {
   const w = world();
   w.at('role', ['resume']);
   const { onboarding } = repo.getSettings(w.db);
@@ -128,7 +130,7 @@ test('25 ER-MOD: приложение закрыли, пока агент сам
   assert.deepEqual([w.heard.length, w.heard[1].prompt === w.heard[0].prompt, repo.getSettings(deps.db).onboarding.steps.role.greeted], [2, true, true]);
 });
 
-test('25 ER-MOD: агент шага не ответил, приложение перезапустили — «Повторить» остаётся', async () => {
+test('агент шага не ответил, приложение перезапустили — «Повторить» остаётся', async () => {
   const w = world();
   w.at('role', ['resume']);
   w.deps.agent.run = async () => ({ kind: 'limit', resetAt: null, message: 'лимит' });
@@ -139,7 +141,7 @@ test('25 ER-MOD: агент шага не ответил, приложение �
   assert.equal(setup.viewOf(deps).agentFailed, true);
 });
 
-test('ADR 0012: приложение закрыли, пока отвечал агент в чате, — реплика помечена прерванной, «Повторить» отвечает на неё', async () => {
+test('приложение закрыли, пока отвечал агент в чате, — реплика помечена прерванной, «Повторить» отвечает на неё', async () => {
   const w = world();
   w.hang();
   void agent.sendMessage(w.agent, null, 'моя длинная реплика');
@@ -152,6 +154,28 @@ test('ADR 0012: приложение закрыли, пока отвечал а�
   assert.equal(conversation.interrupted, false);
   await assert.rejects(agent.retryMessage(w.depsOf(db), null), /отвечать не на что/);
   assert.equal(w.heard.length, 2);
+});
+
+test('резюме заменили, агент сам сверяет карту: новые записи — сразу, а поверх ваших — только предложение', async () => {
+  const entries = [{ subject: 'Kafka', section: 'Инструменты', evidence: 'только в списке навыков' }, { subject: 'SQL', section: 'Инструменты', evidence: 'год' }];
+  const w = world([{ reply: 'Обновил.', actions: [act('map_fill', { entries })] }, { reply: 'Дополнил.', actions: [act('map_fill', { entries: [entries[1], { subject: 'BPMN', section: 'Навыки', evidence: 'год' }] })] }]);
+  upsertMapEntry(w.db, { subject: 'Kafka', kind: 'tool', level: 'far', evidence: 'не работал', aliases: null, source: 'seeker', section: 'Инструменты' });
+  const map = () => listProximityMap(w.db).map((e) => `${e.subject}: ${e.level}`).sort();
+  w.at('did', ['resume', 'role']);
+  await stepTurn(w.agent, 'did', 'stale');
+  assert.deepEqual(map(), ['Kafka: far'], 'ответ человека на месте');
+  const [offer] = repo.storedMessages(w.db, repo.openConversation(w.db, null, repo.stepScope('did'))).flatMap((m) => m.data.proposals ?? []);
+  assert.match(offer.detail, /Kafka: далеко .*«не работал».* → есть/);
+  await stepTurn(w.agent, 'did', 'stale');
+  assert.deepEqual(map(), ['BPMN: have', 'Kafka: far', 'SQL: have'], 'новое записывается само');
+});
+
+test('агент шага видит резюме целиком — до последней строки самого длинного', async () => {
+  const w = world([{ reply: 'Да.', actions: [] }]);
+  w.at('did', ['resume', 'role']);
+  repo.updateSettings(w.db, { profileText: `${'Опыт. '.repeat(6000)}Последнее место: пекарь` });
+  await stepTurn(w.agent, 'did', 'reply');
+  assert.match(w.heard[0].system, /Последнее место: пекарь/);
 });
 
 test('27 (только текст, поведение модели не доказывает): оба агента получают правило — отказ от сферы идёт в особые правила роли, не в карту', async () => {
@@ -175,7 +199,7 @@ const NIGHTS = 'ночные смены — не подходит';
 const GAMBLING = 'гемблинг — не подходит';
 const rulesOf = (db: Db) => repo.getSettings(db).role.memoRules;
 
-test('06 RL-01: правило про сферу добавляется к прежним и меняет в памятке анализа одну строку; таблица, фильтры и отбор по названию — прежние', async () => {
+test('правило про сферу добавляется к прежним и меняет в памятке анализа одну строку; таблица, фильтры и отбор по названию — прежние', async () => {
   const w = world();
   await w.edit('role_set', { memoRules: { add: [NIGHTS] } });
   repo.updateSettings(w.db, { filters: [filter({ approved: true, enabled: true })] });
@@ -193,7 +217,7 @@ test('06 RL-01: правило про сферу добавляется к пр�
   assert.deepEqual(repo.getSettings(w.db).role, before.role);
 });
 
-test('06 RL-01: особые правила добавляются и убираются по одному, отмена возвращает только своё', async () => {
+test('особые правила добавляются и убираются по одному, отмена возвращает только своё', async () => {
   const w = world();
   await w.edit('role_set', { memoRules: { add: [NIGHTS] } });
   const gambling = await w.edit('role_set', { memoRules: [GAMBLING] });

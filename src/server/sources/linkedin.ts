@@ -5,13 +5,13 @@ import type { Db } from '../db.ts';
 import type { LinkedinBlock, LinkedinState } from '../../shared/types.ts';
 import { BLOCK_TEXT } from '../../shared/types.ts';
 import { record, strings, text } from '../../shared/read.ts';
-import { filterTitle } from '../../shared/filters.ts';
-import type { FilterLevel } from '../../shared/filters.ts';
+import { filterTitle, placeBlocked, placeLabel } from '../../shared/filters.ts';
+import type { FilterLevel, FilterPlace } from '../../shared/filters.ts';
 import type { RawPublication, SourceModule, TitleCard } from './types.ts';
 import { getSetting, getSettings, lastSourceSuccessStart, saveUnreadCards, setSetting, unreadCards, updateSettings } from '../repo.ts';
 import type { UnreadCard } from '../repo.ts';
 import { log } from '../log.ts';
-import { hintsFromHeader, jobUrl, levelKept, parseAgo, readCardsInPage, readJobInPage, scrollListInPage, searchUrl } from './linkedin-page.ts';
+import { filtersKept, hintsFromHeader, jobUrl, otherPlace, parseAgo, readCardsInPage, readJobInPage, readPlaceInPage, scrollListInPage, searchUrl } from './linkedin-page.ts';
 import type { JobCard } from './linkedin-page.ts';
 
 // Вход и проверки LinkedIn проходит только человек: защиту не обходим.
@@ -78,6 +78,7 @@ export interface LinkedinSource extends SourceModule {
 export interface LinkedinSearchQuery {
   label: string;
   keywords: string;
+  place: FilterPlace;
   geoId: string;
   remote: boolean;
   level: FilterLevel | null;
@@ -106,7 +107,11 @@ export function createLinkedinSource(db: Db): LinkedinSource {
     let knownInRow = 0;
     for (let p = 0; p < MAX_PAGES; p++) {
       await open(page, searchUrl(search, tpr, p * 25));
-      if (p === 0 && !levelKept(page.url(), search.level)) log('warn', `LinkedIn: уровень фильтра «${search.label}» не принят — поиск идёт без уровня`, page.url());
+      if (p === 0) {
+        if (!filtersKept(page.url(), search)) log('warn', `LinkedIn: условия фильтра «${search.label}» не приняты — поиск идёт без них`, page.url());
+        const seen = await step('место поиска', page.evaluate(readPlaceInPage)).catch(() => null);
+        if (otherPlace(search.place, seen)) throw new Error(`LinkedIn ищет не там: вместо «${placeLabel(search.place)}» — «${seen}»`);
+      }
       const byId = new Map<string, JobCard>();
       const readCards = () => step('карточки', page.evaluate(readCardsInPage));
       for (let i = 0; i < 6; i++) {
@@ -140,9 +145,9 @@ export function createLinkedinSource(db: Db): LinkedinSource {
       if (busy) throw new Error('сбор LinkedIn уже идёт');
       const settings = getSettings(db);
       const on = settings.filters.filter((f) => f.source === 'linkedin' && f.enabled);
-      const searches: LinkedinSearchQuery[] = on.flatMap((f) => (f.geoId ? [{ label: filterTitle(settings.role, f), keywords: f.keywords, geoId: f.geoId, remote: f.remote, level: f.level }] : []));
-      if (on.length > searches.length) log('info', `LinkedIn: фильтров без номера места — ${on.length - searches.length}, по ним сбор не идёт`);
-      if (searches.length === 0) throw new Error(on.length ? 'у включённых фильтров LinkedIn ещё не собран номер места' : 'нет включённых фильтров LinkedIn — попросите агента добавить фильтр');
+      const searches: LinkedinSearchQuery[] = on.flatMap((f) => (f.geoId && !placeBlocked(f) ? [{ label: filterTitle(settings.role, f), keywords: f.keywords, place: f.place, geoId: f.geoId, remote: f.remote, level: f.level }] : []));
+      if (on.length > searches.length) log('info', `LinkedIn: фильтров, по которым нельзя искать, — ${on.length - searches.length}: ${[...new Set(on.map(placeBlocked).filter(Boolean))].join('; ')}`);
+      if (searches.length === 0) throw new Error(on.length ? `по включённым фильтрам искать нельзя: ${placeBlocked(on[0])}` : 'нет включённых фильтров LinkedIn — попросите агента добавить фильтр');
       const last = lastSourceSuccessStart(db, 'linkedin');
       const tpr = last && Date.now() - Date.parse(last) < FRESH_MS ? 'r86400' : 'r604800';
       const isOld = (id: string) => context.isKnown(id) || context.isSeen(id);
@@ -263,12 +268,13 @@ export function createLinkedinSource(db: Db): LinkedinSource {
         const page = browser.pages()[0] ?? (await browser.newPage());
         const role = getSettings(db).role;
         for (const f of filters) {
-          if (!f.geoId) {
-            emit(f.id, { error: 'номер места ещё не собран' });
+          const noPlace = placeBlocked(f);
+          if (noPlace || !f.geoId) {
+            emit(f.id, { error: noPlace ?? '' });
             continue;
           }
           try {
-            const cards = await readSearch(page, { label: filterTitle(role, f), keywords: f.keywords, geoId: f.geoId, remote: f.remote, level: f.level }, 'r604800', () => false);
+            const cards = await readSearch(page, { label: filterTitle(role, f), keywords: f.keywords, place: f.place, geoId: f.geoId, remote: f.remote, level: f.level }, 'r604800', () => false);
             const unique = [...new Map(cards.map((c) => [c.id, c])).values()];
             emit(f.id, { cards: unique.map((c) => ({ externalId: c.id, title: c.title, company: c.company, url: jobUrl(c.id) })), truncated: cards.length >= MAX_PAGES * 20 });
           } catch (error) {

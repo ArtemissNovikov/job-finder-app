@@ -76,8 +76,9 @@ function writeInterview(db: Db, input: InterviewInput): Saved {
   const fields = { stage, stageName: ownStageName(input), startsAt: input.startsAt.toISOString(), durationMin, employerTz, link, inCalendar };
   if (before) repo.updateInterview(db, before.id, { ...fields, outcome: null });
   const id = before?.id ?? repo.insertInterview(db, input.vacancyId, fields);
-  const target = STAGE_STATUS[stage];
-  if (target && repo.vacancyHead(db, input.vacancyId)?.status !== target) setStatus(db, input.vacancyId, target, `${NOTE}${stageLabel(fields).toLowerCase()}`);
+  const status = repo.vacancyHead(db, input.vacancyId)?.status;
+  const target = STAGE_STATUS[stage] ?? (status === 'ignored' ? 'applied' : undefined);
+  if (target && status !== target) setStatus(db, input.vacancyId, target, `${NOTE}${stageLabel(fields).toLowerCase()}`);
   return { id, before, saved: getInterview(db, id), statusEvent: target ? repo.standingEvent(db, input.vacancyId, target, NOTE) : null };
 }
 

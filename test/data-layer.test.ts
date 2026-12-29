@@ -1,11 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { migrate, openDb } from '../src/server/db.ts';
 import type { OpenDb } from '../src/server/db.ts';
 import { ingest } from '../src/server/collector.ts';
+import { initLog } from '../src/server/log.ts';
+import { readStructured } from '../src/server/analysis/claude.ts';
+import { Worker } from '../src/server/worker.ts';
 import * as repo from '../src/server/repo.ts';
 
-// ADR 0017: строки базы читаются в типы в одном месте. Старые строки проверку базы не проходили — чтение к ним готово.
+// Строки базы читаются в типы в одном месте. Старые строки проверку базы не проходили — чтение к ним готово.
 
 const AT = '2026-12-01T10:00:00.000Z';
 
@@ -22,7 +28,7 @@ function vacancyIn(db: OpenDb, externalId: string): number {
   return Number(db.prepare('SELECT MAX(id) AS id FROM vacancies').get()?.id);
 }
 
-test('ADR 0017: одна нечитаемая строка не прячет остальные', () => {
+test('одна нечитаемая строка не прячет остальные', () => {
   const db = oldDb();
   const id = vacancyIn(db, '1');
   for (const [format, text] of [['fax', 'старое'], ['email', 'письмо']]) db.prepare('INSERT INTO messages (vacancy_id, format, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(id, format, text, AT, AT);
@@ -32,7 +38,7 @@ test('ADR 0017: одна нечитаемая строка не прячет о�
   assert.deepEqual(repo.contactsOf(db, id).map((c) => [c.type, c.value]), [['other', '123']], 'контакт незнакомого вида остаётся виден');
 });
 
-test('ADR 0017: битый JSON разбора не прячет вакансию', () => {
+test('битый JSON разбора не прячет вакансию', () => {
   const db = oldDb();
   const [broken, whole] = [vacancyIn(db, '1'), vacancyIn(db, '2')];
   const reasons = [{ level: 'refusal', requirement: 'Печь', quote: 'печь' }, { level: 'неизвестно' }, null];
@@ -44,7 +50,7 @@ test('ADR 0017: битый JSON разбора не прячет ваканси�
   assert.deepEqual(repo.getAnalysisDetails(db, broken)?.mapProposals, []);
 });
 
-test('ADR 0017: битая настройка — ошибка, а не «настроек нет»: запись не заменяет её значением по умолчанию', () => {
+test('битая настройка — ошибка, а не «настроек нет»: запись не заменяет её значением по умолчанию', () => {
   const db = oldDb();
   repo.updateSettings(db, { timeZone: 'Asia/Yerevan' });
   db.prepare("UPDATE settings SET value = '{' WHERE key = 'settings'").run();
@@ -63,7 +69,7 @@ test('настройка, которую записала более новая 
   assert.equal(repo.getSettings(db).concurrency, 3);
 });
 
-test('ADR 0012: импорт карты из файла не стирает синонимы, которые добавил агент', () => {
+test('импорт карты из файла не стирает синонимы, которые добавил агент', () => {
   const db = oldDb();
   const entry = { subject: 'Гриль', kind: 'skill', level: 'near', evidence: 'год', section: 'Навыки' } as const;
   repo.addMapEntry(db, { ...entry, aliases: 'grill', source: 'agent' });
@@ -71,7 +77,7 @@ test('ADR 0012: импорт карты из файла не стирает си
   assert.deepEqual(repo.proximityMap(db).map((e) => [e.level, e.aliases, e.source]), [['have', 'grill', 'seeker']]);
 });
 
-test('ST-02: смена статуса и событие истории — одной операцией', () => {
+test('смена статуса и событие истории — одной операцией', () => {
   const db = oldDb();
   const id = vacancyIn(db, '1');
   const event = repo.moveStatus(db, id, { actor: 'user', status: 'skipped', note: 'не моё', at: AT });
@@ -83,7 +89,7 @@ test('ST-02: смена статуса и событие истории — од
   assert.equal(repo.vacancyState(db, id)?.status, 'skipped', 'событие не записалось — статус прежний');
 });
 
-test('ST-04: повторная постановка в очередь не сбивает идущий разбор, а законченный начинает заново', () => {
+test('повторная постановка в очередь не сбивает идущий разбор, а законченный начинает заново', () => {
   const db = oldDb();
   const id = vacancyIn(db, '1');
   const job = () => ({ ...db.prepare('SELECT state, attempts FROM jobs WHERE vacancy_id = ?').get(id) });
@@ -93,4 +99,38 @@ test('ST-04: повторная постановка в очередь не сб
   db.prepare("UPDATE jobs SET state = 'done'").run();
   repo.enqueue(db, id, AT);
   assert.deepEqual(job(), { state: 'pending', attempts: 0 });
+});
+
+test('ответ модели, который не читается, в журнал и в базу не попадает: в нём могут быть слова из резюме', async () => {
+  const db = oldDb();
+  vacancyIn(db, '1');
+  const log = join(mkdtempSync(join(tmpdir(), 'jf-answer-')), 'app.log');
+  initLog(log);
+  for (const answer of ['Demo Person six years at Lumen Pay fits this role', 'Demo Person: rate limit of the API was my task']) {
+    const read = readStructured(answer);
+    assert.ok(read.kind !== 'ok');
+    assert.doesNotMatch(JSON.stringify(read), /Demo Person|Lumen/);
+    const worker = new Worker(db, { analyzer: { name: 'fake', analyze: async () => read } });
+    db.prepare("UPDATE jobs SET state = 'pending', attempts = 0, next_attempt_at = '2026-01-01T00:00:00.000Z'").run();
+    worker.step();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    worker.stop();
+  }
+  const jobs = JSON.stringify(db.prepare('SELECT last_error FROM jobs').all());
+  assert.match(jobs + readFileSync(log, 'utf8'), /ответ Claude не читается/, 'причина названа');
+  assert.doesNotMatch(jobs + readFileSync(log, 'utf8'), /Demo Person|Lumen/);
+});
+
+test('нечитаемая строка базы попадает в журнал названием колонки, без значения: в нём могут быть личные данные', () => {
+  const db = oldDb();
+  const id = vacancyIn(db, '1');
+  const log = join(mkdtempSync(join(tmpdir(), 'jf-rows-')), 'app.log');
+  initLog(log);
+  db.prepare('INSERT INTO messages (vacancy_id, format, text, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(id, 'письмо для Demo Person', 'text of Demo Person', AT, AT);
+  db.prepare("INSERT INTO resumes (vacancy_id, lang, kind, doc_json, current, created_at, updated_at) VALUES (?, 'Demo Person', 'version', '{}', 1, ?, ?)").run(id, AT, AT);
+  assert.deepEqual([repo.messagesOf(db, id), repo.resumeVersions(db, id)], [[], []]);
+  const written = readFileSync(log, 'utf8');
+  assert.match(written, /не читается: format/);
+  assert.match(written, /не читается: lang/);
+  assert.doesNotMatch(written, /Demo Person/);
 });

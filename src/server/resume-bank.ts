@@ -1,5 +1,5 @@
-import { RESUME_LABEL } from '../shared/resume.ts';
-import type { ChosenPlace, ResumeDoc, ResumeLang, ResumePlace } from '../shared/resume.ts';
+import { RESUME_LABEL, numbersIn } from '../shared/resume.ts';
+import type { ChosenPlace, ResumeDoc, ResumeLang, ResumePlace, SummaryFacts } from '../shared/resume.ts';
 import { record } from '../shared/read.ts';
 
 export type { ChosenPlace } from '../shared/resume.ts';
@@ -68,7 +68,7 @@ export function checkBullets(value: unknown): BulletInput[] {
     const ru = typeof b.ru === 'string' ? b.ru.trim() : '';
     if (!en || !ru) throw new Error(`у пункта ${i + 1} нет английского или русского текста`);
     for (const text of [en, ru]) {
-      if (text.length > MAX_BULLET_CHARS) throw new Error(`пункт ${i + 1} длиннее ${MAX_BULLET_CHARS} символов (19 RS-11)`);
+      if (text.length > MAX_BULLET_CHARS) throw new Error(`пункт ${i + 1} длиннее ${MAX_BULLET_CHARS} символов`);
     }
     const only = b.only === null || b.only === undefined || b.only === '' ? null : Number(b.only);
     if (only !== null && !(Number.isInteger(only) && only >= 1 && only <= i)) throw new Error(`«Только с» у пункта ${i + 1} — номер пункта выше него`);
@@ -76,10 +76,13 @@ export function checkBullets(value: unknown): BulletInput[] {
   });
 }
 
+export const NO_COMPANY = 'Без компании';
+
 export function parseBank(doc: string): BankPlace[] {
   const places: BankPlace[] = [];
   for (const section of doc.split(/^## /m).slice(1)) {
     const [heading, ...rest] = section.split('\n');
+    if (heading.trim() === NO_COMPANY) continue;
     const body = rest.join('\n').split(/^---\s*$/m)[0];
     const parts = body.split(/^### /m);
     if (parts.length === 1) continue;
@@ -168,6 +171,12 @@ export function experienceBlock(bank: BankPlace[], now = new Date()): string {
     return `- ${p.company} · ${p.period} · ${span} · функции: ${p.functions ?? '—'}`;
   });
   return [...lines, `Всего: ${total} мес (${years(total)})`].join('\n');
+}
+
+export function summaryFacts(doc: string, now = new Date()): SummaryFacts {
+  const spans = parseBank(doc).map((p) => monthsOf(p.period, now));
+  const total = spans.reduce<number | null>((sum, months) => (sum === null || months === null ? null : sum + months), 0);
+  return { years: total === null ? null : Math.floor(total / 12), numbers: numbersIn(doc.replace(/^#.*$/gm, '').replace(/^\s*\d+\. /gm, '').replace(/\bPR-\d+/g, '')) };
 }
 
 export function bankMissing(bank: BankPlace[]): string[] {
@@ -261,18 +270,18 @@ function placeBullets(chosen: string[], place: BankPlace, lang: ResumeLang): str
 }
 
 export function applyBank<T extends Pick<ResumeDoc, 'coverage'> & { places: ChosenPlace[] }>(doc: T, bank: BankPlace[], lang: ResumeLang): Omit<T, 'places'> & Pick<ResumeDoc, 'places'> {
-  const places: ResumePlace[] = [];
-  for (const place of bank) {
-    const out = doc.places.find((p) => p.company.trim().toLowerCase() === place.company.toLowerCase());
-    if (!out) continue;
-    places.push({
+  const chosen = bank.map((place) => ({ place, out: doc.places.find((p) => p.company.trim().toLowerCase() === place.company.toLowerCase()) }));
+  const places = chosen.map(({ place, out }): ResumePlace => {
+    const title = out?.title ?? place.official ?? '';
+    return {
       company: place.company,
       dates: placeDates(place, lang),
-      title: place.official && !titleAllowed(out.title, place) ? place.official : out.title,
-      domain: place.domain?.[lang] ?? out.domain,
-      bullets: placeBullets(out.bullets, place, lang),
-    });
-  }
+      title: place.official && !titleAllowed(title, place) ? place.official : title,
+      domain: place.domain?.[lang] ?? out?.domain ?? '',
+      bullets: placeBullets(out?.bullets ?? [], place, lang),
+    };
+  });
+  if (!chosen.some(({ out }) => out)) places.length = 0;
   const all = places.flatMap((p) => p.bullets);
   const coverage = doc.coverage.map((c) => {
     if (!c.covered) return c;

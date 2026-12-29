@@ -15,7 +15,7 @@ import { DEFAULT_CONDITIONS as EMPTY_CONDITIONS, extractConditionsBlock, renderC
 import type { Conditions } from '../src/shared/conditions.ts';
 import { isRecord } from '../src/shared/read.ts';
 
-// Условия настроенного профиля: у нового профиля они пустые (20).
+// Условия настроенного профиля: у нового профиля они пустые.
 const DEFAULT_CONDITIONS: Conditions = {
   anyFormat: ['RS'],
   remoteOnly: ['PT'],
@@ -24,11 +24,11 @@ const DEFAULT_CONDITIONS: Conditions = {
   languages: ['ru', 'en'],
 };
 
-test('20: у нового профиля условия пустые — в памятке нет пустых значений, по языку отказа нет', () => {
+test('у нового профиля условия пустые — в памятке нет пустых значений, по языку отказа нет', () => {
   const rules = readFileSync(join(import.meta.dirname, '..', 'rules', 'vacancy.md'), 'utf8');
   const text = renderConditions(EMPTY_CONDITIONS, extractConditionsBlock(rules)!);
   assert.match(text, /в любом формате — в офисе, гибридно или удалённо: нет\./);
-  assert.match(text, /работать только удалённо: нет\./, 'оба списка пусты — подходит только удалёнка без привязки к стране (06 LR-03)');
+  assert.match(text, /работать только удалённо: нет\./, 'оба списка пусты — подходит только удалёнка без привязки к стране');
   assert.match(text, /Языки, которыми соискатель владеет: не заданы — по языку не отказывай\./);
   assert.ok(!text.includes('{{'), 'меток в тексте не осталось');
   assert.ok(!/: \./.test(text), 'пустых значений в тексте нет');
@@ -36,19 +36,19 @@ test('20: у нового профиля условия пустые — в па
 import { sanitizeSettings } from '../src/server/settings.ts';
 import type { Analyzer } from '../src/server/analysis/types.ts';
 
-// «Мои условия» (06 раздел 6a) и язык вакансии (06 MR-13).
+// «Мои условия» и язык вакансии.
 
 const UK = `Ми шукаємо бізнес-аналітика у команду, яка розробляє платіжні сервіси для європейського ринку. Твої обов'язки: збір і аналіз вимог від замовника, опис бізнес-процесів у BPMN, підготовка технічних завдань для розробників, участь у демо. Ми пропонуємо гнучкий графік, віддалену роботу та медичне страхування. Досвід роботи від трьох років, знання SQL та REST API буде перевагою.`;
 const RU = `Мы ищем бизнес-аналитика в команду, которая разрабатывает платёжные сервисы для европейского рынка. Обязанности: сбор и анализ требований от заказчика, описание бизнес-процессов в BPMN, подготовка технических заданий для разработчиков, участие в демо. Мы предлагаем гибкий график, удалённую работу и медицинскую страховку. Опыт работы от трёх лет, знание SQL и REST API будет плюсом.`;
 const EN = `We are looking for a business analyst to join the team that builds payment services for the European market. You will gather and analyse requirements from the customer, describe business processes in BPMN, prepare specifications for the developers and take part in demos. We offer a flexible schedule, remote work and health insurance. You have at least three years of experience; knowledge of SQL and REST API is a plus.`;
 const PL = `Poszukujemy analityka biznesowego do zespołu, który tworzy usługi płatnicze dla rynku europejskiego. Twoje zadania: zbieranie i analiza wymagań od klienta, opis procesów biznesowych w BPMN, przygotowanie specyfikacji dla programistów oraz udział w demo. Oferujemy elastyczny grafik, pracę zdalną i ubezpieczenie zdrowotne. Wymagania: doświadczenie od trzech lat, znajomość SQL oraz REST API będzie atutem.`;
 
-test('06 MR-13: язык вакансии — украинский, польский отличаются от русского и английского; короткий текст — не определяется', () => {
+test('язык вакансии — украинский, польский отличаются от русского и английского; короткий текст — не определяется', () => {
   assert.equal(detectLanguage(UK)?.code, 'uk');
   assert.equal(detectLanguage(RU)?.code, 'ru');
   assert.equal(detectLanguage(EN)?.code, 'en');
   assert.equal(detectLanguage(PL)?.code, 'pl');
-  assert.equal(detectLanguage('Ми шукаємо аналітика.'), null, 'меньше ~30 слов — не уверены (MR-04)');
+  assert.equal(detectLanguage('Ми шукаємо аналітика.'), null, 'меньше ~30 слов — не уверены');
   // Русская вакансия с английскими терминами — всё равно русская.
   assert.equal(detectLanguage(`${RU} Stack: Jira, Confluence, Camunda, Kafka, PostgreSQL, Swagger, Postman, Miro, Figma.`)?.code, 'ru');
   // Пополам русский и английский — не уверены, вакансия проходит.
@@ -60,7 +60,7 @@ test('06 MR-13: язык вакансии — украинский, польск
   assert.equal(languageStop(UK, ['ru', 'en', 'uk']), null, 'язык соискателя — не стоп');
   assert.equal(languageStop(UK, []), null, 'языки не заданы — проверки нет');
 
-  // 06 MR-13: приложение отказывает, только когда весь текст на чужом языке; смешанные тексты решает модель.
+  // Приложение отказывает, только когда весь текст на чужом языке; смешанные тексты решает модель.
   const SR = `Odgovornosti\n- Prikupljanje i dokumentovanje zahteva za platne proizvode\n- Projektovanje REST API integracija sa partnerskim bankama\n- Opisivanje procesa u BPMN notaciji\n\nUslovi\n- Najmanje tri godine iskustva u poslovnoj ili sistemskoj analizi\n- Dobro poznavanje SQL-a\n- Odlično poznavanje engleskog jezika`;
   const EN_JOB = `Responsibilities\n- Gather and document requirements for payment products\n- Design REST API integrations with partner banks\n- Describe processes in BPMN\n\nRequirements\n- 3+ years in business or systems analysis\n- SQL\n- Fluent English`;
   const SR_NOTE = 'Kandidati koji uđu u uži izbor biće kontaktirani. Vaši podaci se obrađuju u skladu sa zakonom o zaštiti podataka o ličnosti.';
@@ -71,7 +71,7 @@ test('06 MR-13: язык вакансии — украинский, польск
   assert.equal(languageStop(`${SR}\n\n${SR_NOTE}`, ['ru', 'en'])?.code, 'sr');
 });
 
-test('06 MR-13: языки на кириллице считаются по строкам — дубль на языке соискателя не отсеивается', () => {
+test('языки на кириллице считаются по строкам — дубль на языке соискателя не отсеивается', () => {
   const lines = (text: string) => text.replace(/([.:]) /g, '$1\n');
   assert.equal(languageStop(`${UK}\n\n${RU}`, ['ru', 'en']), null, 'украинский текст с полным русским дублем');
   assert.equal(languageStop(`${lines(RU)}\n\n${lines(UK)}`, ['ru', 'en']), null, 'русский сверху, короткими строками');
@@ -84,7 +84,7 @@ test('06 MR-13: языки на кириллице считаются по ст�
   assert.equal(languageStop(KK, ['ru', 'en'])?.code, 'kk', 'казахская «ы» — не признак русского');
 });
 
-test('06 MR-13: вакансия на украинском отсеивается воркером без анализа, с отказом по условию и цитатой', async () => {
+test('вакансия на украинском отсеивается воркером без анализа, с отказом по условию и цитатой', async () => {
   const db = openDb(':memory:');
   migrate(db);
   repo.updateSettings(db, { conditions: DEFAULT_CONDITIONS });
@@ -105,17 +105,17 @@ test('06 MR-13: вакансия на украинском отсеиваетс�
   assert.ok(UK.includes(uk.reasons[0].quote));
 });
 
-test('06 CN-03: блок условий — один текст для памятки анализа и инструкции отсева, значения — из настройки', () => {
+test('блок условий — один текст для памятки анализа и инструкции отсева, значения — из настройки', () => {
   const rules = readFileSync(join(import.meta.dirname, '..', 'rules', 'vacancy.md'), 'utf8');
   const conditions = extractConditionsBlock(rules)!;
   assert.ok(conditions, 'блок условий найден между метками');
   assert.equal(extractConditionsBlock('без меток'), null);
   const rendered = renderConditions(DEFAULT_CONDITIONS, conditions);
-  // Три основания отказа (06 CN-03, PF-02): страна, требуемый язык, язык текста — и общее правило про сомнение.
+  // Три основания отказа: страна, требуемый язык, язык текста — и общее правило про сомнение.
   for (const basis of [/- страна — вакансия привязана к месту, а соискателю оно не подходит/, /- требуемый язык — обязательный рабочий язык/, /- язык текста — обязанности и требования вакансии написаны на языке/, /Сомнение или нет прямой формулировки — не отказ\./]) {
     assert.match(rendered, basis);
   }
-  assert.match(rendered, /описание работы на сербском с английским блоком «о компании» — отказ/, 'смешанная вакансия (MR-13)');
+  assert.match(rendered, /описание работы на сербском с английским блоком «о компании» — отказ/, 'смешанная вакансия');
   for (const block of [extractMemo(rules)!, extractPrefilterPrompt(rules)!]) {
     assert.ok(block.includes('{{условия}}'), 'в правилах — метка, а не личные данные');
     assert.doesNotMatch(block, /- страна —|- требуемый язык —|- язык текста —/, 'основания описаны один раз — в блоке условий, а не в памятке и не в отсеве');
@@ -126,7 +126,7 @@ test('06 CN-03: блок условий — один текст для памя�
     assert.match(text, /работать только удалённо: Португалия\./);
     assert.match(text, /Удалёнка без привязки к месту — «anywhere», «worldwide», «fully remote» — подходит всегда/);
     assert.match(text, /Языки, которыми соискатель владеет: русский и английский\./);
-    assert.doesNotMatch(text, /гражданин|живёт в стране|переехать сам/, 'где живёт, гражданство и переезд не настраиваем (06 раздел 6, версия 1.18)');
+    assert.doesNotMatch(text, /гражданин|живёт в стране|переехать сам/, 'прежних настроек «где живёт», гражданства и переезда нет');
   }
 });
 
@@ -154,7 +154,7 @@ function agentSetup(replies: unknown[]) {
 
 const action = (op: string, type: string, params: unknown, proposal: number | null = null) => ({ op, type, proposal, summary: type, params_json: JSON.stringify(params) });
 
-test('06 CN-02: условия меняет только агент — предложение, «да», журнал, отмена; сразу и через settings — нельзя', async () => {
+test('условия меняет только агент — предложение, «да», журнал, отмена; сразу и через settings — нельзя', async () => {
   const { db, deps, prompts } = agentSetup([
     { reply: 'Сразу?', actions: [action('do', 'conditions_set', { anyFormat: { add: ['Польша'] } }), action('do', 'settings', { patch: { conditions: { ...DEFAULT_CONDITIONS, languages: ['ru'] } } })] },
   ]);
@@ -175,42 +175,42 @@ test('06 CN-02: условия меняет только агент — пред
   assert.equal(sanitizeSettings({ conditions: { ...DEFAULT_CONDITIONS, languages: ['ru'] } }).conditions, undefined, 'форма настроек условия не меняет');
 });
 
-test('06 версия 1.18: роль и условия в прежнем виде переводятся в нынешний — ничего не теряется, прежние поля уходят из базы', () => {
+test('роль и условия в прежнем виде переводятся в нынешний — ничего не теряется, прежние поля уходят из базы', () => {
   const db = openDb(':memory:');
   migrate(db);
   repo.setSetting(db, 'settings', {
     conditions: {
-      residence: 'Армения', citizenship: 'Казахстан', relocateSelf: ['Сербия'], vacancyLanguageStop: true, // прежние поля, 06 версия 1.18
+      residence: 'Армения', citizenship: 'Казахстан', relocateSelf: ['Сербия'], vacancyLanguageStop: true, // прежние поля
       bannedCountries: ['США'], languages: ['ru', 'en'], extra: ['нужен допуск к государственной тайне'],
     },
     role: {
-      name: 'повар', targetTitles: ['cook'], stopTitles: ['pastry'], juniorStop: true, otherProfessions: ['Кондитер'], // прежние поля, 06 версия 1.18
+      name: 'повар', targetTitles: ['cook'], stopTitles: ['pastry'], juniorStop: true, otherProfessions: ['Кондитер'], // прежние поля
       gradeRule: 'Senior — без гэпа.', memoRules: ['ночные смены — far'],
     },
   });
   const s = repo.getSettings(db);
-  assert.deepEqual(s.conditions, { ...EMPTY_CONDITIONS, languages: ['ru', 'en'] }, 'прежние недопустимые страны не переносятся — списки пусты (22, решение соискателя 2026-12-03)');
-  assert.deepEqual(s.role.foreignProfessions, ['pastry', 'кондитер'], '«Не мои» и прежние чужие профессии — одним списком чужих профессий (06 RL-09)');
+  assert.deepEqual(s.conditions, { ...EMPTY_CONDITIONS, languages: ['ru', 'en'] }, 'прежние недопустимые страны не переносятся — списки пусты');
+  assert.deepEqual(s.role.foreignProfessions, ['pastry', 'кондитер'], '«Не мои» и прежние чужие профессии — одним списком чужих профессий');
   assert.ok(!('stopTitles' in s.role) && !('targetTitles' in s.role), 'списков названий для отбора подстрокой в роли нет');
   assert.deepEqual(
     s.role.memoRules,
     ['ночные смены — far', 'нужен допуск к государственной тайне — не подходит', 'Грейд: Junior или стажировка — не подходит. Senior — без гэпа.'],
     'прочие условия отказа и прежняя фраза грейда с отметкой Junior — в особых правилах',
   );
-  assert.ok(!('juniorStop' in s.role) && !('otherProfessions' in s.role)); // прежние поля, 06 версия 1.18
+  assert.ok(!('juniorStop' in s.role) && !('otherProfessions' in s.role)); // прежние поля
 
   repo.updateSettings(db, { timeZone: 'Asia/Yerevan' });
   const stored = repo.getSetting(db, 'settings');
   assert.ok(isRecord(stored) && isRecord(stored.conditions) && isRecord(stored.role));
   assert.deepEqual(Object.keys(stored.conditions).sort(), ['anyFormat', 'languages', 'regionEdits', 'regions', 'remoteOnly'], 'после записи прежних полей условий в базе нет');
-  assert.ok(!('juniorStop' in stored.role) && !('otherProfessions' in stored.role), 'после записи прежних полей роли в базе нет'); // 06 версия 1.18
+  assert.ok(!('juniorStop' in stored.role) && !('otherProfessions' in stored.role), 'после записи прежних полей роли в базе нет');
   assert.deepEqual(repo.getSettings(db).role, s.role, 'повторное чтение ничего не дублирует');
 
-  repo.setSetting(db, 'settings', { role: { juniorStop: true, gradeRule: 'Junior → stop.' } }); // прежнее поле, 06 версия 1.18
+  repo.setSetting(db, 'settings', { role: { juniorStop: true, gradeRule: 'Junior → stop.' } }); // прежнее поле
   assert.deepEqual(repo.getSettings(db).role.memoRules, ['Грейд: Junior → stop.'], 'Junior уже в правиле грейда — строка не добавляется');
 });
 
-test('06 LR-03, 25 UC-11…UC-13: агент называет страны и регионы словами — приложение разворачивает регион и держит страну в одном списке', async () => {
+test('агент называет страны и регионы словами — приложение разворачивает регион и держит страну в одном списке', async () => {
   const { db, deps } = agentSetup([
     { reply: 'Записываю.', actions: [action('propose', 'conditions_set', { anyFormat: { add: ['ЕС', 'Сербия'], remove: ['Франция'] }, remoteOnly: { add: ['Португалия', 'страны Залива'] } })] },
     { reply: 'Не знаю.', actions: [action('propose', 'conditions_set', { anyFormat: { add: ['Атлантида'] } })] },
@@ -239,7 +239,7 @@ test('06 LR-03, 25 UC-11…UC-13: агент называет страны и р
   assert.ok(!repo.getSettings(db).conditions.remoteOnly.includes('IQ'), 'правка состава отменяется из журнала');
 });
 
-test('06 MR-12: языки соискателя — только известные приложению; незнакомый — правка не принимается', () => {
+test('языки соискателя — только известные приложению; незнакомый — правка не принимается', () => {
   assert.deepEqual(sanitizeLanguages(['RU', 'en']), ['ru', 'en']);
   assert.equal(sanitizeLanguages(['ru', 'клингонский']), null);
   assert.equal(sanitizeLanguages([]), null);

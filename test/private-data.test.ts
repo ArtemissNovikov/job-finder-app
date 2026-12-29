@@ -57,7 +57,7 @@ function clean(where: string, text: string) {
   for (const contact of CONTACTS) assert.doesNotMatch(text, contact, where);
 }
 
-test('NFR-35: резюме, вставленное в форму настроек, уходит модели без контактов — в каждом вызове', async () => {
+test('резюме, вставленное в форму настроек, уходит модели без контактов — в каждом вызове', async () => {
   const { db, deps, asked, vacancyId } = profile();
   const settings = repo.getSettings(db);
   const input = { title: 'Analyst', company: 'Acme', description: 'REST, SQL, BPMN.' };
@@ -71,7 +71,7 @@ test('NFR-35: резюме, вставленное в форму настрое�
   clean('агент шага', asked.at(-1) ?? '');
 });
 
-test('NFR-35: резюме из файла в папке профиля — тоже без контактов', async () => {
+test('резюме из файла в папке профиля — тоже без контактов', async () => {
   const { db, dir, vacancyId } = profile();
   repo.updateSettings(db, { profileText: '', resumeHeaders: { en: null, ru: null } });
   const resumePath = join(dir, 'resume.md');
@@ -79,14 +79,14 @@ test('NFR-35: резюме из файла в папке профиля — то
   clean('сообщение', await heard((sandboxDir) => generateMessage({ db, sandboxDir, stylePath: join(rules, 'messages.md'), resumePath }, vacancyId, { format: 'telegram' }, repo.getSettings(db))));
 });
 
-test('NFR-35: название должности в начале резюме — не имя, если имя уже подтверждено', async () => {
+test('название должности в начале резюме — не имя, если имя уже подтверждено', async () => {
   const { db, deps, asked } = profile();
   repo.updateSettings(db, { profileText: `Senior Business Analyst\n${RAW}`, resumeFile: { fileName: 'cv.pdf', lang: 'en', pages: 1, uploadedAt: 'x' } });
   await agent.sendMessage(deps, null, 'Что в моём резюме?');
   assert.match(asked.at(-1) ?? '', /Senior Business Analyst/);
 });
 
-test('NFR-35: агент не меняет шапку резюме и говорит об этом, остальные настройки — меняет', async () => {
+test('агент не меняет шапку резюме и говорит об этом, остальные настройки — меняет', async () => {
   const { db, deps, asked } = profile([
     { reply: 'Поправил почту.', actions: [action('do', 'settings', { patch: { resumeHeaders: { en: { ...EN, email: 'new@example.com' } }, concurrency: 4 } })] },
     { reply: 'Поставил.', actions: [action('do', 'settings', { patch: { concurrency: 5 } })] },
@@ -101,14 +101,14 @@ test('NFR-35: агент не меняет шапку резюме и говор
   assert.doesNotMatch(asked.at(-1) ?? '', /new@example\.com|Yerevan/, 'шапка в запрос не попала');
 });
 
-test('NFR-35: правка текста резюме агентом не возвращает контакты в разговор', async () => {
+test('правка текста резюме агентом не возвращает контакты в разговор', async () => {
   const { deps, asked } = profile([{ reply: 'Записал.', actions: [action('do', 'settings', { patch: { profileText: 'Опыт: payment reconciliation, 01.2019 - 03.2021.' } })] }]);
   await agent.sendMessage(deps, null, 'Сократи резюме');
   await agent.sendMessage(deps, null, 'Что записал?');
   clean('следующая реплика', asked.at(-1) ?? '');
 });
 
-test('NFR-35: имя файла резюме в разговор не попадает — в нём часто имя человека', async () => {
+test('имя файла резюме в разговор не попадает — в нём часто имя человека', async () => {
   const { db, dir } = profile();
   const brief = await resumeUpload.receive(dir, new Uint8Array(Buffer.from(RAW, 'utf8')), 'Alex_Demin_CV.txt', db);
   const { message } = resumeUpload.confirm(db, brief.id, brief.found, 'en');

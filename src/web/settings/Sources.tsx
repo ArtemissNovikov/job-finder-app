@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { countryMismatch, filterBlocked, filterTitle, noRoleNote } from '../../shared/filters.ts';
 import type { Filter, FilterSource } from '../../shared/filters.ts';
 import type { HirifyStatus, LinkedinState, Settings, SourceInfo } from '../../shared/types.ts';
-import { BLOCK_TEXT } from '../../shared/types.ts';
+import { BLOCK_TEXT, LINKEDIN_LOGIN_HINT } from '../../shared/types.ts';
 import { api } from '../api.ts';
 import { useBack } from '../common.tsx';
 
@@ -72,6 +72,7 @@ function LinkedinSettings({ settings, linkedin, busy, act, onAgent }: { settings
         <button type="button" disabled={busy || linkedin === 'collecting' || linkedin === 'login_window'} onClick={() => act(api.linkedinLogin)}>
           Открыть окно LinkedIn
         </button>
+        <p className="muted small">Для входа {LINKEDIN_LOGIN_HINT}.</p>
         <p className="muted">Фильтры — за сутки (за неделю, если прошлый сбор был давно):</p>
         <FilterList settings={settings} source="linkedin" connected={settings.linkedinLoggedIn} busy={busy} act={act} onAgent={onAgent} />
         <label className="inline-number">

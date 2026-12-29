@@ -5,17 +5,22 @@ import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { homedir, tmpdir } from 'node:os';
 import { migrate, openDb } from '../src/server/db.ts';
+import { apply } from '../src/server/applications.ts';
 import { ingest } from '../src/server/collector.ts';
 import { initLog, log } from '../src/server/log.ts';
 import * as repo from '../src/server/repo.ts';
 import * as resume from '../src/server/resume.ts';
 import { buildApp, isLocalHost, isLocalOrigin } from '../src/server/app.ts';
 import type { SourceModule } from '../src/server/sources/types.ts';
+import type { Settings } from '../src/shared/types.ts';
+import { DEFAULT_ROLE, sanitizeRole, withRoleIds } from '../src/shared/role.ts';
+import { feedFilters } from './fake-hirify.ts';
+import { launches } from './fake-claude.ts';
 import { heard, idleWorker } from './support.ts';
 
-// 11 NFR-02: сервер отвечает только запросам к своему адресу и со своих страниц (CSRF, DNS rebinding).
+// Сервер отвечает только запросам к своему адресу и со своих страниц (CSRF, DNS rebinding).
 
-test('NFR-02: Host и Origin — только этот компьютер', () => {
+test('Host и Origin — только этот компьютер', () => {
   assert.equal(isLocalHost('127.0.0.1:47821'), true);
   assert.equal(isLocalHost('localhost:5173'), true);
   assert.equal(isLocalHost('[::1]:47821'), true);
@@ -32,7 +37,7 @@ function localApp(onShutdown: () => void = () => undefined, sources: SourceModul
   const db = openDb(':memory:');
   migrate(db);
   const dir = mkdtempSync(join(tmpdir(), 'jf-access-'));
-  // Настройка пройдена — иначе остальное приложение недоступно (22, раздел 5).
+  // Настройка пройдена — иначе остальное приложение недоступно.
   repo.updateSettings(db, { onboarding: { ...repo.getSettings(db).onboarding, done: true } });
   const app = buildApp({
     db,
@@ -54,7 +59,7 @@ function localApp(onShutdown: () => void = () => undefined, sources: SourceModul
   return { app, db, dir };
 }
 
-test('NFR-02: запрос с чужого сайта или чужого имени хоста — 403, своё — как обычно', async () => {
+test('запрос с чужого сайта или чужого имени хоста — 403, своё — как обычно', async () => {
   let shutdowns = 0;
   const { app } = localApp(() => {
     shutdowns++;
@@ -74,16 +79,24 @@ test('NFR-02: запрос с чужого сайта или чужого име
   }
 });
 
-test('CN-02, RL-02: форма настроек меняет только свои поля — роль, условия и фильтры через неё не проходят', async () => {
+test('форма настроек меняет только свои поля — роль, условия и фильтры через неё не проходят', async () => {
   const { app, db } = localApp();
   try {
     const before = repo.getSettings(db);
-    const reply = await app.inject({
-      method: 'PUT',
-      url: '/api/settings',
-      headers: { host: '127.0.0.1:47821' },
-      payload: { perWindowCap: 7, role: { name: 'чужая роль' }, conditions: { languages: ['xx'] }, filters: [{ id: 1 }], messageRules: 'чужие правила', onboarding: { done: false } },
-    });
+    // Значения годные: негодные база отбросила бы при чтении, и лишнее поле формы осталось бы незамеченным.
+    const role = { ...DEFAULT_ROLE, ...sanitizeRole({ name: 'чужая роль', roles: [{ name: 'Line cook', grades: {} }] }) };
+    const foreign: Partial<Settings> = {
+      role: { ...role, roles: withRoleIds(role.roles, []) }, conditions: { ...before.conditions, languages: ['en'], anyFormat: ['RS'] }, filters: feedFilters(7), messageRules: ['чужое правило'], resumeRules: ['чужое правило'],
+      linkedinLoggedIn: true, resumeFile: { fileName: 'cv.txt', lang: 'en', pages: null, uploadedAt: 'x' }, onboarding: { ...before.onboarding, done: false },
+    };
+    const other = localApp();
+    repo.updateSettings(other.db, foreign);
+    const stored = Object.entries(repo.getSettings(other.db)).filter(([key]) => key in foreign);
+    const own = new Map(Object.entries(before));
+    for (const [key, value] of stored) assert.notDeepEqual(value, own.get(key), `${key}: значение годное и отличается`);
+    await other.app.close();
+
+    const reply = await app.inject({ method: 'PUT', url: '/api/settings', headers: { host: '127.0.0.1:47821' }, payload: { perWindowCap: 7, ...foreign } });
     assert.equal(reply.statusCode, 200);
     assert.deepEqual(repo.getSettings(db), { ...before, perWindowCap: 7 });
   } finally {
@@ -91,7 +104,7 @@ test('CN-02, RL-02: форма настроек меняет только сво
   }
 });
 
-test('08 RV-08: строка вместо содержимого резюме не принимается, прежнее резюме остаётся', async () => {
+test('строка вместо содержимого резюме не принимается, прежнее резюме остаётся', async () => {
   const { app, db } = localApp();
   try {
     ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title: 'System Analyst', company: 'Acme', description: 'REST, SQL, BPMN.', publishedAt: null });
@@ -114,7 +127,7 @@ test('08 RV-08: строка вместо содержимого резюме н
   }
 });
 
-test('ADR 0017: вакансия с незнакомым статусом — отказ с текстом, а не сбой; остальные на месте', async () => {
+test('вакансия с незнакомым статусом — отказ с текстом, а не сбой; остальные на месте', async () => {
   const { app, db } = localApp();
   try {
     for (const n of [1, 2]) ingest(db, 'demo', { externalId: String(n), url: `https://example.com/${n}`, title: `Повар ${n}`, company: `Кафе ${n}`, description: `Кухня и смены номер ${n}.`, publishedAt: null });
@@ -128,7 +141,23 @@ test('ADR 0017: вакансия с незнакомым статусом — о
   }
 });
 
-test('ADR 0017: запрос не того вида — понятный отказ, а не сбой', async () => {
+test('открыли «Мои отклики» — отклик, на который 14 дней не отвечают, уже в «Игноре»', async () => {
+  const { app, db } = localApp();
+  try {
+    ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title: 'Повар', company: 'Кафе', description: 'Кухня и смены.', publishedAt: null });
+    const [job] = repo.claimJobs(db, 1);
+    repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+    apply(db, job.vacancyId, []);
+    const shown = async () => (await app.inject({ method: 'GET', url: '/api/applications', headers: { host: '127.0.0.1:47821' } })).json().map((row: { status: string }) => row.status);
+    assert.deepEqual(await shown(), ['applied']);
+    db.exec("UPDATE vacancies SET last_contact_at = '2026-01-01T00:00:00.000Z'; UPDATE status_events SET at = '2026-01-01T00:00:00.000Z'");
+    assert.deepEqual(await shown(), ['ignored']);
+  } finally {
+    await app.close();
+  }
+});
+
+test('запрос не того вида — понятный отказ, а не сбой', async () => {
   const { app, db } = localApp();
   try {
     ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title: 'Повар', company: 'Кафе', description: 'Кухня и смены.', publishedAt: null });
@@ -159,7 +188,7 @@ test('ADR 0017: запрос не того вида — понятный отк�
   }
 });
 
-test('08 BR-08: максимум знаков из запроса — только у поля на сайте; у письма — из настроек', async () => {
+test('максимум знаков из запроса — только у поля на сайте; у письма — из настроек', async () => {
   const { app, db, dir } = localApp();
   try {
     writeFileSync(join(dir, 'style.md'), 'Коротко.');
@@ -174,7 +203,26 @@ test('08 BR-08: максимум знаков из запроса — тольк
   }
 });
 
-test('25 UC-14: вход в LinkedIn во время настройки обычный сбор не запускает, после неё — запускает', async () => {
+test('поле на сайте без максимума знаков — отказ с причиной, Claude не запускается', async () => {
+  const { app, db, dir } = localApp();
+  try {
+    writeFileSync(join(dir, 'style.md'), 'Коротко.');
+    ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title: 'Повар', company: 'Кафе', description: 'Гриль, смены.', publishedAt: null });
+    const [job] = repo.claimJobs(db, 1);
+    repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+    const { calls } = await launches(async () => {
+      for (const maxChars of [undefined, null, 0]) {
+        const reply = await app.inject({ method: 'POST', url: `/api/vacancies/${job.vacancyId}/messages`, headers: { host: '127.0.0.1:47821' }, payload: { format: 'site', maxChars } });
+        assert.deepEqual([reply.statusCode, reply.json().error], [400, 'для поля на сайте укажите максимум символов'], String(maxChars));
+      }
+    });
+    assert.equal(calls.length, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('вход в LinkedIn во время настройки обычный сбор не запускает, после неё — запускает', async () => {
   let collected = 0;
   const linkedin: SourceModule = {
     id: 'linkedin',
@@ -200,7 +248,7 @@ test('25 UC-14: вход в LinkedIn во время настройки обыч
   }
 });
 
-test('NFR-35: PDF резюме не записался — в журнале нет ни имени из названия файла, ни папки пользователя', (t) => {
+test('PDF резюме не записался — в журнале нет ни имени из названия файла, ни папки пользователя', (t) => {
   const { dir } = localApp();
   const file = join(dir, 'app.log');
   initLog(file);
@@ -221,7 +269,7 @@ test('NFR-35: PDF резюме не записался — в журнале н�
   assert.ok(folder.length > 2 && !written.includes('Demin') && !parts.includes(folder), written);
 });
 
-test('NFR-35: имя файла резюме не попадает в журнал — ни при отказе, ни при сбое', async (t) => {
+test('имя файла резюме не попадает в журнал — ни при отказе, ни при сбое', async (t) => {
   const { app, db, dir } = localApp();
   t.after(() => app.close());
   const log = join(dir, 'app.log');

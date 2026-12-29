@@ -10,7 +10,7 @@ import { briefOf, caughtUp, meeting, peopleOf, row, tab, withList, withState } f
 
 const titles = (page: Page) => page.locator('tr.row .row-title');
 
-test('UX-20: после «Пропустить» открывается следующая непросмотренная, а не соседняя', async ({ page }) => {
+test('после «Пропустить» открывается следующая непросмотренная, а не соседняя', async ({ page }) => {
   await withList(page, [row(1), row(2), row(3), row(4, { seen: false })]);
   await page.goto('/');
   await page.locator('tr', { hasText: 'Вакансия 2' }).click();
@@ -25,7 +25,7 @@ async function stopClock(page: Page): Promise<void> {
   await page.clock.pauseAt(Date.now() + 60_000);
 }
 
-test('UX-26: второй щелчок после быстрого ответа не добавляет найденный контакт ещё раз; соседняя кнопка срабатывает сразу', async ({ page }) => {
+test('второй щелчок после быстрого ответа не добавляет найденный контакт ещё раз; соседняя кнопка срабатывает сразу', async ({ page }) => {
   await withList(page, [row(1, { status: 'applied' })]);
   await page.route('**/people', (r) => r.fulfill({ json: peopleOf() }));
   await page.route('**/apply-check', (r) => r.fulfill({ json: [] }));
@@ -42,7 +42,7 @@ test('UX-26: второй щелчок после быстрого ответа 
   expect(added).toEqual(['@demo_found', 'demo@example.com']);
 });
 
-test('UX-26: второй щелчок не решает следующее в списке — ни «Как прошло?», ни «Всё-таки проверить»', async ({ page }) => {
+test('второй щелчок не решает следующее в списке — ни «Как прошло?», ни «Всё-таки проверить»', async ({ page }) => {
   const dropped = (title: string): TitleDroppedRow => ({ sourceId: 'linkedin', externalId: title, title, company: null, url: null, decision: 'drop_grade', role: null, grade: null, decidedAt: '2026-12-01T10:00:00Z' });
   let titles = ['Первая', 'Вторая'];
   const asked: string[] = [];
@@ -94,7 +94,7 @@ async function twice(page: Page, button: Locator, between: () => Promise<unknown
   await caughtUp(page);
 }
 
-test('UX-26: «Я откликнулся» дважды — отклик записан один, на следующую вакансию второй щелчок не действует', async ({ page }) => {
+test('«Я откликнулся» дважды — отклик записан один, на следующую вакансию второй щелчок не действует', async ({ page }) => {
   await page.addInitScript(() => ['message', 'resume'].forEach((id) => localStorage.setItem(`jf.fold.${id}`, 'closed')));
   await withList(page, [row(1, { working: ['message'] }), row(2, { working: ['message'] })]);
   const applied: string[] = [];
@@ -120,7 +120,7 @@ test('UX-26: «Я откликнулся» дважды — отклик зап�
   await expect.poll(() => applied).toEqual(['1', '2']);
 });
 
-test('UX-26: с клавиатуры соседняя кнопка срабатывает сразу после первой', async ({ page }) => {
+test('с клавиатуры соседняя кнопка срабатывает сразу после первой', async ({ page }) => {
   await withList(page, [row(1, { status: 'applied' })]);
   await page.route('**/people', (r) => r.fulfill({ json: peopleOf() }));
   await page.route('**/apply-check', (r) => r.fulfill({ json: [] }));
@@ -135,7 +135,7 @@ test('UX-26: с клавиатуры соседняя кнопка срабат�
   expect(added).toEqual(['@demo_found', 'demo@example.com']);
 });
 
-test('UX-26: второй щелчок не запускает разбор ещё раз и не отменяет отменённое — отказа на экране нет', async ({ page }) => {
+test('второй щелчок не запускает разбор ещё раз и не отменяет отменённое — отказа на экране нет', async ({ page }) => {
   const asked: string[] = [];
   const once = (name: string) => (r: Route) => (asked.push(name), r.fulfill(asked.filter((x) => x === name).length > 1 ? { status: 409, json: { error: `отказ: ${name}` } } : { json: {} }));
   const { analysis: _, turns: __, durationSec: ___, myShare: ____, ...brief } = ready;
@@ -165,7 +165,7 @@ test('UX-26: второй щелчок не запускает разбор ещ
 const REFUSED = 'разбор уже идёт';
 const ready: ReviewView = { interviewId: 7, state: 'ready', message: null, fileName: 'созвон.txt', diarized: true, speakers: [{ name: 'Анна', turns: 1 }, { name: 'Борис', turns: 1 }], me: 'Анна', hasAnalysis: true, questions: 0, weak: 0, analysis: { summary: 'Итог разговора', questions: [], mismatches: [], learned: [], nextSteps: [], proposals: [] }, turns: [], durationSec: null, myShare: null };
 
-test('UX-26: разбор интервью — отказ остаётся на экране, когда разбор перечитан, до следующего действия', async ({ page }) => {
+test('разбор интервью — отказ остаётся на экране, когда разбор перечитан, до следующего действия', async ({ page }) => {
   const { analysis: _, turns: __, durationSec: ___, myShare: ____, ...brief } = ready;
   await withList(page, [row(1, { status: 'screen' })], 'inbox', { interviews: [meeting(7, '2026-12-01T10:00:00Z')] });
   await page.route('**/api/vacancies/*/reviews', (r) => r.fulfill({ json: [brief] }));
@@ -192,7 +192,7 @@ test('UX-26: разбор интервью — отказ остаётся на 
   await expect(error).toHaveCount(0);
 });
 
-test('UX-26: календарь — «Как прошло?» не записалось: ошибка переживает фоновую перезагрузку', async ({ page }) => {
+test('календарь — «Как прошло?» не записалось: ошибка переживает фоновую перезагрузку', async ({ page }) => {
   let inbox = 1;
   await withState(page, (state) => ({ counts: { ...state.counts, inbox } }));
   await page.route('**/api/interviews', (r) => r.fulfill({ json: { interviews: [], next: [], pending: [meeting(1, '2026-12-01T10:00:00Z')] } }));
@@ -209,7 +209,7 @@ test('UX-26: календарь — «Как прошло?» не записал
   await expect(error).toHaveText('диск занят');
 });
 
-test('NFR-41: вставленный транскрипт стирается только после загрузки', async ({ page }) => {
+test('вставленный транскрипт стирается только после загрузки', async ({ page }) => {
   await withList(page, [row(1, { status: 'screen' })], 'inbox', { interviews: [meeting(7, '2026-12-01T10:00:00Z')] });
   let state: 'none' | 'loaded' = 'none';
   await page.route('**/api/vacancies/*/reviews', (r) => r.fulfill({ json: [briefOf(7, { state })] }));
@@ -241,7 +241,7 @@ test('NFR-41: вставленный транскрипт стирается т�
   await expect(field).toHaveCount(0);
 });
 
-test('NFR-41, UX-27: новое интервью записано, а транскрипт — нет: он загружается ещё раз без вставки; разборы не ответили — «транскрипта нет» не пишется', async ({ page }) => {
+test('новое интервью записано, а транскрипт — нет: он загружается ещё раз без вставки; разборы не ответили — «транскрипта нет» не пишется', async ({ page }) => {
   const interviews = [meeting(7, '2026-12-01T10:00:00Z')];
   await withList(page, [row(1, { status: 'screen' })], 'inbox', { interviews });
   await page.route('**/api/vacancies/*/reviews', (r) => (interviews.length > 1 ? r.fulfill({ status: 409, json: { error: 'база занята' } }) : r.fulfill({ json: [briefOf(7)] })));
@@ -310,7 +310,7 @@ async function unsentCard(page: Page) {
   return { sent, add, open, section, again: section.getByRole('button', { name: 'Загрузить ещё раз' }), work: (now = true) => (works = now) };
 }
 
-test('NFR-41: незагруженный транскрипт — у своего интервью: второе интервью, чужой разбор, другая вакансия и обновление страницы его не стирают', async ({ page }) => {
+test('незагруженный транскрипт — у своего интервью: второе интервью, чужой разбор, другая вакансия и обновление страницы его не стирают', async ({ page }) => {
   const { sent, add, open, section, again, work } = await unsentCard(page);
   await add('ПЕРВЫЙ');
   await expect(section).toContainText('транскрипт не загружен: диск занят');
@@ -342,7 +342,7 @@ test('NFR-41: незагруженный транскрипт — у своег�
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('transcript')))).toEqual([]);
 });
 
-test('NFR-41: у интервью загрузили другой транскрипт — прежний незагруженный не предлагается и новый не затирает', async ({ page }) => {
+test('у интервью загрузили другой транскрипт — прежний незагруженный не предлагается и новый не затирает', async ({ page }) => {
   const { sent, add, section, again, work } = await unsentCard(page);
   await add('СТАРЫЙ');
   await expect(again).toBeVisible();
@@ -357,7 +357,7 @@ test('NFR-41: у интервью загрузили другой транскр
   expect(sent).toEqual(['8: СТАРЫЙ', '8: НОВЫЙ']);
 });
 
-test('NFR-41: транскрипт у интервью уже есть — незагруженный убирается, в браузере его тоже нет', async ({ page }) => {
+test('транскрипт у интервью уже есть — незагруженный убирается, в браузере его тоже нет', async ({ page }) => {
   const { add, again, open } = await unsentCard(page);
   await add('СТАРЫЙ');
   await expect(again).toBeVisible();
@@ -369,7 +369,7 @@ test('NFR-41: транскрипт у интервью уже есть — не�
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('transcript')))).toEqual([]);
 });
 
-test('BR-06: отказ обоих видов — в «По условию»; «Отметить все просмотренными» есть только у этой группы', async ({ page }) => {
+test('отказ обоих видов — в «По условию»; «Отметить все просмотренными» есть только у этой группы', async ({ page }) => {
   const no = (assessment: Reason['assessment']): Reason => ({ level: 'refusal', requirement: String(assessment), quote: '', assessment });
   const refused = (id: number, reasons: Reason[]): VacancyRow => row(id, { status: 'rejected', verdict: 'no', seen: false, reasons });
   await withList(page, [refused(1, [no('far'), no('condition')]), refused(2, [no('far')])], 'rejected');
@@ -379,7 +379,7 @@ test('BR-06: отказ обоих видов — в «По условию»; «
   await expect(page.getByRole('button', { name: /Отметить все просмотренными/ })).toHaveText(['Отметить все просмотренными (1)']);
 });
 
-test('CR-06, UX-20: «пора написать ещё раз» — от семи дней; статус сортируется по воронке', async ({ page }) => {
+test('«пора написать ещё раз» — от семи дней; статус сортируется по воронке', async ({ page }) => {
   const application = (id: number, status: VacancyStatus, daysWithoutReply: number | null): ApplicationRow => ({ ...row(id, { status, title: `${status} ${daysWithoutReply}` }), updatedAt: '2027-01-01T00:00:00Z', contacts: [], daysWithoutReply });
   const rows = [application(1, 'declined', null), application(2, 'applied', 6), application(3, 'offer', null), application(4, 'applied', 7), application(5, 'tech', null)];
   await page.route('**/api/applications?*', (r) => r.fulfill({ json: rows }));
@@ -392,7 +392,7 @@ test('CR-06, UX-20: «пора написать ещё раз» — от сем�
   await expect(titles(page)).toHaveText(['offer null', 'tech null', 'applied 6', 'applied 7', 'declined null']);
 });
 
-test('IV-04, IV-08, IV-09: окна — рабочие часы минус интервью, только будущее; текст — в поясе получателя; кнопки календаря, пока события нет', async ({ page }) => {
+test('окна — рабочие часы минус интервью, только будущее; текст — в поясе получателя; кнопки календаря, пока события нет', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2027-01-04T11:00:00Z'));
   const at = (hour: number) => `2027-01-04T${hour}:00:00.000Z`;
   const list = [meeting(1, at(12), { inCalendar: true }), meeting(2, at(12), { durationMin: 30, inCalendar: true }), meeting(3, at(15), { durationMin: 90 })];
@@ -406,7 +406,7 @@ test('IV-04, IV-08, IV-09: окна — рабочие часы минус ин�
   await expect(page.getByText('В Google')).toHaveCount(1);
 });
 
-test('IV-08: интервью не загрузились — свободные окна не предлагаются: занятое время выглядело бы свободным', async ({ page }) => {
+test('интервью не загрузились — свободные окна не предлагаются: занятое время выглядело бы свободным', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2027-01-04T11:00:00Z'));
   await withState(page, () => ({ settings: { timeZone: 'UTC', workHours: { days: [1], from: 10, to: 18 } } }));
   const list = [meeting(1, '2027-01-04T12:00:00.000Z')];
@@ -436,7 +436,7 @@ async function liveCalendar(page: Page) {
   return { reread, free: page.locator('.free'), text: page.locator('.slots-text'), failed: page.locator('.load-failed') };
 }
 
-test('IV-08: ответа ещё нет или календарь не перечитался — окон нет; прежние интервью под сообщением остаются', async ({ page }) => {
+test('ответа ещё нет или календарь не перечитался — окон нет; прежние интервью под сообщением остаются', async ({ page }) => {
   const { reread, free, failed } = await liveCalendar(page);
   const answer = await held(page, '**/api/interviews', 'GET');
   await page.goto('/');
@@ -453,7 +453,7 @@ test('IV-08: ответа ещё нет или календарь не пере�
   await expect(free).toHaveCount(0);
 });
 
-test('IV-08, IV-09: текст для HR — отмеченные окна минус нынешние интервью; календарь не загрузился — текста нет, вернулся — отметки на месте', async ({ page }) => {
+test('текст для HR — отмеченные окна минус нынешние интервью; календарь не загрузился — текста нет, вернулся — отметки на месте', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => undefined } }));
   const { reread, free, text, failed } = await liveCalendar(page);
   await page.goto('/');
@@ -489,7 +489,7 @@ test('IV-08, IV-09: текст для HR — отмеченные окна ми�
 
 const NO_FACTS: VacancyFacts = { language: null, roleType: null, grade: null, teamLeadRequired: null, workFormat: null, country: null, remoteRestriction: null, relocation: null, salary: null, publisher: null, agencyClient: null, contact: null };
 
-test('08 TP-3: в вакансии указан Telegram — сразу открыт Telegram, иначе письмо', async ({ page }) => {
+test('в вакансии указан Telegram — сразу открыт Telegram, иначе письмо', async ({ page }) => {
   for (const [contact, format] of [['@acme_hr', 'Telegram'], ['linkedin.com/in/acme-hr', 'Письмо']] as const) {
     await withList(page, [row(1)], 'inbox', { details: { summary: null, mapProposals: [], model: null, effort: null, durationMs: null, facts: { ...NO_FACTS, contact } } });
     await page.goto('/');
@@ -500,7 +500,7 @@ test('08 TP-3: в вакансии указан Telegram — сразу откр
   }
 });
 
-test('05 DS-10: сворачиваются только выключенные поиски без роли; включённый без роли на виду', async ({ page }) => {
+test('сворачиваются только выключенные поиски без роли; включённый без роли на виду', async ({ page }) => {
   const filter = (id: string, enabled: boolean): Filter => ({ id, source: 'linkedin', roleIds: [], keywords: `поиск-${id}`, place: { kind: 'anywhere' }, remote: true, approved: true, enabled, reset: null, countryFlagged: false, level: null, geoId: null, feed: null });
   await withState(page, () => ({ settings: { enabledSources: ['linkedin'], linkedinLoggedIn: true, filters: [filter('on', true), filter('off', false)] } }));
   await page.route('**/api/sources', (r) => r.fulfill({ json: [{ id: 'linkedin', name: 'LinkedIn', enabled: true }] }));
@@ -511,7 +511,7 @@ test('05 DS-10: сворачиваются только выключенные �
   await expect(page.getByText('поиск-off')).toBeHidden();
 });
 
-test('UX-25: добавить название к роли предлагается только после «не моя роль»', async ({ page }) => {
+test('добавить название к роли предлагается только после «не моя роль»', async ({ page }) => {
   const dropped = (decision: TitleDroppedRow['decision']): TitleDroppedRow => ({ sourceId: 'linkedin', externalId: decision, title: decision, company: null, url: null, decision, role: null, grade: null, decidedAt: '2026-12-01T10:00:00Z' });
   await page.route('**/api/title-dropped', (r) => r.fulfill({ json: [dropped('drop_role'), dropped('drop_grade')] }));
   await page.route('**/api/title-dropped/restore', (r) => r.fulfill({ json: { ok: true } }));
@@ -525,7 +525,7 @@ test('UX-25: добавить название к роли предлагает�
   await expect(page.locator('.title-suggest')).toHaveCount(0);
 });
 
-test('08: «Выключить» — с вопросом, в нём число анализируемых вакансий и что прервётся; «Нет» ничего не выключает', async ({ page }) => {
+test('«Выключить» — с вопросом, в нём число анализируемых вакансий и что прервётся; «Нет» ничего не выключает', async ({ page }) => {
   let now: AppState['tasks']['now'] = [];
   await withState(page, (state) => ({ queue: { ...state.queue, running: 3 }, tasks: { ...state.tasks, now } }));
   const asked: string[] = [];
@@ -554,13 +554,13 @@ const docOf = (places: number, bullets: number): ResumeDoc => ({
 async function resumeOf(page: Page, change: Partial<ResumeView>): Promise<ResumeView> {
   const look: Pick<ResumeView, 'header' | 'lang' | 'style'> = await (await page.request.get('/api/resume-preview')).json();
   return {
-    header: look.header, lang: look.lang, style: look.style, status: 'ready', missing: [], summaryMaxChars: 600, error: null, history: { index: 2, total: 2, canUndo: true, canRedo: false },
+    header: look.header, lang: look.lang, style: look.style, status: 'ready', missing: [], summaryMaxChars: 600, summaryFacts: { years: null, numbers: [] }, error: null, history: { index: 2, total: 2, canUndo: true, canRedo: false },
     draft: { id: 1, doc: docOf(1, 1), edited: false, stale: false, createdAt: '2026-12-01T10:00:00.000Z' }, ...change,
   };
 }
 
 for (const [layout, pages, least] of [['page', 1, 8], ['flow', 2, 24]] as const) {
-  test(`08 RV-05: печатная страница, «${layout}» — пункты убираются, пока опыт не поместится на ${pages} стр., и не дальше`, async ({ page }) => {
+  test(`печатная страница, «${layout}» — пункты убираются, пока опыт не поместится на ${pages} стр., и не дальше`, async ({ page }) => {
     const view = await resumeOf(page, { draft: { id: 1, doc: docOf(5, 12), edited: false, stale: false, createdAt: '2026-12-01T10:00:00.000Z' } });
     await page.route('**/api/vacancies/*/resume', (r) => r.fulfill({ json: { ...view, style: { ...view.style, layout } } }));
     await page.goto('/?print=resume&vacancy=1&fit=1');
@@ -575,7 +575,7 @@ for (const [layout, pages, least] of [['page', 1, 8], ['flow', 2, 24]] as const)
   });
 }
 
-test('RV-01, RV-12: сборка стартует сама, только когда резюме ещё нет', async ({ page }) => {
+test('сборка стартует сама, только когда резюме ещё нет', async ({ page }) => {
   await withList(page, [row(1)]);
   let built = 0;
   for (const [status, times] of [['ready', 0], ['error', 0], ['missing', 0], ['building', 0], ['none', 1]] as const) {
@@ -597,7 +597,19 @@ test('RV-01, RV-12: сборка стартует сама, только ког�
   }
 });
 
-test('RV-09: к другой версии резюме с несохранённой правкой — только с вопросом', async ({ page }) => {
+test('резюме: неудачная пересборка, чужие цифры в сводке, пункт, которого нет, и «не помещается» — видны рядом с резюме', async ({ page }) => {
+  await withList(page, [row(1)]);
+  const doc: ResumeDoc = { ...docOf(5, 12), summary: 'Аналитик, 20+ лет в платежах, сократил сроки на 40%', coverage: [{ requirement: 'Kafka', covered: null }] };
+  const view = await resumeOf(page, { error: 'лимит Claude', summaryFacts: { years: 6, numbers: [3] }, draft: { id: 1, doc, edited: false, stale: false, createdAt: '2026-12-01T10:00:00.000Z' } });
+  await page.route('**/api/vacancies/*/resume', (r) => r.fulfill({ json: view }));
+  await page.goto('/');
+  await page.locator('tr', { hasText: 'Вакансия 1' }).click();
+  await page.locator('.card-actions').getByRole('button', { name: 'Откликаться' }).click();
+  const side = page.locator('.resume-side');
+  for (const text of ['Пересобрать не удалось: лимит Claude. Здесь прежнее резюме.', 'полных лет: 6', '20+ лет', 'чисел нет в ваших историях: 40', 'Нет пункта под: Kafka', 'Не помещается на страницу']) await expect(side).toContainText(text);
+});
+
+test('к другой версии резюме с несохранённой правкой — только с вопросом', async ({ page }) => {
   await withList(page, [row(1)]);
   const view = await resumeOf(page, {});
   let steps = 0;
@@ -608,7 +620,6 @@ test('RV-09: к другой версии резюме с несохранённ
   await page.locator('.card-actions').getByRole('button', { name: 'Откликаться' }).click();
   const edit = page.locator('aside.card').getByRole('button', { name: 'Править', exact: true });
   await expect(page.locator('.panel.apply')).toBeVisible();
-  if (!(await edit.isVisible())) await page.locator('aside.card').getByText('Резюме', { exact: true }).first().click();
   await edit.click();
   const dialog = page.getByRole('dialog', { name: 'Правка резюме' });
   await dialog.getByText('Аналитик платежей').fill('Моя сводка');

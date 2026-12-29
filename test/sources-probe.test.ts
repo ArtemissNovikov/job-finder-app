@@ -10,9 +10,9 @@ import type { SourceModule } from '../src/server/sources/types.ts';
 import type { AppState, SourceProbe } from '../src/shared/types.ts';
 import { idleWorker } from './support.ts';
 
-// 05 DS-05: проверка доступа к источнику — при старте приложения и по запросу (щелчок на жёлтом источнике).
+// Проверка доступа к источнику — при старте приложения и по запросу (щелчок на жёлтом источнике).
 
-test('05 DS-05: доступ проверяется при старте и по запросу; у источника без проверки — 404', async () => {
+test('доступ проверяется при старте и по запросу; у источника без проверки — 404', async () => {
   const db = openDb(':memory:');
   migrate(db);
   repo.updateSettings(db, { enabledSources: ['hirify', 'linkedin'] });

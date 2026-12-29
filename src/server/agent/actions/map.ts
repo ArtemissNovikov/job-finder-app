@@ -60,7 +60,7 @@ function mapInput(db: Db, params: Params): { entry: MapEntryInput; replaces: str
   if (!subject) throw new ActionFailure('у записи карты нет названия');
   if (!kind) throw new ActionFailure(`неизвестный тип записи карты: ${String(params.kind)}`);
   if (!level) throw new ActionFailure(`неизвестный уровень: ${String(params.level)}`);
-  if (levelFor(kind, level) !== level) throw new ActionFailure('домен не бывает «далеко» (06 MR-11) — «близко» с оговоркой');
+  if (levelFor(kind, level) !== level) throw new ActionFailure('домен не бывает «далеко» — «близко» с оговоркой');
   const replaces = optStr(params.replaces);
   const old = findMapEntry(db, replaces ?? subject);
   if (replaces && !old) throw new ActionFailure(`в карте нет записи «${replaces}»`);
@@ -117,7 +117,7 @@ const filledEntry = (db: Db) => (value: unknown): MapEntryInput | null => {
 };
 
 export const mapFill = defineAction({
-  help: '- map_fill {"entries": [{"subject": "что умеет", "section": "Общее" | "Навыки" | "Инструменты" | "Домены", "evidence": "где и сколько — из резюме"}]} — записи карты уровня «есть» из резюме, все одним действием. В «Общее» — стаж в роли (по датам мест работы), образование, уровень английского, если они есть в резюме. Запись, которая есть только в списке навыков, без места и срока, — evidence: "только в списке навыков".',
+  help: '- map_fill {"entries": [{"subject": "что умеет", "section": "Общее" | "Навыки" | "Инструменты" | "Домены", "evidence": "где и сколько — из резюме"}]} — записи карты уровня «есть» из резюме, все одним действием. В «Общее» — стаж в роли (по датам мест работы), образование, уровень английского, если они есть в резюме. Запись, которая есть только в списке навыков, без места и срока, — evidence: "только в списке навыков". Меняет запись, которая уже есть, — приложение само сделает из него предложение и дождётся «Да»: так и скажи.',
   mode: 'setup',
   parse({ db }, params) {
     const entries = readable(params.entries, filledEntry(db));
@@ -132,6 +132,11 @@ export const mapFill = defineAction({
         return `${e.subject}: ${old ? `${entryText(old)} → ` : ''}${entryText(e)}`;
       }),
     ].join('\n'),
+  asks: ({ db }, entries) =>
+    entries.some((e) => {
+      const old = findMapEntry(db, e.subject);
+      return old !== null && entryText(old) !== entryText(e);
+    }),
   apply({ db }, entries) {
     for (const entry of entries) upsertMapEntry(db, entry);
     return { mapSubjects: entries.map((e) => e.subject), file: 'map' };

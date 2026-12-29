@@ -73,7 +73,7 @@ export function filtersContext(settings: Settings, connected: Record<'linkedin' 
 export function filterPlacesContext(): string {
   const countries = COUNTRIES.filter((c) => linkedinGeoId({ kind: 'country', code: c.code })).map((c) => c.ru);
   return [
-    `LinkedIn — регионы одним фильтром: ${LINKEDIN_REGIONS.map((key) => regionName(key)).join(', ')}; без привязки к стране (Worldwide).`,
+    `LinkedIn — регионы одним фильтром: ${LINKEDIN_REGIONS.map((key) => regionName(key)).join(', ')}. По всему миру LinkedIn не ищет.`,
     `LinkedIn — страны, для которых номер места уже собран: ${countries.join(', ')}. Для остальных фильтр создастся, но проверить и собирать по нему пока нельзя.`,
     'hirify — страны и регионы: по справочнику <hirify_filter_guide>.',
   ].join('\n');

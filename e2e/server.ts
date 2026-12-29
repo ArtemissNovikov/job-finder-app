@@ -1,4 +1,4 @@
-// Сервер для сквозных тестов (14 «Тестирование»): временная папка данных, несколько разобранных вакансий,
+// Сервер для сквозных тестов: временная папка данных, несколько разобранных вакансий,
 // подставной Claude. Рабочая база соискателя не трогается.
 import { cpSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import { E2E_PORT, VACANCIES } from './data.ts';
 
 
 const dataDir = freshDataDir('e2e', E2E_PORT);
-// Карта и истории — демо-профиль макета (вымышленный); условия, роль, шапка и источники не заданы — профиль настроен не полностью (08 TP-0).
+// Карта и истории — демо-профиль макета (вымышленный); условия, роль, шапка и источники не заданы — профиль настроен не полностью.
 mkdirSync(join(dataDir, 'profile'));
 for (const name of ['proximity-map.md', 'stories.md']) cpSync(join(import.meta.dirname, '..', 'prototype', 'profile', name), join(dataDir, 'profile', name));
 const db = openDb(join(dataDir, 'jobfinder.db'));

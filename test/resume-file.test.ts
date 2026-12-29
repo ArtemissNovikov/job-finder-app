@@ -1,4 +1,4 @@
-// Резюме файлом при первичной настройке (08 ON-04, NFR-35): текст без модели, контакты регулярными выражениями,
+// Резюме файлом при первичной настройке: текст без модели, контакты регулярными выражениями,
 // подтверждённое — в шапку и вырезается из текста для агента. Данные — вымышленные.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -72,7 +72,7 @@ function docxOf(paragraphs: string[]): Uint8Array {
   return new Uint8Array(Buffer.concat([local, name, data, central, name, end]));
 }
 
-test('ON-04: контакты находятся без модели — почта, телефон, LinkedIn, Telegram, имя; годы работы — не телефон', () => {
+test('контакты находятся без модели — почта, телефон, LinkedIn, Telegram, имя; годы работы — не телефон', () => {
   assert.deepEqual(findContacts(RESUME), {
     name: 'Alex Demin',
     email: 'alex.demo@example.com',
@@ -97,7 +97,7 @@ test('ON-04: контакты находятся без модели — поч�
   assert.equal(resumeLang(RESUME), 'en');
 });
 
-test('ON-04, NFR-35: подтверждённые контакты вырезаются из текста; строки из одних подписей убираются', () => {
+test('подтверждённые контакты вырезаются из текста; строки из одних подписей убираются', () => {
   const found = findContacts(RESUME);
   const text = stripContacts(RESUME, [found]);
   for (const value of Object.values(found)) assert.ok(!text.includes(value), `в тексте нет «${value}»`);
@@ -106,7 +106,7 @@ test('ON-04, NFR-35: подтверждённые контакты выреза�
   assert.match(text, /Designed payment reconciliation/);
 });
 
-test('ON-04: текст из PDF, DOCX и текстового файла в любой кодировке', async () => {
+test('текст из PDF, DOCX и текстового файла в любой кодировке', async () => {
   const pdf = await extractResume(pdfOf(['Alex Demin', 'alex.demo@example.com', 'Business Analyst']), 'cv.pdf');
   assert.equal(pdf.kind, 'pdf');
   assert.equal(pdf.pages, 1);
@@ -125,14 +125,14 @@ test('ON-04: текст из PDF, DOCX и текстового файла в л�
   assert.equal(decodeText(new Uint8Array(Buffer.from('﻿Alex', 'utf8'))), 'Alex');
 });
 
-test('ON-04: загрузка → проверка контактов → шапка резюме и реплика агенту без контактов; файл — в папке профиля', async () => {
+test('загрузка → проверка контактов → шапка резюме и реплика агенту без контактов; файл — в папке профиля', async () => {
   const db = openDb(':memory:');
   migrate(db);
   const dir = mkdtempSync(join(tmpdir(), 'jf-upload-'));
   const brief = await resumeUpload.receive(dir, new Uint8Array(Buffer.from(RESUME, 'utf8')), 'cv.txt');
   assert.equal(brief.lang, 'en');
   assert.equal(brief.found.email, 'alex.demo@example.com');
-  assert.ok(!existsSync(join(dir, 'resume-source.txt')), 'до подтверждения файл в папку профиля не ложится (25 UC-06 AF-1)');
+  assert.ok(!existsSync(join(dir, 'resume-source.txt')), 'до подтверждения файл в папку профиля не ложится');
   assert.equal(brief.pages, null);
   assert.deepEqual(brief.kept, { en: {}, ru: {} });
 
@@ -151,7 +151,7 @@ test('ON-04: загрузка → проверка контактов → шап
   assert.throws(() => resumeUpload.confirm(db, 'нет-такой', brief.found, 'en'), /устарела/);
 });
 
-test('25 FL-06: период работы и круглое число — не телефон', () => {
+test('период работы и круглое число — не телефон', () => {
   for (const line of ['01.2019 - 03.2021 Lumen Pay', '2019-01 - 2021-03 Lumen Pay', '01/2019 - 03/2021 Lumen Pay', 'Processed 1 500 000 000 payments']) assert.equal(findContacts(line).phone, '', line);
   for (const phone of ['8 (900) 123-45-67', '+374 55 000 000', '+1 500 000 0000', '374 55 012 345']) assert.equal(findContacts(`тел. ${phone}`).phone, phone);
   assert.equal(findContacts('01.2019 - 03.2021 Lumen Pay\n+374 55 000 000').phone, '+374 55 000 000', 'телефон ниже периода находится');
@@ -160,7 +160,7 @@ test('25 FL-06: период работы и круглое число — не 
   }
 });
 
-test('NFR-35: контакт вырезается и там, где его написание неудобно; опыт рядом остаётся целым', () => {
+test('контакт вырезается и там, где его написание неудобно; опыт рядом остаётся целым', () => {
   const known = [{ name: 'Li An', email: 'li.an@example.com', linkedin: 'linkedin.com/in/demo-alex', telegram: '@demo_alex' }];
   const left = (text: string) => withoutContacts(text, known).text;
   for (const contact of [
@@ -181,13 +181,13 @@ test('NFR-35: контакт вырезается и там, где его на�
   assert.equal(left('habr.com/users/demo-alex'), 'habr.com/users/', 'тот же ник на другом сайте');
 });
 
-test('NFR-35: чистка длинного текста не зависает', () => {
+test('чистка длинного текста не зависает', () => {
   const started = performance.now();
   for (const text of ['1' + ' '.repeat(39_998) + '2', 'linkedin' + ' '.repeat(39_990), '5 ' + '2019-01-2020 '.repeat(3000) + '7', '7'.repeat(10_000), '12 34\n'.repeat(6600)]) withoutContacts(text, []);
   assert.ok(performance.now() - started < 2000);
 });
 
-test('25 FL-06: контакт вырезается по сути, а не по написанию — ник, цифры телефона, регистр', () => {
+test('контакт вырезается по сути, а не по написанию — ник, цифры телефона, регистр', () => {
   const text = [
     'ALEX DEMIN', 'Mail: Alex.Demo@Example.com', 'Tel: +374 (55) 000-000, моб. 37455000000',
     'https://www.linkedin.com/in/demo-alex/?utm=1 · /in/demo-alex', 'Telegram: https://t.me/Demo_Alex, @demo_alex, demo_alex',
@@ -202,7 +202,7 @@ test('25 FL-06: контакт вырезается по сути, а не по 
   assert.doesNotMatch(stripContacts('tg: t.me/demo_alex\nli: linkedin.com/in/demo-alex', [{ telegram: 'demo_alex', linkedin: 'demo-alex' }]), /demo/);
 });
 
-test('25 UC-06: замена резюме — вписанное руками остаётся, из текста уходят оба значения; до кнопки действует прежнее', async () => {
+test('замена резюме — вписанное руками остаётся, из текста уходят оба значения; до кнопки действует прежнее', async () => {
   const db = openDb(':memory:');
   migrate(db);
   const dir = mkdtempSync(join(tmpdir(), 'jf-replace-'));
@@ -228,7 +228,7 @@ test('25 UC-06: замена резюме — вписанное руками о
   assert.doesNotMatch(s.profileText, /alex_second|my_own_nick/, 'из текста вырезаны и выбранный контакт, и найденный в файле');
 });
 
-test('25 UC-05, UC-06: стёртое в форме стирается в шапке; чего нет в новом файле — форма показывает прежнее', async () => {
+test('стёртое в форме стирается в шапке; чего нет в новом файле — форма показывает прежнее', async () => {
   const db = openDb(':memory:');
   migrate(db);
   const dir = mkdtempSync(join(tmpdir(), 'jf-erase-'));
@@ -250,7 +250,7 @@ test('25 UC-05, UC-06: стёртое в форме стирается в шап
   assert.doesNotMatch(repo.getSettings(db).profileText, /374|demo_alex/, 'стёртый контакт в текст не вернулся');
 });
 
-test('25 ER-RES-01, ER-RES-06: файл не принят — причина одна из трёх; мало текста на страницу — предупреждение', async () => {
+test('файл не принят — причина одна из трёх; мало текста на страницу — предупреждение', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jf-refuse-'));
   await assert.rejects(resumeUpload.receive(dir, new Uint8Array(Buffer.from('%PDF-1.4 мусор', 'latin1')), 'cv.pdf'), /повреждён или защищён паролем/);
   await assert.rejects(resumeUpload.receive(dir, new Uint8Array(Array.from({ length: 400 }, (_, i) => (i * 7) % 9)), 'cv.bin'), /не PDF, не DOCX и не текстовый/);

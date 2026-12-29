@@ -9,7 +9,7 @@ import type { TitleScreen } from '../src/server/analysis/title-screen.ts';
 import { runCheck } from '../src/server/collector.ts';
 import { migrate, openDb } from '../src/server/db.ts';
 import * as repo from '../src/server/repo.ts';
-import { readCardsInPage, readJobInPage } from '../src/server/sources/linkedin-page.ts';
+import { readCardsInPage, readJobInPage, readPlaceInPage } from '../src/server/sources/linkedin-page.ts';
 import type { JobCard } from '../src/server/sources/linkedin-page.ts';
 import type { FilterPreview } from '../src/server/sources/types.ts';
 import type { LinkedinFilter } from '../src/shared/filters.ts';
@@ -36,6 +36,8 @@ export const filter = (id: string, more: Partial<LinkedinFilter> = {}): Linkedin
 export interface Site {
   /** Карточки страницы выдачи, первая страница — 0. */
   search: (query: { keywords: string; tpr: string; page: number }) => JobCard[];
+  /** Место, в котором LinkedIn ищет на самом деле; не задано — надписи на странице нет. */
+  place?: (keywords: string) => string | null;
   /** Куда LinkedIn увёл с открытой страницы; исключение — страница не открылась. */
   redirect?: (url: string) => string | null;
   /** Страница вакансии открылась, а текста на ней нет. */
@@ -62,6 +64,7 @@ export function world(t: TestContext, site: Site, settings: Partial<Settings> = 
     async evaluate(read: unknown) {
       const url = new URL(now);
       if (read === readCardsInPage) return site.search({ keywords: url.searchParams.get('keywords') ?? '', tpr: url.searchParams.get('f_TPR') ?? '', page: Number(url.searchParams.get('start') ?? 0) / 25 });
+      if (read === readPlaceInPage) return site.place?.(url.searchParams.get('keywords') ?? '') ?? null;
       const text = site.noText?.(url.pathname.split('/')[3]) ? '' : `${'We are looking for a Business Analyst who knows BPMN and SQL. '.repeat(6)}${url.pathname}`;
       if (read === readJobInPage) return { description: text, header: ['Belgrade · 3 hours ago · 10 applicants'] };
       return undefined;

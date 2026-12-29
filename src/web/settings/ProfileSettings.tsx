@@ -80,7 +80,7 @@ export function ProfileSettings({ settings, onChanged, ask }: { settings: Settin
           <span className="muted">
             {settings.resumeRules.length
               ? `${settings.resumeRules.length} ${plural(settings.resumeRules.length, 'правило', 'правила', 'правил')}`
-              : 'нет — по правилам по умолчанию (19)'}{' '}
+              : 'нет — по правилам по умолчанию'}{' '}
             · сводка до {settings.resumeSummaryMaxChars} символов
           </span>
         </div>

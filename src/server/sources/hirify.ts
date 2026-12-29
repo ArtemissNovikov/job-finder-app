@@ -73,7 +73,9 @@ export async function hirifyGet(access: HirifyAccess, path: string, query: Recor
   return ask(access, url, { method: 'GET' });
 }
 
-const hirifyPost = (access: HirifyAccess, path: string, body?: unknown): Promise<Answer> =>
+export type HirifyWrite = '/api/agent/setup/saved-search' | `/api/agent/vacancies/${string}/reveal`;
+
+const hirifyPost = (access: HirifyAccess, path: HirifyWrite, body?: unknown): Promise<Answer> =>
   ask(access, new URL(path, BASE_URL), { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 
 export async function checkKey(key: string): Promise<void> {

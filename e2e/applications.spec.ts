@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import type { VacancyCard } from '../src/shared/types.ts';
-import { ALPHA, BETA, card, idOf, open, toast } from './page.ts';
+import { ALPHA, BETA, action, card, held, idOf, open, toast } from './page.ts';
 
 const GAMMA = 'Аналитик (Логистика)';
 const DELTA = 'Аналитик данных (Ритейл)';
@@ -16,7 +16,7 @@ async function applied(page: Page, title: string, contact: string): Promise<numb
 }
 const yours = (page: Page) => card(page).locator('.panel', { has: page.getByRole('heading', { name: 'Ваш отклик' }) });
 
-test('ST-02: смена статуса отменяется — в карточке, в таблице и у нового контакта', async ({ page }) => {
+test('смена статуса отменяется — в карточке, в таблице и у нового контакта', async ({ page }) => {
   const id = await applied(page, ALPHA, '@first_recruiter');
   const status = async () => (await now(page, id)).row.status;
   await page.locator('tr', { hasText: ALPHA }).getByRole('combobox').selectOption('reply');
@@ -40,7 +40,28 @@ test('ST-02: смена статуса отменяется — в карточ�
   expect((await now(page, id)).contacts.map((c) => c.value)).toEqual(['@first_recruiter']);
 });
 
-test('CR-04: контакт уже есть в другом отклике — «Ваш отклик» предупреждает до записи', async ({ page }) => {
+test('в компанию уже откликались — форма отклика говорит об этом сразу и после проверки контакта', async ({ page }) => {
+  const EPSILON = 'Системный аналитик (Страхование)';
+  const text = `В Эпсилон уже есть ваш отклик от 01.12: «${ALPHA}».`;
+  const warnings: VacancyCard['warnings'] = [{ kind: 'company', text }];
+  await page.route(/\/api\/vacancies\/\d+$/, async (route) => {
+    const response = await route.fetch();
+    const body: VacancyCard = await response.json();
+    await route.fulfill({ response, json: { ...body, warnings } });
+  });
+  const release = await held(page, '**/apply-check', 'POST', (route) => route.fulfill({ json: warnings }));
+  await page.goto('/');
+  await open(page, EPSILON);
+  await action(page, 'Откликаться').click();
+  const form = card(page).locator('.panel.apply');
+  await expect(form).toContainText(text);
+  const checked = page.waitForResponse((r) => r.url().endsWith('/apply-check'));
+  release();
+  await checked;
+  await expect(form).toContainText(text);
+});
+
+test('контакт уже есть в другом отклике — «Ваш отклик» предупреждает до записи', async ({ page }) => {
   await applied(page, BETA, '@same_recruiter');
   await applied(page, GAMMA, '@other_recruiter');
   await open(page, GAMMA);
@@ -70,7 +91,7 @@ test('CR-04: контакт уже есть в другом отклике — �
   await expect(yours(page)).not.toContainText('уже есть в отклике');
 });
 
-test('CR-03: поиск находит завершённый отклик с вкладки «Активные» и говорит, что ищет везде', async ({ page }) => {
+test('поиск находит завершённый отклик с вкладки «Активные» и говорит, что ищет везде', async ({ page }) => {
   const id = await applied(page, DELTA, '@delta_recruiter');
   await page.request.put(`/api/vacancies/${id}/status`, { data: { status: 'declined' } });
   await page.reload();
@@ -81,7 +102,7 @@ test('CR-03: поиск находит завершённый отклик с в
   await expect(page.locator('.segmented button.active')).toHaveCount(0);
 });
 
-test('ST-04: изменились роль или условия — карточка говорит, что вердикт мог устареть, и предлагает перепроверить', async ({ page }) => {
+test('изменились роль или условия — карточка говорит, что вердикт мог устареть, и предлагает перепроверить', async ({ page }) => {
   const EPSILON = 'Системный аналитик (Страхование)';
   let stale: VacancyCard['stale'] = ['terms'];
   await page.route('**/api/vacancies/*', async (route) => {
@@ -101,4 +122,26 @@ test('ST-04: изменились роль или условия — карто�
   await card(page).getByRole('button', { name: 'Перепроверить' }).click();
   await expect(card(page).locator('.banner')).toHaveCount(0);
   expect(asked).toEqual({ vacancyIds: [await idOf(page, EPSILON)] });
+});
+
+test('анализ не прошёл — карточка говорит, что оценки нет, и предлагает перепроверить', async ({ page }) => {
+  const ZETA = 'Бизнес-аналитик (Телеком)';
+  let rechecking = false;
+  await page.route('**/api/vacancies/*', async (route) => {
+    const response = await route.fetch();
+    const body: VacancyCard = await response.json();
+    await route.fulfill({ response, json: { ...body, rechecking, row: { ...body.row, verdict: null, analysisError: 'ответ не по схеме' } } });
+  });
+  let asked: unknown = null;
+  await page.route('**/api/recheck', (route) => {
+    asked = route.request().postDataJSON();
+    rechecking = true;
+    return route.fulfill({ json: { queued: 1 } });
+  });
+  await page.goto('/');
+  await open(page, ZETA);
+  await expect(card(page).locator('.banner')).toContainText('Оценки нет: анализ не прошёл');
+  await card(page).getByRole('button', { name: 'Перепроверить' }).click();
+  await expect(card(page).locator('.banner')).toHaveText('Вакансия в очереди на перепроверку — вердикт обновится после анализа.');
+  expect(asked).toEqual({ vacancyIds: [await idOf(page, ZETA)] });
 });

@@ -27,7 +27,7 @@ async function offer(w: World, type: AgentActionType, params: unknown) {
   return { detail: proposals[0]?.detail ?? '', errors, yes };
 }
 
-test('ADR 0012: map_set не назвал синонимы — прежние на месте; пустые — удаление, видно до «Да»', async () => {
+test('map_set не назвал синонимы — прежние на месте; пустые — удаление, видно до «Да»', async () => {
   for (const [aliases, left, shown] of [
     [undefined, 'Postgres, PG', null],
     [null, 'Postgres, PG', null],
@@ -46,14 +46,18 @@ test('ADR 0012: map_set не назвал синонимы — прежние н
   }
 });
 
-test('ADR 0012: map_fill поверх прежней записи синонимов не стирает', async () => {
+test('map_fill поверх прежней записи синонимов не стирает', async () => {
   const w = world();
   upsertMapEntry(w.db, entry('SQL', 'Postgres, PG'));
-  await agent.handleActions(w.agent, { convId: repo.openConversation(w.db, null), vacancyId: null }, [act('map_fill', { entries: [{ subject: 'sql', section: 'Инструменты', evidence: 'три года' }, { subject: 'Kafka' }] })], { allowed: ['map_fill'], immediate: ['map_fill'] });
+  const convId = repo.openConversation(w.db, null);
+  const { proposals = [], applied } = await agent.handleActions(w.agent, { convId, vacancyId: null }, [act('map_fill', { entries: [{ subject: 'sql', section: 'Инструменты', evidence: 'три года' }, { subject: 'Kafka' }] })], { allowed: ['map_fill'], immediate: ['map_fill'] });
+  assert.deepEqual([applied, listProximityMap(w.db).map((e) => e.evidence)], [[], ['год']], 'велено сделать, но запись уже есть — сначала «Да»');
+  repo.addMessage(w.db, convId, 'agent', 'Записать?', { proposals });
+  await agent.confirmProposals(w.agent, null, proposals);
   assert.deepEqual(listProximityMap(w.db).map((e) => [e.subject, e.evidence, e.aliases]), [['sql', 'три года', 'Postgres, PG'], ['Kafka', null, null]]);
 });
 
-test('06: map_set на существующую запись — правка её же, занятое название — понятный отказ, а не ошибка базы', async () => {
+test('map_set на существующую запись — правка её же, занятое название — понятный отказ, а не ошибка базы', async () => {
   const start = () => {
     const w = world();
     upsertMapEntry(w.db, entry('SQL', 'Postgres'));
@@ -84,7 +88,7 @@ test('06: map_set на существующую запись — правка е
   assert.match((await yes()).errors.join(), /«Redis» в карте уже есть/, 'название заняли, пока человек читал предложение');
 });
 
-test('25 FL-05: filter_approve на несколько фильтров — названы только отмеченные, про остальные — почему нет', async () => {
+test('filter_approve на несколько фильтров — названы только отмеченные, про остальные — почему нет', async () => {
   const w = world();
   const words = ['line cook', 'grill cook', 'sous chef', 'sushi cook'];
   repo.updateSettings(w.db, {
@@ -111,7 +115,7 @@ test('25 FL-05: filter_approve на несколько фильтров — на
   assert.match(none.errors[0], /ещё не проверены — [^:]*: grill cook[^;]* · отметка уже стоит: sushi cook/);
 });
 
-test('05 DS-09: отмена поиска, созданного заново, — строка, аккаунт hirify и «!» как до правки, и после сверки тоже', async (t) => {
+test('отмена поиска, созданного заново, — строка, аккаунт hirify и «!» как до правки, и после сверки тоже', async (t) => {
   for (const name of ['Прежний', null]) {
     const w = world();
     const account = hirifyAccount(t, 'Чужой');
@@ -137,7 +141,7 @@ test('05 DS-09: отмена поиска, созданного заново, �
   }
 });
 
-test('19 RS-18, 16 MS-01: порядок правил и удаление видны в предложении — было и станет', async () => {
+test('порядок правил и удаление видны в предложении — было и станет', async () => {
   for (const [type, field] of [['resume_rules_set', 'resumeRules'], ['message_rules_set', 'messageRules']] as const) {
     const w = world();
     const rules = ['Коротко', 'Без воды', 'На «вы»'];
@@ -158,7 +162,17 @@ test('19 RS-18, 16 MS-01: порядок правил и удаление вид
   }
 });
 
-test('ADR 0012: страницу обновили, пока агент отвечает, — разговор знает, что реплика в работе', async () => {
+test('правило длиннее предела или тридцать первое — отказ с причиной, а не молчаливая потеря', async () => {
+  for (const [type, max] of [['resume_rules_set', 300], ['message_rules_set', 600]] as const) {
+    const w = world();
+    const errors = async (rules: string[]) => (await offer(w, type, { rules })).errors;
+    assert.deepEqual(await errors(['а'.repeat(max)]), []);
+    assert.match((await errors(['Коротко', 'а'.repeat(max + 1)]))[0], new RegExp(`длиннее ${max} символов \\(${max + 1}\\): «а{60}…»`));
+    assert.match((await errors(Array.from({ length: 31 }, (_, i) => `Правило ${i}`)))[0], /не больше 30, а в списке 31/);
+  }
+});
+
+test('страницу обновили, пока агент отвечает, — разговор знает, что реплика в работе', async () => {
   const w = world();
   ingest(w.db, 'demo', { externalId: '1', url: 'https://example.com/1', title: 'Повар', company: 'Acme', description: 'Line cook. '.repeat(20), publishedAt: null });
   const [{ id }] = repo.listVacancies(w.db, ['new']);
@@ -182,7 +196,7 @@ test('ADR 0012: страницу обновили, пока агент отве�
   }
 });
 
-test('ADR 0012: две реплики в одном разговоре — короткий ответ не снимает «агент отвечает» с долгого', async () => {
+test('две реплики в одном разговоре — короткий ответ не снимает «агент отвечает» с долгого', async () => {
   const w = world();
   const answers: ((reply: string) => void)[] = [];
   const run: agent.AgentDeps['run'] = async () => {
@@ -201,7 +215,7 @@ test('ADR 0012: две реплики в одном разговоре — ко�
   assert.deepEqual(now(), [false, false]);
 });
 
-test('ADR 0012: отмена удаления записи карты возвращает её и рядом с двойником в другом регистре; двойник не тронут', async () => {
+test('отмена удаления записи карты возвращает её и рядом с двойником в другом регистре; двойник не тронут', async () => {
   const w = world();
   upsertMapEntry(w.db, entry('SQL', 'Postgres'));
   repo.addMapEntry(w.db, entry('sql'));
@@ -217,7 +231,7 @@ test('ADR 0012: отмена удаления записи карты возвр
   assert.deepEqual(rows(), [['sql', null], ['SQL', 'моя']]);
 });
 
-test('ADR 0012: отмена переименования записи карты проходит и рядом с двойником прежнего названия', async () => {
+test('отмена переименования записи карты проходит и рядом с двойником прежнего названия', async () => {
   const w = world();
   upsertMapEntry(w.db, entry('SQL', 'Postgres'));
   repo.addMapEntry(w.db, entry('sql'));
@@ -229,7 +243,7 @@ test('ADR 0012: отмена переименования записи карт�
 });
 
 for (const scope of [null, repo.stepScope('role')]) {
-  test(`ADR 0012: «да» словами — о том, что на экране: предложение новее него не записывается (${scope ?? 'общий чат'})`, async () => {
+  test(`«да» словами — о том, что на экране: предложение новее него не записывается (${scope ?? 'общий чат'})`, async () => {
     const [url, body] = scope ? ['/api/onboarding/say', { step: 'role' }] : ['/api/agent/settings', {}];
     const start = async () => {
       const w = world();

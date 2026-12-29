@@ -70,6 +70,7 @@ export type ActionSpec<P, C extends Change> = {
   mode: 'immediate' | 'confirm' | 'setup';
   parse(ctx: Context, params: Params): P;
   describe(ctx: Context, input: P): string;
+  asks?(ctx: Context, input: P): boolean;
   send?(ctx: Context, input: P): Promise<P>;
 } & (
   | { apply(ctx: Context, input: P, detail: string): Outcome & { change: C }; undo: Undo<C> }
@@ -87,6 +88,7 @@ export interface Action {
   readonly help: string;
   readonly mode: 'immediate' | 'confirm' | 'setup';
   describe(ctx: Context, params: Params): string;
+  asks(ctx: Context, params: Params): boolean;
   perform(ctx: Context, approved: Approved): Promise<Done>;
   readonly undo: {
     places(edit: Edit): string[];
@@ -101,6 +103,7 @@ export function defineAction<P, C extends Change = Change>(spec: ActionSpec<P, C
     help,
     mode,
     describe: (ctx, params) => spec.describe(ctx, spec.parse(ctx, params)),
+    asks: (ctx, params) => spec.asks?.(ctx, spec.parse(ctx, params)) ?? false,
     async perform(ctx, { type, params, detail }) {
       const parsed = spec.parse(ctx, params);
       const input = spec.send ? await spec.send(ctx, parsed) : parsed;

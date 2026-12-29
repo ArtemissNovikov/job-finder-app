@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import child from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import type { TestContext } from 'node:test';
+import { chromium } from '@playwright/test';
 import { migrate, openDb } from '../src/server/db.ts';
 import { ingest } from '../src/server/collector.ts';
 import * as repo from '../src/server/repo.ts';
@@ -10,13 +14,15 @@ import * as resume from '../src/server/resume.ts';
 import * as agent from '../src/server/agent.ts';
 import type { Verdict } from '../src/shared/types.ts';
 import { record, strings } from '../src/shared/read.ts';
-import { readResumeDoc, summaryWarnings, trimOne } from '../src/shared/resume.ts';
-import { setStoriesDoc } from '../src/server/profile.ts';
-import { applyBank, experienceBlock, monthsOf, parseBank, titleAllowed } from '../src/server/resume-bank.ts';
-import { editIdOf } from './support.ts';
+import { numbersIn, readResumeDoc, summaryWarnings, trimOne, unknownNumbers } from '../src/shared/resume.ts';
+import { getStoriesDoc, replaceStoryBlock, setStoriesDoc, upsertMapEntry } from '../src/server/profile.ts';
+import { closeBrowser, savePdf } from '../src/server/resume-pdf.ts';
+import { applyBank, checkBullets, experienceBlock, monthsOf, parseBank, summaryFacts, titleAllowed } from '../src/server/resume-bank.ts';
+import { launches } from './fake-claude.ts';
+import { editIdOf, serverOf } from './support.ts';
 
-// Резюме под вакансию (08 TP-3b): одно резюме на языке вакансии (RV-03), правка и «Отменить изменения» (RV-08, RV-09),
-// «могло устареть» (RV-12); пересборка через «Агента» — resume_build (ADR 0012).
+// Резюме под вакансию: одно резюме на языке вакансии, правка и «Отменить изменения»,
+// «могло устареть»; пересборка через «Агента» — resume_build.
 
 const PLACE = `- **Для резюме — официально:** Business Analyst · **грейд:** — · **домен (EN / RU):** payment platform / платёжная платформа
 - **Для резюме — функции:** Продукт, бизнес-анализ · **не ставится:** Project Manager, Lead и выше`;
@@ -51,13 +57,13 @@ ${PLACE}
 - English C1.
 `;
 
-function setup(verdict: Verdict = 'ok', title = 'System Analyst') {
+function setup(verdict: Verdict = 'ok', title = 'System Analyst', { language = null, hint }: { language?: string | null; hint?: unknown } = {}) {
   const db = openDb(':memory:');
   migrate(db);
   setStoriesDoc(db, BANK);
-  ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title, company: 'Acme', description: 'REST, SQL, BPMN.', publishedAt: null });
+  ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title, company: 'Acme', description: 'REST, SQL, BPMN.', publishedAt: null, hints: { vacancy_language: hint } });
   const [job] = repo.claimJobs(db, 1);
-  repo.saveAnalysis(db, job, { verdict, reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+  repo.saveAnalysis(db, job, { verdict, reasons: [], analyzer: 'test', model: null, durationMs: 1, details: { facts: { language } } });
   return { db, id: job.vacancyId };
 }
 
@@ -66,19 +72,19 @@ const fixed = { resumeHeaders: { en: header, ru: header } };
 const body = (summary: string) => ({ summary, places: [{ title: 'System Analyst', company: 'Lumen Pay', domain: 'payment platform', dates: '2025 — Present', bullets: ['Built self-service refund flow.'] }], skills: [], coverage: [] });
 const doc = (summary: string) => resume.withFixed(body(summary), 'en', fixed);
 
-test('08 TP-3b: состояния — не к чему собирать, не хватает данных, нет резюме, ошибка, готово, могло устареть', async () => {
+test('состояния — не к чему собирать, не хватает данных, нет резюме, ошибка, готово, могло устареть', async () => {
   assert.equal(resume.getView(setup('no').db, 1).status, 'not_applicable');
 
   const { db, id } = setup();
   assert.equal(resume.getView(db, id).status, 'missing', 'без шапки — «Не хватает данных»');
   const out = await resume.buildResume({ db, sandboxDir: mkdtempSync(join(tmpdir(), 'jf-res-')) }, id);
-  assert.equal(out.kind, 'error', 'без шапки сборка не стартует (RV-01)');
+  assert.equal(out.kind, 'error', 'без шапки сборка не стартует');
 
   repo.updateSettings(db, { resumeHeaders: { en: header, ru: null } });
   assert.equal(resume.getView(db, id).status, 'none');
 
   setStoriesDoc(db, BANK.replace(PLACE, ''));
-  assert.deepEqual(resume.getView(db, id).missing, ['описание места работы для резюме: Lumen Pay'], 'RV-01: без описания места — не собирается');
+  assert.deepEqual(resume.getView(db, id).missing, ['описание места работы для резюме: Lumen Pay'], 'без описания места — не собирается');
   setStoriesDoc(db, BANK.replace(/- \*\*Пункты резюме:\*\*\n(  .*\n)+/g, ''));
   assert.deepEqual(resume.getView(db, id).missing, ['пункты резюме у историй: Lumen Pay']);
   setStoriesDoc(db, BANK);
@@ -90,14 +96,14 @@ test('08 TP-3b: состояния — не к чему собирать, не �
   let view = resume.getView(db, id);
   assert.equal(view.status, 'ready');
   assert.equal(view.draft?.stale, false);
-  assert.equal(view.draft?.doc.education, 'Economics — Demo University', 'RS-14: строка образования — из шапки в настройках');
+  assert.equal(view.draft?.doc.education, 'Economics — Demo University', 'строка образования — из шапки в настройках');
 
   repo.updateSettings(db, { resumeHeaders: { en: { ...header, city: 'Batumi' }, ru: null } });
   view = resume.getView(db, id);
-  assert.equal(view.draft?.stale, true, 'RV-12: шапка изменилась — «могло устареть»');
+  assert.equal(view.draft?.stale, true, 'шапка изменилась — «могло устареть»');
 });
 
-test('08 RV-03, RV-09: язык — язык вакансии; пересобрали на другом — правленное руками возвращает стрелка, вместе с языком', async () => {
+test('язык — язык вакансии; пересобрали на другом — правленное руками возвращает стрелка, вместе с языком', async () => {
   const { db, id } = setup('ok', 'Системный аналитик');
   repo.updateSettings(db, { resumeHeaders: { en: header, ru: { ...header, name: 'А Н' } } });
   assert.equal(resume.getView(db, id).lang, 'ru', 'русское название — русская вакансия');
@@ -125,7 +131,125 @@ test('08 RV-03, RV-09: язык — язык вакансии; пересобр�
   assert.deepEqual(now(), ['ru', 'сборка 11', false, resume.MAX_VERSIONS, resume.MAX_VERSIONS], 'десять последних — на оба языка вместе');
 });
 
-test('08 RV-08, RV-09: история версий — сборки и правки, назад и вперёд, новая правка обрезает «будущее», последние 10', () => {
+test('язык резюме: из анализа, потом из подсказки источника, потом из названия; на нём и сборка', async () => {
+  const cases: [string, { language?: string; hint?: unknown }, 'en' | 'ru'][] = [
+    ['System Analyst', { language: 'ru', hint: 'en' }, 'ru'],
+    ['Системный аналитик', { language: 'en', hint: 'ru' }, 'en'],
+    ['System Analyst', { language: 'Русский' }, 'ru'],
+    ['System Analyst', { hint: 'ru' }, 'ru'],
+    ['System Analyst', { hint: ['ru'] }, 'ru'],
+    ['Системный аналитик', { hint: ['en'] }, 'en'],
+    ['Системный аналитик', {}, 'ru'],
+    ['System Analyst', { hint: [] }, 'en'],
+  ];
+  for (const [title, from, lang] of cases) {
+    const { db, id } = setup('ok', title, from);
+    repo.updateSettings(db, fixed);
+    assert.equal(resume.getView(db, id).lang, lang, `${title}: ${JSON.stringify(from)}`);
+    let asked = '';
+    await resume.buildResume({ db, sandboxDir: '', run: async ({ prompt }) => ((asked = prompt), { kind: 'ok', stdout: JSON.stringify({ structured_output: body('s') }) }) }, id);
+    assert.match(asked, lang === 'ru' ? /^Язык резюме: русский\.$/m : /^Язык резюме: английский\.$/m);
+    assert.equal(resume.getView(db, id).draft?.doc.places[0].domain, lang === 'ru' ? 'платёжная платформа' : 'payment platform');
+  }
+});
+
+test('«Агент» знает, что резюме правили руками: пересборка заменит правку; о собранном без правок — ничего', () => {
+  const { db, id } = setup();
+  resume.saveDraft(db, id, 'en', doc('v1'));
+  assert.doesNotMatch(resume.describeForAgent(db, id), /правил/);
+  resume.editDraft(db, id, doc('v2'));
+  assert.match(resume.describeForAgent(db, id), /^Язык: en; соискатель правил вручную — пересборка заменит эти правки, вернуть можно стрелкой ↶$/m);
+});
+
+/** Подставной браузер: настоящий не запускается. Возвращает, какие запускали; `installed` — есть ли Google Chrome. */
+function fakeChrome(t: TestContext, page: object, installed = true) {
+  const started: string[] = [];
+  t.mock.method(chromium, 'launch', async ({ channel = 'chromium' }: { channel?: string } = {}) => {
+    started.push(channel);
+    if (channel === 'chrome' && !installed) throw new Error('Chrome не установлен');
+    return { isConnected: () => true, close: async () => undefined, newContext: async () => ({ newPage: async () => page, close: async () => undefined }) };
+  });
+  t.after(async () => {
+    await closeBrowser();
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  return started;
+}
+const PRINTED = { goto: async () => null, waitForSelector: async () => null, evaluate: async () => ({ overflow: false, doc: null }), pdf: async () => Buffer.from('%PDF') };
+
+/** Подставной буфер обмена: чем кончилась команда, которая кладёт в него файл. */
+function fakeClipboard(t: TestContext, outcome: () => readonly [string, unknown]) {
+  t.mock.method(child, 'spawn', () => ({ on: (event: string, done: (value: unknown) => void) => event === outcome()[0] && done(outcome()[1]) }));
+  syncBuiltinESMExports();
+}
+
+test('собранное резюме подгоняется под страницу — и по кнопке, и через «Агента»; сборка не удалась — прежнее не трогается', async (t) => {
+  const opened: string[] = [];
+  fakeChrome(t, { goto: async (url: string) => void opened.push(url), waitForSelector: async () => null, evaluate: async () => ({ overflow: false, doc: doc('подогнано') }) });
+  const { db, id } = setup();
+  repo.updateSettings(db, { resumeHeaders: { en: header, ru: null } });
+  const run: agent.AgentDeps['run'] = async ({ schema }) => ({
+    kind: 'ok',
+    stdout: JSON.stringify({ structured_output: 'places' in record(record(schema).properties) ? body('от агента') : { reply: 'Пересобираю.', actions: [{ op: 'do', type: 'resume_build', proposal: null, summary: 'Резюме', params_json: '{}' }] } }),
+  });
+  const summary = () => resume.getView(db, id).draft?.doc.summary;
+  const ask = async (url: string, payload: object, answer?: object) => {
+    let status = 0;
+    await launches(async (sandboxDir) => {
+      const app = serverOf(db, mkdtempSync(join(tmpdir(), 'jf-fit-')), sandboxDir, [], run);
+      try {
+        status = (await app.inject({ method: 'POST', url, headers: { host: '127.0.0.1:47821' }, payload })).statusCode;
+        for (let i = 0; i < 300 && resume.isBuilding(id); i++) await new Promise((r) => setTimeout(r, 10));
+      } finally {
+        await app.close();
+      }
+    }, answer);
+    return status;
+  };
+  assert.equal(await ask(`/api/vacancies/${id}/resume`, {}, { structured_output: body('по кнопке') }), 200);
+  assert.deepEqual([summary(), opened.length], ['подогнано', 1]);
+  assert.match(opened[0], new RegExp(`print=resume&vacancy=${id}&fit=1$`));
+
+  resume.saveDraft(db, id, 'en', doc('v2'));
+  assert.equal(await ask(`/api/agent/${id}`, { text: 'Пересобери' }), 200);
+  assert.deepEqual([summary(), opened.length], ['подогнано', 2]);
+
+  resume.saveDraft(db, id, 'en', doc('v3'));
+  assert.equal(await ask(`/api/vacancies/${id}/resume`, {}), 400);
+  assert.deepEqual([summary(), opened.length], ['v3', 2]);
+});
+
+test('«файл в буфере обмена» — только когда он там: команда не удалась или не запустилась — PDF сохранён, но не скопирован', async (t) => {
+  let outcome: [string, unknown] = ['exit', 0];
+  fakeChrome(t, PRINTED);
+  fakeClipboard(t, () => outcome);
+  const { db, id } = setup();
+  repo.updateSettings(db, { resumeDir: mkdtempSync(join(tmpdir(), 'jf-copy-')), resumeHeaders: { en: header, ru: null } });
+  resume.saveDraft(db, id, 'en', doc('v1'));
+  const canCopy = ['win32', 'darwin'].includes(process.platform);
+  for (const [event, value, copied] of [['exit', 0, canCopy], ['exit', 1, false], ['error', new Error('нет команды'), false]] as const) {
+    outcome = [event, value];
+    const pdf = await savePdf(db, 'http://127.0.0.1:0', id);
+    assert.deepEqual([pdf.copied, existsSync(pdf.path)], [copied, true], `${event} ${value}`);
+  }
+});
+
+test('нет Google Chrome — PDF печатает Chromium из Playwright; есть — второй браузер не запускается', async (t) => {
+  for (const [installed, expected] of [[false, ['chrome', 'chromium']], [true, ['chrome']]] as const) {
+    await t.test(installed ? 'Chrome есть' : 'Chrome нет', async (part) => {
+      const started = fakeChrome(part, PRINTED, installed);
+      fakeClipboard(part, () => ['exit', 0]);
+      const { db, id } = setup();
+      repo.updateSettings(db, { resumeDir: mkdtempSync(join(tmpdir(), 'jf-print-')), resumeHeaders: { en: header, ru: null } });
+      resume.saveDraft(db, id, 'en', doc('v1'));
+      assert.ok(existsSync((await savePdf(db, 'http://127.0.0.1:0', id)).path));
+      assert.deepEqual(started, expected);
+    });
+  }
+});
+
+test('история версий — сборки и правки, назад и вперёд, новая правка обрезает «будущее», последние 10', () => {
   const { db, id } = setup();
   resume.saveDraft(db, id, 'en', doc('v1'));
   resume.editDraft(db, id, doc('v2 edited'));
@@ -154,7 +278,7 @@ test('08 RV-08, RV-09: история версий — сборки и прав�
   assert.equal(view.draft?.doc.summary, 'build 11');
 });
 
-test('08 RV-09: сбой посреди записи не оставляет резюме без текущей версии, а блок — без причины ошибки', async () => {
+test('сбой посреди записи не оставляет резюме без текущей версии, а блок — без причины ошибки', async () => {
   const { db, id } = setup();
   resume.saveDraft(db, id, 'en', doc('v1'));
   resume.editDraft(db, id, doc('v2'));
@@ -176,7 +300,7 @@ test('08 RV-09: сбой посреди записи не оставляет р�
   assert.equal(resume.getView(empty.db, empty.id).error, 'первая причина');
 });
 
-test('08 RV-08: содержимое резюме — только целиком и нужного вида; старое без строк «Языки» и «Образование» годится', () => {
+test('содержимое резюме — только целиком и нужного вида; старое без строк «Языки» и «Образование» годится', () => {
   const full = { ...doc('сводка'), skills: [{ group: 'Tools', items: ['SQL'] }], coverage: [{ requirement: 'SQL', covered: null }, { requirement: 'BPMN', covered: 'Built' }] };
   assert.deepEqual(readResumeDoc(full), full);
   assert.deepEqual(readResumeDoc({ ...full, лишнее: 1 }), full);
@@ -190,7 +314,7 @@ test('08 RV-08: содержимое резюме — только целико�
   for (const value of broken) assert.equal(readResumeDoc(value), null, JSON.stringify(value));
 });
 
-test('ADR 0012: «Агент» пересобирает резюме сразу — resume_build с пожеланием; без вакансии — нельзя', async () => {
+test('«Агент» пересобирает резюме сразу — resume_build с пожеланием; без вакансии — нельзя', async () => {
   const { db, id } = setup();
   repo.updateSettings(db, { resumeHeaders: { en: header, ru: null } });
   resume.saveDraft(db, id, 'en', doc('first'));
@@ -230,7 +354,7 @@ test('ADR 0012: «Агент» пересобирает резюме сразу 
   assert.match(global.conversation.messages.at(-1)!.errors[0], /только в разговоре о вакансии/);
 });
 
-test('08 RV-05: подгонка под страницу убирает последний пункт у места с наибольшим числом пунктов, у каждого места — хотя бы один', () => {
+test('подгонка под страницу убирает последний пункт у места с наибольшим числом пунктов, у каждого места — хотя бы один', () => {
   const place = (company: string, n: number) => ({ title: 'BA', company, domain: '', dates: '', bullets: Array.from({ length: n }, (_, i) => `${company} bullet ${i + 1}`) });
   let d: ReturnType<typeof trimOne> = resume.withFixed(
     { summary: 's', places: [place('Lumen Pay', 3), place('Shopline', 3), place('Brightsoft', 2)], skills: [], coverage: [{ requirement: 'X', covered: 'Shopline bullet 3' }] },
@@ -245,7 +369,7 @@ test('08 RV-05: подгонка под страницу убирает посл
   assert.equal(trimOne(d), null, 'дальше убирать нечего');
 });
 
-test('19 RS-01, RS-08…RS-12, RS-16: выбор модели проверяется по банку пунктов', () => {
+test('выбор модели проверяется по банку пунктов', () => {
   const bank = parseBank(BANK);
   const place = { title: 'Lead Business Analyst', company: 'lumen pay', domain: 'bank', dates: 'March 2024 — Present' };
   const out = applyBank(
@@ -276,7 +400,97 @@ test('19 RS-01, RS-08…RS-12, RS-16: выбор модели проверяет
   assert.deepEqual(none.places[0].bullets, ['Built self-service refund flow.'], 'у места остаётся хотя бы один пункт');
 });
 
-test('19 RS-08, RS-09: границы названий по местам', () => {
+test('пункт резюме — на двух языках: без английского или русского текста не записывается, иначе в резюме была бы пустая строка', () => {
+  assert.deepEqual(checkBullets([{ en: ' Built refund flow. ', ru: 'Сделал возврат.' }]), [{ en: 'Built refund flow.', ru: 'Сделал возврат.', only: null }]);
+  for (const half of [{ en: 'Built refund flow.' }, { en: 'Built refund flow.', ru: ' ' }, { ru: 'Сделал возврат.' }, { en: '', ru: 'Сделал возврат.' }]) {
+    assert.throws(() => checkBullets([{ en: 'Migrated.', ru: 'Перенёс.' }, half]), /у пункта 2 нет английского или русского текста/, JSON.stringify(half));
+  }
+});
+
+const TWO = BANK.replace('---\n\n## Общее', `---
+
+## Shopline · System Analyst · январь 2022 — февраль 2024
+
+- **Для резюме — официально:** System Analyst · **грейд:** — · **домен (EN / RU):** marketplace / маркетплейс
+- **Для резюме — функции:** Системный анализ · **не ставится:** Lead и выше
+
+### PR-03. Каталог
+
+- **Коротко:** Описал каталог.
+- **Пункты резюме:**
+  1. EN: Described the catalogue API.
+     RU: Описал API каталога.
+
+---
+
+## Общее`);
+
+test('модель забыла место работы — оно в резюме: официальная должность, даты и первый пункт; чужой пункт под ним не встаёт', () => {
+  const bank = parseBank(TWO);
+  assert.deepEqual(bank.map((p) => p.company), ['Lumen Pay', 'Shopline']);
+  const lumen = { title: 'Product Owner', company: 'Lumen Pay', domain: 'x', bullets: ['Migrated 3 services.'] };
+  const forgot = applyBank({ places: [lumen], coverage: [] }, bank, 'en');
+  assert.deepEqual(forgot.places[1], { company: 'Shopline', dates: 'January 2022 — February 2024', title: 'System Analyst', domain: 'marketplace', bullets: ['Described the catalogue API.'] });
+  const mixed = applyBank({ places: [{ ...lumen, company: 'Shopline', title: 'System Analyst' }, { ...lumen, bullets: ['Described the catalogue API.'] }], coverage: [] }, bank, 'en');
+  assert.deepEqual(mixed.places.map((p) => [p.company, p.bullets]), [['Lumen Pay', ['Built self-service refund flow.']], ['Shopline', ['Described the catalogue API.']]], 'порядок мест и пункты — свои');
+  assert.deepEqual(applyBank({ places: [{ ...lumen, company: 'Unknown Co' }], coverage: [] }, bank, 'en').places, [], 'ни одного своего места — ответ негодный');
+});
+
+test('пустой ответ модели или ответ без своих мест — ошибка, прежнее резюме на месте, причина видна до следующей удачной сборки', async () => {
+  const { db, id } = setup();
+  repo.updateSettings(db, { resumeHeaders: { en: header, ru: null } });
+  resume.saveDraft(db, id, 'en', doc('прежнее'));
+  const build = (answer: unknown) =>
+    resume.buildResume({ db, sandboxDir: '', run: async () => ({ kind: 'ok', stdout: JSON.stringify({ structured_output: answer }) }) }, id);
+  for (const answer of [{ ...body(''), summary: ' ' }, { ...body('s'), places: [{ ...body('s').places[0], company: 'Unknown Co' }] }, { ...body('s'), places: [] }]) {
+    assert.equal((await build(answer)).kind, 'error', JSON.stringify(answer));
+    const { status, draft, error } = resume.getView(db, id);
+    assert.deepEqual([status, draft?.doc.summary, error], ['ready', 'прежнее', 'пустой ответ сборки резюме']);
+  }
+  assert.equal((await build(body('новое'))).kind, 'ok');
+  assert.deepEqual([resume.getView(db, id).draft?.doc.summary, resume.getView(db, id).error], ['новое', null]);
+});
+
+test('сводка: стаж больше, чем в историях, и чисел, которых в них нет, — предупреждение; свои числа — нет', () => {
+  const facts = summaryFacts(TWO, new Date('2026-12-15'));
+  assert.equal(facts.years, 4, 'январь 2022 — декабрь 2026');
+  const warn = (summary: string) => unknownNumbers(summary, facts);
+  assert.match(warn('Business Analyst with 20+ years in fintech.')[0], /стаж больше.*полных лет: 4.*20\+ years/);
+  assert.match(warn('Аналитик, более 7 лет в платежах.')[0], /7 лет/);
+  assert.match(warn('Cut refund time by 40%.')[0], /чисел нет в ваших историях: 40/);
+  for (const invented of ['Saved $2M a year.', 'Сэкономил 2 млн ₽.', 'Processed 40k orders.', 'Запустил 2 продукта.', 'Handled 1,200 requests.']) assert.match(warn(invented)[0] ?? '', /чисел нет в ваших историях: (2M|2 млн|40k|2|1,200)$/, invented);
+  for (const fine of ['Business Analyst with 4+ years, 2+ years in payments.', 'Migrated 3 services, checks every 5 min.', 'B2B, C4 и ISO27001, поддержка 24/7.', 'Аналитик без цифр.']) assert.deepEqual(warn(fine), [], fine);
+  for (const [story, said] of [['3 тыс. запросов', '~3k RPS'], ['1200 заявок', '1,200 requests'], ['1 200 заявок', '1.2k requests'], ['2 млн строк', '2M rows'], ['выросла на 1,5%', 'grew 1.5%']]) assert.deepEqual(unknownNumbers(said, { years: null, numbers: numbersIn(story) }), [], `${said} — то же, что «${story}»`);
+  assert.deepEqual(unknownNumbers('20+ years', summaryFacts(BANK.replace('март 2024 — сейчас', 'когда-то'))), [], 'срок неизвестен — сравнивать не с чем');
+});
+
+test('история без компании не мешает собрать резюме', () => {
+  const { db, id } = setup();
+  repo.updateSettings(db, { resumeHeaders: { en: header, ru: null } });
+  setStoriesDoc(db, replaceStoryBlock(BANK, 'PR-91', '### PR-91. Без компании\n\n- **Коротко:** Хакатон.'));
+  assert.match(getStoriesDoc(db), /## Без компании/);
+  assert.deepEqual(parseBank(getStoriesDoc(db)).map((p) => p.company), ['Lumen Pay']);
+  assert.deepEqual(resume.getView(db, id).missing, []);
+});
+
+test('«могло устареть»: изменились истории или уровень записи карты; обоснование — нет; резюме прежней версии приложения карта не задевает', () => {
+  const { db, id } = setup();
+  repo.updateSettings(db, { resumeHeaders: { en: header, ru: null } });
+  const entry = (level: 'have' | 'far', evidence: string) => upsertMapEntry(db, { subject: 'Kafka', kind: 'tool', level, evidence, aliases: null, source: 'seeker', section: 'Инструменты' });
+  const stale = () => resume.getView(db, id).draft?.stale;
+  entry('have', 'год');
+  resume.saveDraft(db, id, 'en', doc('v1'));
+  entry('have', 'два года');
+  assert.equal(stale(), false, 'обоснование в резюме не попадает');
+  entry('far', 'не работал');
+  assert.equal(stale(), true, 'навык больше не «есть»');
+  db.exec("UPDATE resumes SET data_hash = substr(data_hash, 1, instr(data_hash, '.') - 1)");
+  assert.equal(stale(), false, 'собрано до того, как карту стали учитывать');
+  setStoriesDoc(db, TWO);
+  assert.equal(stale(), true);
+});
+
+test('границы названий по местам', () => {
   const real = parseBank(readFileSync(join(import.meta.dirname, '..', 'prototype', 'profile', 'stories.md'), 'utf8'));
   const at = (company: string) => real.find((p) => p.company === company)!;
   assert.deepEqual(real.map((p) => p.company), ['Lumen Pay', 'Shopline', 'Brightsoft', 'Webcraft']);
@@ -293,10 +507,12 @@ test('19 RS-08, RS-09: границы названий по местам', () =>
     ['Junior System Analyst', 'Webcraft', false],
     ['Junior Analyst', 'Webcraft', true],
   ];
+  const junior = { ...at('Lumen Pay'), functions: 'Аналитика', banned: 'Без «Junior» не ставится' };
+  assert.deepEqual([titleAllowed('Business Analyst', junior), titleAllowed('Junior Business Analyst', junior)], [false, true]);
   for (const [title, company, ok] of cases) assert.equal(titleAllowed(title, at(company)), ok, `${title} — ${company}`);
 });
 
-test('08 RV-13: письмо берёт истории резюме первыми — истории по пунктам текущей версии', () => {
+test('письмо берёт истории резюме первыми — истории по пунктам текущей версии', () => {
   const { db, id } = setup();
   assert.deepEqual(resume.storiesOfResume(db, id), [], 'резюме нет — письмо выбирает само');
   const place = { title: 'Business Analyst', company: 'Lumen Pay', domain: 'payment platform', dates: '' };
@@ -304,7 +520,7 @@ test('08 RV-13: письмо берёт истории резюме первым
   assert.deepEqual(resume.storiesOfResume(db, id), ['PR-02', 'PR-01'], 'в порядке резюме; правленный вручную пункт истории не даёт');
 });
 
-test('19 RS-09: даты мест — из периода в историях, на языке резюме, что бы ни ответила модель', async () => {
+test('даты мест — из периода в историях, на языке резюме, что бы ни ответила модель', async () => {
   for (const [lang, dates] of [['en', 'March 2024 — Present'], ['ru', 'март 2024 — по настоящее время']] as const) {
     const { db, id } = setup();
     repo.updateSettings(db, { resumeHeaders: fixed.resumeHeaders });
@@ -326,7 +542,7 @@ test('19 RS-09: даты мест — из периода в историях, �
   }
 });
 
-test('19 RS-09: период читается, как бы его ни записали; не читается — резюме не собирается', () => {
+test('период читается, как бы его ни записали; не читается — резюме не собирается', () => {
   const withPeriod = (period: string) => parseBank(BANK.replace('март 2024 — сейчас', period))[0];
   const datesOf = (period: string, lang: 'en' | 'ru') => applyBank({ places: body('s').places, coverage: [] }, [withPeriod(period)], lang).places[0].dates;
   const cases: [string, string, string][] = [
@@ -354,7 +570,7 @@ test('19 RS-09: период читается, как бы его ни запи�
   assert.equal(resume.bankPreview(db).doc.places[0].dates, 'March 2024 — Present', 'образец в настройках — теми же датами');
 });
 
-test('19 RS-06: стаж по местам считает приложение — целые годы с «+», вверх не округляется', () => {
+test('стаж по местам считает приложение — целые годы с «+», вверх не округляется', () => {
   const now = new Date(2026, 10, 10);
   assert.equal(monthsOf('сентябрь 2023 — июнь 2025', now), 21);
   assert.equal(monthsOf('март 2024 — сейчас', now), 32);
@@ -367,7 +583,7 @@ test('19 RS-06: стаж по местам считает приложение �
   assert.match(block, /^Всего: 95 мес \(7\+ лет\)$/m);
 });
 
-test('19 RS-06: сводка — длина и штампы дают предупреждение, обычный текст — нет', () => {
+test('сводка — длина и штампы дают предупреждение, обычный текст — нет', () => {
   assert.deepEqual(summaryWarnings('Product Owner with 1+ year in a regulated payments product. I start every feature from its "why".'), []);
   assert.deepEqual(summaryWarnings('Results-driven analyst who leverages data.'), ['штампы: «results-driven», «leverag»']);
   assert.deepEqual(summaryWarnings('Ответственный и коммуникабельный аналитик.'), ['штампы: «ответственн», «коммуникабельн»']);
@@ -375,7 +591,7 @@ test('19 RS-06: сводка — длина и штампы дают преду�
   assert.deepEqual(summaryWarnings('Dynamics 365 integration'), ['штампы: «dynamic»'], 'проверка грубая — только предупреждение');
 });
 
-test('08 RV-04: сборщик получает стаж по местам, сводка в ответе — последней', async () => {
+test('сборщик получает стаж по местам, сводка в ответе — последней', async () => {
   const { db, id } = setup();
   repo.updateSettings(db, { resumeHeaders: { en: header, ru: null } });
   let seen: { prompt: string; required: string[] } | null = null;
@@ -395,14 +611,14 @@ test('08 RV-04: сборщик получает стаж по местам, св
   assert.equal(seen!.required.at(-1), 'summary');
 });
 
-test('08 RV-10: имя файла — имя, компания-работодатель, название вакансии; компании нет — без неё', async () => {
+test('имя файла — имя, компания-работодатель, название вакансии; компании нет — без неё', async () => {
   const { fileNameFor } = await import('../src/server/resume-pdf.ts');
   assert.equal(fileNameFor('Alex Demin', 'Senior Business Analyst (Payments)', 'Nordpay'), 'Alex_Demin_Nordpay_Senior_Business_Analyst_Payments.pdf');
   assert.equal(fileNameFor('Алекс Демин', 'Системный аналитик', 'ООО «Альфа»'), 'Алекс_Демин_ООО_Альфа_Системный_аналитик.pdf');
   assert.equal(fileNameFor('Alex Demin', 'System Analyst', null), 'Alex_Demin_System_Analyst.pdf');
 });
 
-test('19 RS-18: правила резюме — через «Агента» по «да», с отменой; сборщик получает их; резюме «могло устареть»; длина сводки — настройка', async () => {
+test('правила резюме — через «Агента» по «да», с отменой; сборщик получает их; резюме «могло устареть»; длина сводки — настройка', async () => {
   const { db, id } = setup();
   repo.updateSettings(db, { resumeHeaders: { en: header, ru: null } });
   resume.saveDraft(db, id, 'en', doc('first'));
@@ -434,7 +650,7 @@ test('19 RS-18: правила резюме — через «Агента» по
   out = await agent.sendMessage(deps, null, 'Да.');
   const editId = editIdOf(out.conversation.messages.at(-1)!.applied[0]);
   assert.deepEqual(repo.getSettings(db).resumeRules, ['Сводку начинай с роли и стажа в ней'], 'пустые строки отброшены');
-  assert.equal(resume.getView(db, id).draft?.stale, true, 'RV-12: правила изменились — «могло устареть»');
+  assert.equal(resume.getView(db, id).draft?.stale, true, 'правила изменились — «могло устареть»');
 
   out = await agent.sendMessage(deps, null, 'Ещё раз то же');
   assert.match(out.conversation.messages.at(-1)!.errors[0], /ничего не меняется/);

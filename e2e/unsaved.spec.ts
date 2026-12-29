@@ -1,4 +1,4 @@
-// Набранное не теряется (NFR-41). Сервер у файла свой, на все его тесты один.
+// Набранное не теряется. Сервер у файла свой, на все его тесты один.
 import { expect, test } from '@playwright/test';
 import type { Route } from '@playwright/test';
 import type { ResumeDoc, ResumeView } from '../src/shared/resume.ts';
@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
-test('NFR-41: письмо не сохранилось — об этом сказано, правка остаётся и сохраняется при следующем открытии карточки', async ({ page }) => {
+test('письмо не сохранилось — об этом сказано, правка остаётся и сохраняется при следующем открытии карточки', async ({ page }) => {
   const id = await withLetter(page, ALPHA);
   await page.route('**/messages/email', failing('PUT'));
   await letter(page).fill(MINE);
@@ -30,7 +30,7 @@ test('NFR-41: письмо не сохранилось — об этом ска�
   await expect(card(page).getByText('Правка не сохранена')).toHaveCount(0);
 });
 
-test('NFR-41: пока человек печатает, карточка перечитывается и приложение пропадает — набранное на месте', async ({ page }) => {
+test('пока человек печатает, карточка перечитывается и приложение пропадает — набранное на месте', async ({ page }) => {
   const id = await withLetter(page, ALPHA);
   await action(page, 'Агент').click();
   await chatField(page).fill('Реплика про Альфу');
@@ -53,7 +53,7 @@ test('NFR-41: пока человек печатает, карточка пер�
   await written.undo();
 });
 
-test('NFR-41: один неответ приложения экрана не меняет', async ({ page }) => {
+test('один неответ приложения экрана не меняет', async ({ page }) => {
   await expect(page.locator('nav.tabs')).toBeVisible();
   let missed = false;
   await page.route('**/api/state', (route) => (missed ? route.fallback() : ((missed = true), route.abort('connectionreset'))));
@@ -62,7 +62,7 @@ test('NFR-41: один неответ приложения экрана не м�
   expect(await flashed).toBe(false);
 });
 
-test('NFR-41: письмо написали заново, а правка не сохранилась — её можно вернуть', async ({ page, context }) => {
+test('письмо написали заново, а правка не сохранилась — её можно вернуть', async ({ page, context }) => {
   const id = await withLetter(page, ALPHA);
   await page.route('**/messages/email', failing('PUT'));
   await letter(page).fill(MINE);
@@ -94,7 +94,7 @@ test('NFR-41: письмо написали заново, а правка не �
   await expect.poll(() => letterIn(page, id)).toBe(MINE.replace('добрый день', 'добрый вечер'));
 });
 
-test('NFR-41, UX-26: надиктованное не пропадает — распознаётся ещё раз, остаётся у своей вакансии, запись не длиннее пяти минут', async ({ page }) => {
+test('надиктованное не пропадает — распознаётся ещё раз, остаётся у своей вакансии, запись не длиннее пяти минут', async ({ page }) => {
   await page.addInitScript({ content: FAKE_MIC });
   await page.clock.install();
   await page.reload();
@@ -124,7 +124,7 @@ test('NFR-41, UX-26: надиктованное не пропадает — ра
   await expect(chatField(page)).toHaveValue('рассказ 2 рассказ 3 рассказ 4');
 });
 
-test('NFR-41: письмо сохранено, а ответ не дошёл — это не «написано заново», набранное потом сохраняется', async ({ page }) => {
+test('письмо сохранено, а ответ не дошёл — это не «написано заново», набранное потом сохраняется', async ({ page }) => {
   const id = await withLetter(page, ALPHA);
   await page.route('**/messages/email', async (route) => {
     await route.fetch();
@@ -155,7 +155,7 @@ test('NFR-41: письмо сохранено, а ответ не дошёл —
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('message')))).toEqual([]);
 });
 
-test('NFR-41: прежняя правка ждёт решения, даже если человек правит новое письмо', async ({ page }) => {
+test('прежняя правка ждёт решения, даже если человек правит новое письмо', async ({ page }) => {
   const id = await withLetter(page, ALPHA);
   await page.route('**/messages/email', failing('PUT'));
   await letter(page).fill(MINE);
@@ -174,7 +174,7 @@ test('NFR-41: прежняя правка ждёт решения, даже ес
   await expect(card(page).getByText('написано заново')).toHaveCount(0);
 });
 
-test('NFR-41: пока письмо пишется, править можно только другое; набранное не затирается', async ({ page }) => {
+test('пока письмо пишется, править можно только другое; набранное не затирается', async ({ page }) => {
   const id = await withLetter(page, ALPHA);
   await page.request.put(`/api/vacancies/${id}/messages/telegram`, { data: { text: 'Коротко' } });
   await page.reload();
@@ -196,7 +196,7 @@ test('NFR-41: пока письмо пишется, править можно т
   await expect(letter(page)).toHaveValue('Коротко, но по делу');
 });
 
-test('NFR-41: страницу обновили, пока агент отвечает, — реплика не задваивается; не дошедшая возвращается в поле', async ({ page }) => {
+test('страницу обновили, пока агент отвечает, — реплика не задваивается; не дошедшая возвращается в поле', async ({ page }) => {
   await open(page, BETA);
   await action(page, 'Агент').click();
   const id = await idOf(page, BETA);
@@ -220,7 +220,7 @@ test('NFR-41: страницу обновили, пока агент отвеч�
   await chatField(page).fill('');
 });
 
-test('NFR-41: диктовка дополняет подсказку; нераспознанное ждёт у своей вакансии; микрофон не остаётся включённым', async ({ page }) => {
+test('диктовка дополняет подсказку; нераспознанное ждёт у своей вакансии; микрофон не остаётся включённым', async ({ page }) => {
   await page.addInitScript({ content: FAKE_MIC });
   await page.reload();
   const mics = () => page.evaluate('window.mics');
@@ -257,7 +257,7 @@ test('NFR-41: диктовка дополняет подсказку; нерас
   expect(await mics()).toBe(0);
 });
 
-test('NFR-41: предел расхода, набранный во время сохранения прежнего, не пропадает', async ({ page }) => {
+test('предел расхода, набранный во время сохранения прежнего, не пропадает', async ({ page }) => {
   const cap = page.getByLabel('не больше');
   const release = await held(page, '**/api/settings', 'PUT');
   await cap.fill('5');
@@ -272,7 +272,7 @@ test('NFR-41: предел расхода, набранный во время с
   await page.request.put('/api/settings', { data: { perWindowCap: null } });
 });
 
-test('NFR-41: приложение вернулось — списки, карточка и чат, открытые без него, загружаются сами', async ({ page }) => {
+test('приложение вернулось — списки, карточка и чат, открытые без него, загружаются сами', async ({ page }) => {
   await expect(page.locator('tr', { hasText: ALPHA })).toBeVisible();
   let off = true;
   await page.route('**/api/**', (route) => (off ? route.abort('connectionreset') : route.fallback()));
@@ -292,7 +292,7 @@ test('NFR-41: приложение вернулось — списки, карт
   await expect(page.locator('.offline')).toHaveCount(0);
 });
 
-test('NFR-41: подсказка настроек ставится в чат один раз', async ({ page }) => {
+test('подсказка настроек ставится в чат один раз', async ({ page }) => {
   const tab = (name: RegExp) => page.locator('nav.tabs').getByRole('button', { name });
   await tab(/^Настройки/).click();
   await page.getByRole('button', { name: /через агента/ }).first().click();
@@ -307,7 +307,7 @@ test('NFR-41: подсказка настроек ставится в чат о�
   await chatField(page).fill('');
 });
 
-test('NFR-41: письмо открыто в двух вкладках — сохраняется то, что напечатано последним', async ({ page, context }) => {
+test('письмо открыто в двух вкладках — сохраняется то, что напечатано последним', async ({ page, context }) => {
   const id = await withLetter(page, ALPHA);
   await letter(page).fill('Начало');
   const other = await context.newPage();
@@ -333,11 +333,11 @@ test('NFR-41: письмо открыто в двух вкладках — со�
   }
 });
 
-test('NFR-41: окно правки резюме не закрывается без вопроса — ни щелчком мимо листа, ни Esc, ни уходом к агенту', async ({ page }) => {
+test('окно правки резюме не закрывается без вопроса — ни щелчком мимо листа, ни Esc, ни уходом к агенту', async ({ page }) => {
   const preview: Pick<ResumeView, 'header' | 'lang' | 'style'> & { doc: ResumeDoc } = await (await page.request.get('/api/resume-preview')).json();
   const { doc, ...look } = preview;
   const view: ResumeView = {
-    ...look, status: 'ready', missing: [], summaryMaxChars: 600, error: null, history: { index: 1, total: 1, canUndo: false, canRedo: false },
+    ...look, status: 'ready', missing: [], summaryMaxChars: 600, summaryFacts: { years: null, numbers: [] }, error: null, history: { index: 1, total: 1, canUndo: false, canRedo: false },
     draft: { id: 1, doc: { ...doc, summary: 'Аналитик платежей', coverage: [{ requirement: 'Kafka', covered: null }] }, edited: false, stale: false, createdAt: '2026-12-01T10:00:00.000Z' },
   };
   await page.route('**/api/vacancies/*/resume', (route) => route.fulfill({ json: view }));
@@ -345,7 +345,6 @@ test('NFR-41: окно правки резюме не закрывается б�
   await action(page, 'Откликаться').click();
   const edit = card(page).getByRole('button', { name: 'Править', exact: true });
   await expect(card(page).locator('.panel.apply')).toBeVisible();
-  if (!(await edit.isVisible())) await card(page).getByText('Резюме', { exact: true }).first().click();
   await edit.click();
   const dialog = page.getByRole('dialog', { name: 'Правка резюме' });
   await dialog.getByText('Аналитик платежей').fill('Моя сводка');
@@ -370,7 +369,38 @@ test('NFR-41: окно правки резюме не закрывается б�
   }
 });
 
-test('NFR-41: реплика дошла, а ответ потерялся — в поле она не возвращается, ни сразу, ни в другой вкладке', async ({ page, context }) => {
+test('«Обновить PDF» сохраняет набранное; не сохранилось — окно и текст на месте', async ({ page }) => {
+  const { doc, ...look }: Pick<ResumeView, 'header' | 'lang' | 'style'> & { doc: ResumeDoc } = await (await page.request.get('/api/resume-preview')).json();
+  const viewOf = (summary: string): ResumeView => ({
+    ...look, status: 'ready', missing: [], summaryMaxChars: 600, summaryFacts: { years: null, numbers: [] }, error: null, history: { index: 1, total: 1, canUndo: false, canRedo: false },
+    draft: { id: 1, doc: { ...doc, summary }, edited: false, stale: false, createdAt: '2026-12-01T10:00:00.000Z' },
+  });
+  let refuse = true;
+  let saved = '';
+  await page.route('**/api/vacancies/*/resume', async (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: viewOf(saved || 'Аналитик платежей') });
+    if (refuse) return route.fulfill({ status: 500, json: { error: 'диск полон' } });
+    const sent: { summary: string } = route.request().postDataJSON().doc;
+    saved = sent.summary;
+    return route.fulfill({ json: viewOf(saved) });
+  });
+  await open(page, ALPHA);
+  await action(page, 'Откликаться').click();
+  await expect(card(page).locator('.panel.apply')).toBeVisible();
+  const edit = card(page).getByRole('button', { name: 'Править', exact: true });
+  await edit.click();
+  const dialog = page.getByRole('dialog', { name: 'Правка резюме' });
+  await dialog.getByText('Аналитик платежей').fill('Моя сводка');
+  await dialog.getByRole('button', { name: 'Обновить PDF' }).click();
+  await expect(dialog).toContainText('диск полон');
+  await expect(dialog).toContainText('Моя сводка');
+  refuse = false;
+  await dialog.getByRole('button', { name: 'Обновить PDF' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(saved).toBe('Моя сводка');
+});
+
+test('реплика дошла, а ответ потерялся — в поле она не возвращается, ни сразу, ни в другой вкладке', async ({ page, context }) => {
   const id = await idOf(page, ALPHA);
   // База одна на весь прогон: в разговоре уже есть реплики соседних тестов.
   await page.request.delete(`/api/agent/${id}`);
@@ -403,7 +433,7 @@ test('NFR-41: реплика дошла, а ответ потерялся — в
   await page.request.delete(`/api/agent/${id}`);
 });
 
-test('NFR-41: реплика записана, а ответ упал — она в ленте одна: в поле не возвращается ни сразу, ни после «Повторить»', async ({ page }) => {
+test('реплика записана, а ответ упал — она в ленте одна: в поле не возвращается ни сразу, ни после «Повторить»', async ({ page }) => {
   const id = await idOf(page, ALPHA);
   await page.request.delete(`/api/agent/${id}`);
   const talked: Conversation = await (await page.request.get(`/api/agent/${id}`)).json();
@@ -445,7 +475,7 @@ test('NFR-41: реплика записана, а ответ упал — она
   await chatField(page).fill('');
 });
 
-test('NFR-41: «Вернуть мою правку» не стирает новую несохранённую — они меняются местами', async ({ page }) => {
+test('«Вернуть мою правку» не стирает новую несохранённую — они меняются местами', async ({ page }) => {
   const id = await withLetter(page, ALPHA);
   await page.route('**/messages/email', failing('PUT'));
   await letter(page).fill(MINE);
@@ -466,7 +496,7 @@ test('NFR-41: «Вернуть мою правку» не стирает нов�
   await expect(letter(page)).toHaveValue('Написано заново и дополнено');
 });
 
-test('NFR-41: вернулись, пока речь распознаётся, — текст не задваивается; найденные контакты догружаются сами', async ({ page }) => {
+test('вернулись, пока речь распознаётся, — текст не задваивается; найденные контакты догружаются сами', async ({ page }) => {
   await page.addInitScript({ content: FAKE_MIC });
   await page.reload();
   const release = await held(page, '**/api/stt', 'POST', (route) => route.fulfill({ json: { text: 'три года в банке' } }));

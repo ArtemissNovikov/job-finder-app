@@ -1,11 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { migrate, openDb } from '../src/server/db.ts';
-import { createHirifySource, HIRIFY_SECRET, toPublication } from '../src/server/sources/hirify.ts';
+import { createHirifySource, hirifyReveal, removeFeed, saveFeed, toPublication } from '../src/server/sources/hirify.ts';
+import type { HirifyWrite } from '../src/server/sources/hirify.ts';
 import { readSecret, saveSecret } from '../src/server/secrets.ts';
 import * as repo from '../src/server/repo.ts';
 import { runCheck } from '../src/server/collector.ts';
 import { sanitizeFilters } from '../src/shared/filters.ts';
+import { context, feedFilters, hirify, storeKey } from './fake-hirify.ts';
+import { serverOf } from './support.ts';
 
 function freshDb() {
   const db = openDb(':memory:');
@@ -13,7 +19,7 @@ function freshDb() {
   return db;
 }
 
-test('NFR-10: секрет шифруется DPAPI и читается обратно', { skip: process.platform !== 'win32' }, async () => {
+test('секрет шифруется DPAPI и читается обратно', { skip: process.platform !== 'win32' }, async () => {
   const db = freshDb();
   await saveSecret(db, 'test', 'ключ-123 ✓');
   const stored = repo.getSetting(db, 'secret:test');
@@ -21,9 +27,9 @@ test('NFR-10: секрет шифруется DPAPI и читается обра
   assert.equal(await readSecret(db, 'test'), 'ключ-123 ✓');
 });
 
-test('hirify: поиски → карточки → полный текст только для новых', { skip: process.platform !== 'win32' }, async (t) => {
+test('hirify: поиски → карточки → полный текст только для новых', async (t) => {
   const db = freshDb();
-  await saveSecret(db, HIRIFY_SECRET, 'test-key');
+  storeKey(t, db);
   const calls: string[] = [];
   const card = (id: number) => ({ vacancy_id: id, title: `Аналитик ${id}`, slug: `analyst-${id}` });
   repo.updateSettings(db, { filters: [{ id: 'f1', source: 'hirify', roleIds: [], keywords: 'BA', place: { kind: 'anywhere' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: null, feed: { id: 7, name: 'BA', criteria: {} } }] });
@@ -66,9 +72,9 @@ function fakeHirify(t: { mock: { method: Function } }, ids: () => number[], crea
   });
 }
 
-test('DS-06, DS-07: первая проверка — самые свежие, хвост запоминается; дальше — только новые', { skip: process.platform !== 'win32' }, async (t) => {
+test('первая проверка — самые свежие, хвост запоминается; дальше — только новые', async (t) => {
   const db = freshDb();
-  await saveSecret(db, HIRIFY_SECRET, 'test-key');
+  storeKey(t, db);
   repo.updateSettings(db, { filters: [{ id: 'f1', source: 'hirify', roleIds: [], keywords: 'BA', place: { kind: 'anywhere' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: null, feed: { id: 7, name: 'BA', criteria: {} } }], hirifyMaxReads: 3, enabledSources: ['hirify'] });
   const today = new Date().toISOString();
   let feed = [101, 105, 103, 110, 102, 108];
@@ -93,9 +99,9 @@ test('DS-06, DS-07: первая проверка — самые свежие, �
   assert.deepEqual(reads, []);
 });
 
-test('DS-07: новых больше лимита — свежие сейчас, остальные при следующей проверке; старше N дней — не в анализ', { skip: process.platform !== 'win32' }, async (t) => {
+test('новых больше лимита — свежие сейчас, остальные при следующей проверке; старше N дней — не в анализ', async (t) => {
   const db = freshDb();
-  await saveSecret(db, HIRIFY_SECRET, 'test-key');
+  storeKey(t, db);
   repo.updateSettings(db, { filters: [{ id: 'f1', source: 'hirify', roleIds: [], keywords: 'BA', place: { kind: 'anywhere' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: null, feed: { id: 7, name: 'BA', criteria: {} } }], hirifyMaxReads: 2, maxAgeDays: 14, enabledSources: ['hirify'] });
   repo.markSeen(db, 'hirify', ['1']); // не первая проверка
   const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
@@ -112,9 +118,9 @@ test('DS-07: новых больше лимита — свежие сейчас,
   assert.deepEqual(reads, [201], 'оставшаяся новая — при следующей проверке');
 });
 
-test('ADR 0017: карточка hirify без номера пропускается и не роняет сбор', { skip: process.platform !== 'win32' }, async (t) => {
+test('карточка hirify без номера пропускается и не роняет сбор', async (t) => {
   const db = freshDb();
-  await saveSecret(db, HIRIFY_SECRET, 'test-key');
+  storeKey(t, db);
   repo.updateSettings(db, { filters: [{ id: 'f1', source: 'hirify', roleIds: [], keywords: 'BA', place: { kind: 'anywhere' }, remote: false, level: null, approved: true, enabled: true, reset: null, countryFlagged: false, geoId: null, feed: { id: 7, name: 'BA', criteria: {} } }] });
   t.mock.method(globalThis, 'fetch', async (input: URL) => {
     const json = (data: unknown) => new Response(JSON.stringify({ ok: true, data }));
@@ -129,9 +135,9 @@ test('ADR 0017: карточка hirify без номера пропускает
 const hirifyFilters = (...feeds: number[]) =>
   sanitizeFilters(feeds.map((id) => ({ id: `f${id}`, source: 'hirify', roleIds: [], keywords: 'BA', place: { kind: 'anywhere' }, remote: false, approved: true, enabled: true, feed: { id, name: `BA ${id}`, criteria: {} } })));
 
-test('25 ER-HIR-03: hirify отклонил ключ — проверка источника останавливается; другой сбой — только у своего фильтра', { skip: process.platform !== 'win32' }, async (t) => {
+test('hirify отклонил ключ — проверка источника останавливается; другой сбой — только у своего фильтра', async (t) => {
   const db = freshDb();
-  await saveSecret(db, HIRIFY_SECRET, 'test-key');
+  storeKey(t, db);
   let code = 'not_found';
   t.mock.method(globalThis, 'fetch', async (input: URL) =>
     input.pathname.includes('/feeds/7/')
@@ -147,9 +153,9 @@ test('25 ER-HIR-03: hirify отклонил ключ — проверка ист
   assert.equal(seen.length, 2, 'после отказа ключа остальные фильтры не спрашиваются');
 });
 
-test('05 DS-05: проверка доступа к hirify — одна карточка выдачи, вакансии не открываются', { skip: process.platform !== 'win32' }, async (t) => {
+test('проверка доступа к hirify — одна карточка выдачи, вакансии не открываются', async (t) => {
   const db = freshDb();
-  await saveSecret(db, HIRIFY_SECRET, 'test-key');
+  storeKey(t, db);
   repo.updateSettings(db, { filters: hirifyFilters(7) });
   const calls: string[] = [];
   t.mock.method(globalThis, 'fetch', async (input: URL) => {
@@ -159,4 +165,45 @@ test('05 DS-05: проверка доступа к hirify — одна карт�
   });
   assert.match((await createHirifySource(db).probe?.()) ?? '', /отдаёт вакансии/);
   assert.deepEqual(calls, ['/api/agent/feeds', '/api/agent/feeds/7/vacancies 1']);
+});
+
+test('hirify: «выключен» у поиска — это уведомления, а не сбор: читается любой поиск, чей фильтр включён', async (t) => {
+  const db = freshDb();
+  storeKey(t, db);
+  repo.updateSettings(db, { filters: feedFilters(7, 8) });
+  hirify(t, (path) => {
+    if (path === '/api/agent/feeds') return [{ id: 7, name: 'BA 7', is_active: false }, { id: 8, name: 'BA 8', is_active: true }];
+    const feed = /feeds\/(\d+)\//.exec(path)?.[1];
+    return feed ? [{ vacancy_id: Number(feed) * 10, title: 'Аналитик', slug: 'a' }] : { title: 'Аналитик', description: 'Текст' };
+  });
+  const found = await createHirifySource(db).fetch(context());
+  assert.deepEqual(found.map((p) => p.externalId).sort(), ['70', '80']);
+});
+
+test('hirify: приложение меняет только сохранённые поиски и открывает контакт — отклик и сообщения оттуда не уходят', async (t) => {
+  const asked = hirify(t, () => ({}));
+  const access = { db: freshDb(), key: 'demo-key' };
+  await saveFeed(access, 'BA', {});
+  await removeFeed(access, 'BA');
+  await hirifyReveal(access, '77');
+  const write = (path: HirifyWrite) => `POST ${path}`;
+  assert.deepEqual(asked, [write('/api/agent/setup/saved-search'), write('/api/agent/setup/saved-search'), write('/api/agent/vacancies/77/reveal')]);
+  // @ts-expect-error -- откликается только человек: такой путь не должен скомпилироваться
+  write('/api/agent/vacancies/77/apply');
+  // @ts-expect-error -- переписку ведёт только человек: такой путь не должен скомпилироваться
+  write('/api/agent/applications/77/reply');
+});
+
+test('hirify: сохранённый ключ включает источник, остальные источники не трогает', async (t) => {
+  const db = freshDb();
+  storeKey(t, db);
+  repo.updateSettings(db, { enabledSources: ['linkedin'] });
+  hirify(t, () => []);
+  const dir = mkdtempSync(join(tmpdir(), 'jf-key-'));
+  const app = serverOf(db, dir, dir);
+  t.after(() => app.close());
+  for (let i = 0; i < 2; i++) {
+    const { statusCode } = await app.inject({ method: 'PUT', url: '/api/sources/hirify/key', payload: { key: 'demo-key' } });
+    assert.deepEqual([statusCode, repo.getSettings(db).enabledSources], [200, ['linkedin', 'hirify']]);
+  }
 });

@@ -360,6 +360,8 @@ export const BLOCK_TEXT: Record<LinkedinBlock, { chip: string; reason: string; a
   },
 };
 
+export const LINKEDIN_LOGIN_HINT = 'нужны почта и пароль LinkedIn: вход через Google в этом окне не сработает';
+
 export type LinkedinState = 'idle' | 'collecting' | 'login_window' | LinkedinBlock;
 
 export const HIRIFY_FAILURES = ['login', 'limit', 'offline', 'error'] as const;

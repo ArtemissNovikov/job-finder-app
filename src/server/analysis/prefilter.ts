@@ -2,7 +2,7 @@ import { extractConditionsBlock, withConditions } from '../../shared/conditions.
 import { isRecord, oneOf, orNull, text } from '../../shared/read.ts';
 import { readFileSync } from 'node:fs';
 import type { Settings } from '../../shared/types.ts';
-import { buildUserPrompt, quoteInVacancy, readStructured, runClaude } from './claude.ts';
+import { UNTRUSTED_VACANCY, buildUserPrompt, quoteInVacancy, readStructured, runClaude } from './claude.ts';
 import type { AnalysisInput, CallFailure } from './types.ts';
 
 const FACTORS = ['banned_country', 'language', 'text_language'] as const;
@@ -50,10 +50,10 @@ export function createPrefilter(options: { sandboxDir: string; rulesPath: string
         return { kind: 'error', message: `не прочитаны правила rules/vacancy.md: ${error instanceof Error ? error.message : String(error)}` };
       }
       const instruction = extractPrefilterPrompt(rules);
-      if (!instruction) return { kind: 'error', message: 'в rules/vacancy.md не найдена инструкция предварительного отсева (06 PF-06)' };
+      if (!instruction) return { kind: 'error', message: 'в rules/vacancy.md не найдена инструкция предварительного отсева' };
       const conditionsBlock = extractConditionsBlock(rules);
-      if (!conditionsBlock) return { kind: 'error', message: 'в rules/vacancy.md не найден блок условий (06 CN-03)' };
-      const prompt = withConditions(instruction, settings.conditions, conditionsBlock);
+      if (!conditionsBlock) return { kind: 'error', message: 'в rules/vacancy.md не найден блок условий' };
+      const prompt = `${withConditions(instruction, settings.conditions, conditionsBlock)}\n${UNTRUSTED_VACANCY}`;
       const started = Date.now();
       const run = await runClaude({
         command,

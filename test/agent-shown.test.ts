@@ -1,4 +1,4 @@
-// ADR 0012: до «Да» человек видит всё, что запишется. Каждое действие меняет все свои поля, база до и после сверяется с текстом предложения.
+// До «Да» человек видит всё, что запишется. Каждое действие меняет все свои поля, база до и после сверяется с текстом предложения.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -216,7 +216,7 @@ const unseen = (leavesOf: Leaf[], detail: string, tz: string) =>
 for (const type of AGENT_ACTIONS) {
   const cases = CASES[type];
   for (const item of typeof cases === 'string' ? [] : cases) {
-    test(`ADR 0012: ${type}, ${item.what} — в предложении названо всё, что запишется`, async () => {
+    test(`${type}, ${item.what} — в предложении названо всё, что запишется`, async () => {
       const { db, id, interview } = world(item);
       const dir = mkdtempSync(join(tmpdir(), 'jf-shown-'));
       const deps: agent.AgentDeps = { db, sandboxDir: dir, dataDir: dir, proximityMapPath: join(dir, 'map.md'), storiesPath: join(dir, 'stories.md'), hirifyKey: async () => null, wake: () => undefined };
@@ -239,7 +239,7 @@ for (const type of AGENT_ACTIONS) {
   }
 }
 
-test('19 RS-16: пункты истории только переставлены — порядок назван; ничего не меняется — предлагать нечего', async () => {
+test('пункты истории только переставлены — порядок назван; ничего не меняется — предлагать нечего', async () => {
   const { db } = world({ what: '', params: () => ({}) });
   const dir = mkdtempSync(join(tmpdir(), 'jf-shown-'));
   const deps: agent.AgentDeps = { db, sandboxDir: dir, dataDir: dir, proximityMapPath: join(dir, 'map.md'), storiesPath: join(dir, 'stories.md'), hirifyKey: async () => null, wake: () => undefined };

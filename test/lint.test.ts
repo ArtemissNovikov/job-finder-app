@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { commentLines } from '../scripts/comment-rule.ts';
 import { compare, count, grown, parseCounts, parseReport, raised, tightened, withoutReason } from '../scripts/lint.ts';
+import { record } from '../src/shared/read.ts';
 
 const problem = (rule: string, file: string) => ({ rule, file, line: 1, message: '' });
 
@@ -45,4 +50,24 @@ test('линтер: комментарий считается построчно
   assert.deepEqual(commentLines([comment(` ${off} no-console -- журнал запуска`), comment('/ <reference types="vite/client" />'), comment('!/usr/bin/env node', 1, 'Shebang')], 'a.ts'), []);
   const types = comment('* @type {string}', 1, 'Block');
   assert.deepEqual([commentLines([types], 'a.mjs'), commentLines([types], 'a.ts')], [[], [1]]);
+});
+
+test('линтер: в сеть ходят только hirify и проверка «уже запущено» — запрос из любого другого файла сервера не проходит', () => {
+  const root = join(import.meta.dirname, '..');
+  const dir = mkdtempSync(join(tmpdir(), 'jf-lint-'));
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  // Правила с типами здесь не нужны: без node_modules рядом они не запустятся.
+  put('.oxlintrc.json', JSON.stringify({ ...record(JSON.parse(readFileSync(join(root, '.oxlintrc.json'), 'utf8'))), options: {} }));
+  put('scripts/comment-rule.ts', readFileSync(join(root, 'scripts', 'comment-rule.ts'), 'utf8'));
+  const allowed = ['src/server/sources/hirify.ts', 'src/server/health.ts'];
+  const closed = ['src/server/role.ts', 'src/server/sources/linkedin.ts', 'src/server/data/usage.ts', 'src/server/analysis/claude.ts', 'src/server/agent/actions/map.ts', 'src/server/brand-new.ts'];
+  for (const path of [...allowed, ...closed]) put(path, "export const send = () => fetch('https://example.com');\nexport const hidden = () => globalThis.fetch('https://example.com');\n");
+  const run = spawnSync(process.execPath, [join(root, 'node_modules', 'oxlint', 'bin', 'oxlint'), '-f', 'json', '.'], { cwd: dir, encoding: 'utf8' });
+  const found = parseReport(run.stdout).filter((p) => p.rule.includes('no-restricted-globals'));
+  const at = found.map((p) => `${closed.find((path) => p.file.endsWith(path)) ?? p.file}:${p.line}`);
+  assert.deepEqual(at.sort(), closed.flatMap((path) => [`${path}:1`, `${path}:2`]).sort());
+  assert.match(found[0].message, /в сеть ходят только/);
 });

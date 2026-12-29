@@ -1,4 +1,4 @@
-﻿# Ярлык «Job Finder» на рабочем столе (NFR-25): запускает launcher.ts свёрнутым окном, без терминала.
+﻿# Ярлык «Job Finder» на рабочем столе: запускает launcher.ts свёрнутым окном, без терминала.
 $root = Split-Path -Parent $PSScriptRoot
 $node = (Get-Command node -ErrorAction Stop).Source
 $desktop = [Environment]::GetFolderPath('Desktop')

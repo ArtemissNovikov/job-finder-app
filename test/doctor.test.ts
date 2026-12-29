@@ -1,4 +1,4 @@
-// Проверка установки (NFR-26) показывает подписку, но не то, чей это вход. Claude подставной, папка данных — временная.
+// Проверка установки показывает подписку, но не то, чей это вход. Claude подставной, папка данных — временная.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFile } from 'node:child_process';
@@ -36,7 +36,7 @@ const CASES: [string, unknown, RegExp][] = [
   ['ответ не разобран', `Logged in as ${Object.values(OWNER).join(', ')}`, /✗ Вход в Claude: не удалось прочитать claude auth status\n/],
 ];
 for (const [name, status, line] of CASES) {
-  test(`NFR-26: ${name} — почта и организация не печатаются`, async (t) => {
+  test(`${name} — почта и организация не печатаются`, async (t) => {
     const out = await doctor(t, status);
     assert.match(out, line);
     assert.doesNotMatch(out, /alex|demin|demo-org|example\.com/i);

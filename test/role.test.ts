@@ -1,4 +1,4 @@
-// «Роль» — данные профиля, а не код (06 раздел 6b, RL-01…RL-07; 20 — срез 2).
+// «Роль» — данные профиля, а не код.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,11 +18,11 @@ import type { Role } from '../src/shared/role.ts';
 
 const DEMO = join(import.meta.dirname, '..', 'prototype', 'profile', 'role.json');
 const RAW: Role = { ...DEFAULT_ROLE, ...sanitizeRole(JSON.parse(readFileSync(DEMO, 'utf8'))) };
-// У ролей в базе — постоянные номера (25, раздел 3.3): r1, r2… по порядку.
+// У ролей в базе — постоянные номера: r1, r2… по порядку.
 const ROLE: Role = { ...RAW, roles: withRoleIds(RAW.roles, []) };
 const RULES = readFileSync(join(import.meta.dirname, '..', 'rules', 'vacancy.md'), 'utf8').replace(/\r\n/g, '\n'); // git на Windows отдаёт файл с CRLF
 
-test('RL-01: у нового профиля роль пустая; в коде названий роли нет', () => {
+test('у нового профиля роль пустая; в коде названий роли нет', () => {
   assert.deepEqual(DEFAULT_SETTINGS.role, DEFAULT_ROLE);
   assert.deepEqual([DEFAULT_ROLE.roles, DEFAULT_ROLE.foreignProfessions], [[], []]);
   for (const file of ['src/server/analysis/title-screen.ts', 'src/server/contacts.ts', 'src/web/linkedin.ts']) {
@@ -30,11 +30,11 @@ test('RL-01: у нового профиля роль пустая; в коде �
   }
 });
 
-test('RL-03: роль подставляется в памятку анализа и инструкцию отсева на месте меток', () => {
+test('роль подставляется в памятку анализа и инструкцию отсева на месте меток', () => {
   const memo = extractMemo(RULES)!;
   const prefilter = extractPrefilterPrompt(RULES)!;
   for (const mark of ['{{чужие профессии}}', '{{правила роли}}', '{{грейды}}']) assert.ok(memo.includes(mark), `в памятке — метка ${mark}`);
-  assert.doesNotMatch(memo, /уже отобраны фильтрами|Грейд источником не отобран/, 'памятка не говорит, что роль и грейд отобрал источник (06 раздел 8)');
+  assert.doesNotMatch(memo, /уже отобраны фильтрами|Грейд источником не отобран/, 'памятка не говорит, что роль и грейд отобрал источник');
   assert.doesNotMatch(memo, /аналитик|Product Owner|C1/, 'в памятке нет роли и уровня языка одного человека');
 
   const filled = withRole(memo, ROLE);
@@ -51,11 +51,11 @@ test('RL-03: роль подставляется в памятку анализ�
   assert.match(empty, /6\. Особых правил у соискателя нет\./);
   assert.match(empty, /Таблица ролей соискателя не задана: роль и грейд не оценивай\./);
 
-  // 06 версия 1.18: в отсев роль не подставляется — грейд и особые правила оценивает анализ.
+  // В отсев роль не подставляется — грейд и особые правила оценивает анализ.
   for (const mark of ['{{чужие профессии}}', '{{правила роли}}', '{{грейды}}']) assert.ok(!prefilter.includes(mark), `в отсеве нет метки ${mark}`);
 });
 
-test('RL-05: кто нанимает на роль — из роли; без роли инструкция поиска контактов общая', () => {
+test('кто нанимает на роль — из роли; без роли инструкция поиска контактов общая', () => {
   const text = contactInstructions(ROLE);
   assert.match(text, /3 — нанимающий менеджер: руководитель аналитики/);
   assert.match(text, /"HR business partner", "head of analysis" или "lead business analyst" — по ролям выше/);
@@ -64,22 +64,22 @@ test('RL-05: кто нанимает на роль — из роли; без р�
   assert.match(empty, /"HR business partner", руководителя по названию вакансии — по ролям выше/);
 });
 
-test('RL-07: роль загружается из файла папки профиля один раз, пока в базе пустая', () => {
+test('роль загружается из файла папки профиля один раз, пока в базе пустая', () => {
   const db = openDb(':memory:');
   migrate(db);
   const dir = mkdtempSync(join(tmpdir(), 'jf-role-'));
   const path = join(dir, 'role.json');
   assert.equal(seedRole(db, path), false, 'файла нет — роль остаётся пустой');
-  writeFileSync(path, JSON.stringify({ name: 'Повар', targetTitles: ['Line Cook', 'Sous Chef'], juniorStop: 'да', лишнее: 1 })); // прежнее поле с неверным значением, 06 версия 1.18
+  writeFileSync(path, JSON.stringify({ name: 'Повар', targetTitles: ['Line Cook', 'Sous Chef'], juniorStop: 'да', лишнее: 1 })); // прежнее поле с неверным значением
   assert.equal(seedRole(db, path), true);
-  assert.deepEqual(repo.getSettings(db).role, { ...DEFAULT_ROLE, name: 'Повар' }, 'неверные и прежние поля отброшены; целевые названия в таблицу не переносятся (RL-09)');
+  assert.deepEqual(repo.getSettings(db).role, { ...DEFAULT_ROLE, name: 'Повар' }, 'неверные и прежние поля отброшены; целевые названия в таблицу не переносятся');
   writeFileSync(path, JSON.stringify({ name: 'Другая' }));
   assert.equal(seedRole(db, path), false, 'роль в базе уже есть — файл не читается');
 
-  // role.json в прежнем виде (до 06 версии 1.18) — переводится (RL-09): чужие профессии — отдельным списком, отметка Junior — особым правилом «Грейд: …».
+  // role.json в прежнем виде — переводится: чужие профессии — отдельным списком, отметка Junior — особым правилом «Грейд: …».
   const legacy = openDb(':memory:');
   migrate(legacy);
-  writeFileSync(path, JSON.stringify({ name: 'Повар', stopTitles: ['Pastry'], juniorStop: true, otherProfessions: ['Кондитер'] })); // прежние поля, 06 версия 1.18
+  writeFileSync(path, JSON.stringify({ name: 'Повар', stopTitles: ['Pastry'], juniorStop: true, otherProfessions: ['Кондитер'] })); // прежние поля
   assert.equal(seedRole(legacy, path), true);
   const role = repo.getSettings(legacy).role;
   assert.deepEqual(role.foreignProfessions, ['pastry', 'кондитер']);
@@ -87,7 +87,7 @@ test('RL-07: роль загружается из файла папки проф
   assert.deepEqual(role.roles, [], 'таблица сама не заполняется — её заполняет соискатель через агента');
 });
 
-test('06 GR-02, RL-09: таблица ролей и грейдов — разбор ячеек, строка словами, перенос прежней роли', () => {
+test('таблица ролей и грейдов — разбор ячеек, строка словами, перенос прежней роли', () => {
   const { roles } = sanitizeRole({
     roles: [
       { name: ' Повар ', aliases: ['Line Cook', 'Line Cook', ''], grades: { intern: 'нет', junior: false, middle: true, senior: { fits: true, condition: 'если кухня до 20 человек' }, lead: 'не подходит, если обязательно управление людьми' } },
@@ -107,7 +107,7 @@ test('06 GR-02, RL-09: таблица ролей и грейдов — разб�
   assert.equal(rolesDiff([cook], [cook]), null);
   assert.equal(rolesDiff([cook], []), `− ${roleRowText(cook)}`);
 
-  // RL-09: «Не мои» → чужие профессии; фраза грейда → особое правило; целевые названия в таблицу не переносятся.
+  // «Не мои» → чужие профессии; фраза грейда → особое правило; целевые названия в таблицу не переносятся.
   const old = { name: 'повар', targetTitles: ['cook'], stopTitles: ['pastry'], ['grade' + 'Rule']: 'Senior — подходит.', memoRules: ['ночные смены — far'] };
   const moved = { ...DEFAULT_ROLE, ...sanitizeRole(upgradeRole(old)) };
   assert.deepEqual(moved.foreignProfessions, ['pastry']);
@@ -121,7 +121,7 @@ test('06 GR-02, RL-09: таблица ролей и грейдов — разб�
 
 const action = (op: string, type: string, params: unknown, proposal: number | null = null) => ({ op, type, proposal, summary: type, params_json: JSON.stringify(params) });
 
-test('RL-02: роль меняет только агент — предложение, «да», журнал, отмена; сразу и через settings — нельзя', async () => {
+test('роль меняет только агент — предложение, «да», журнал, отмена; сразу и через settings — нельзя', async () => {
   const db = openDb(':memory:');
   migrate(db);
   repo.updateSettings(db, { role: ROLE });
@@ -161,7 +161,7 @@ test('RL-02: роль меняет только агент — предложе�
     last.proposals[0].detail,
     /^Роль · Роли и грейды: Бизнес- и системный аналитик .*Junior — не подходит; .* → Бизнес- и системный аналитик .*Junior — подходит; .* \| \+ Delivery Manager: Intern — подходит; Junior — подходит; Middle — подходит; Senior — не подходит; Lead и выше — не подходит, если нет своей команды$/,
   );
-  assert.doesNotMatch(last.proposals[0].detail, /Product Owner/, 'неизменённая строка в предложении не показывается (RL-02)');
+  assert.doesNotMatch(last.proposals[0].detail, /Product Owner/, 'неизменённая строка в предложении не показывается');
   assert.deepEqual(repo.getSettings(db).role, ROLE, 'предложение ничего не меняет');
 
   conv = await agent.sendMessage(deps, null, 'да');
@@ -177,9 +177,9 @@ test('RL-02: роль меняет только агент — предложе�
   assert.equal(sanitizeSettings({ role: { ...ROLE, name: 'x' } }).role, undefined, 'форма настроек роль не меняет');
 });
 
-// --- Правила сообщений (16 MS-01…MS-04; 20 — срез 4) ---
+// --- Правила сообщений ---
 
-test('20, срез 4: тексты для модели лежат в rules/, документы проекта приложение не читает', () => {
+test('тексты для модели лежат в rules/, документы проекта приложение не читает', () => {
   const config = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'config.ts'), 'utf8');
   assert.match(config, /rulesPath: join\(import\.meta\.dirname, '\.\.', '\.\.', 'rules', 'vacancy\.md'\)/);
   assert.match(config, /stylePath: join\(import\.meta\.dirname, '\.\.', '\.\.', 'rules', 'messages\.md'\)/);
@@ -189,7 +189,7 @@ test('20, срез 4: тексты для модели лежат в rules/, д�
   assert.doesNotMatch(style, /6\+ лет|С уважением, [А-ЯЁ][а-яё]+ [А-ЯЁ]|Best regards, [A-Z][a-z]+ [A-Z]/, 'вступления и подписи одного человека в общих правилах нет');
 });
 
-test('16 MS-03: правила сообщений загружаются из файла папки профиля один раз, пока в базе пусто', () => {
+test('правила сообщений загружаются из файла папки профиля один раз, пока в базе пусто', () => {
   const db = openDb(':memory:');
   migrate(db);
   const path = join(mkdtempSync(join(tmpdir(), 'jf-msg-')), 'message-rules.json');
@@ -200,7 +200,7 @@ test('16 MS-03: правила сообщений загружаются из ф
   assert.equal(seedMessageRules(db, path), false, 'правила в базе уже есть');
 });
 
-test('16 MS-02: правила сообщений меняет только агент — предложение, «да», журнал, отмена', async () => {
+test('правила сообщений меняет только агент — предложение, «да», журнал, отмена', async () => {
   const db = openDb(':memory:');
   migrate(db);
   repo.updateSettings(db, { messageRules: ['Подпись: Алекс Демин'] });

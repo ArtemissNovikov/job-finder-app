@@ -4,7 +4,7 @@ import type { ProximityEntry } from '../src/shared/types.ts';
 import { VACANCIES } from './data.ts';
 import { chatField, idOf } from './page.ts';
 
-test('25 ER-MOD: приложение закрыли, пока агент отвечал, — реплика на месте, «Повторить» приносит ответ', async ({ page }) => {
+test('приложение закрыли, пока агент отвечал, — реплика на месте, «Повторить» приносит ответ', async ({ page }) => {
   await page.goto('/');
   await page.locator('tr', { hasText: VACANCIES[5].title }).click();
   await page.locator('.card').getByRole('button', { name: /Агент/ }).click();
@@ -19,7 +19,7 @@ test('25 ER-MOD: приложение закрыли, пока агент отв
 });
 
 for (const where of ['общий чат', 'чат вакансии']) {
-  test(`ADR 0012: страницу обновили, пока агент отвечает, — ответ появляется сам: ${where}`, async ({ page }) => {
+  test(`страницу обновили, пока агент отвечает, — ответ появляется сам: ${where}`, async ({ page }) => {
     const chat = page.locator('.chat');
     const open = async () => {
       if (where === 'общий чат') return page.getByRole('button', { name: /Агент/ }).first().click();
@@ -50,7 +50,7 @@ for (const where of ['общий чат', 'чат вакансии']) {
   });
 }
 
-test('ADR 0012: «Да» у каждого предложения и «Да» у последнего — записано, отменяется', async ({ page }) => {
+test('«Да» у каждого предложения и «Да» у последнего — записано, отменяется', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(e.message));
@@ -89,7 +89,7 @@ test('ADR 0012: «Да» у каждого предложения и «Да» у
   expect(errors, 'ошибки в консоли браузера').toEqual([]);
 });
 
-test('NFR-35: пустой чат предупреждает, что контакты и личные данные писать не нужно; в общем — советует приложить резюме файлом', async ({ page }) => {
+test('пустой чат предупреждает, что контакты и личные данные писать не нужно; в общем — советует приложить резюме файлом', async ({ page }) => {
   await page.request.delete('/api/agent/settings');
   await page.goto('/');
   await page.getByRole('button', { name: /Агент/ }).first().click();
@@ -103,7 +103,7 @@ test('NFR-35: пустой чат предупреждает, что конта�
   await expect(log).not.toContainText('файлом');
 });
 
-test('ADR 0012: «да» словами — о том, что на экране: предложение из другой вкладки не записывается, показанное — записывается', async ({ page, context }) => {
+test('«да» словами — о том, что на экране: предложение из другой вкладки не записывается, показанное — записывается', async ({ page, context }) => {
   const map = async () => {
     const entries: ProximityEntry[] = await (await page.request.get('/api/profile/map')).json();
     return entries.map((e) => e.subject);

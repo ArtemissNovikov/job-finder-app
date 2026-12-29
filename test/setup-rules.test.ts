@@ -1,7 +1,8 @@
-// Правила экрана настройки и фильтров (25): каждое держит свой тест. Мир — test/setup-world.ts, данные вымышленные.
+// Правила экрана настройки и фильтров: каждое держит свой тест. Мир — test/setup-world.ts, данные вымышленные.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as agent from '../src/server/agent.ts';
+import { createFilterCheck } from '../src/server/filter-check.ts';
 import { upsertMapEntry } from '../src/server/profile.ts';
 import * as repo from '../src/server/repo.ts';
 import * as resumeUpload from '../src/server/resume-upload.ts';
@@ -38,7 +39,7 @@ function sources(...replies: Parameters<typeof world>[0] & object) {
   return { ...w, talk, events, row, check };
 }
 
-test('25 ER-MOD-05: лимит подписки исчерпан — сказано прямо, со временем сброса; сделанное цело, есть «Повторить»', async () => {
+test('лимит подписки исчерпан — сказано прямо, со временем сброса; сделанное цело, есть «Повторить»', async () => {
   const w = sources();
   w.deps.agent.run = async () => ({ kind: 'limit', resetAt: new Date(2027, 0, 1, 21, 30), message: 'usage limit' });
   await w.talk('sources', 'предложи фильтры');
@@ -48,7 +49,7 @@ test('25 ER-MOD-05: лимит подписки исчерпан — сказа�
   assert.equal(agentFailed, true);
 });
 
-test('25 ER-INT-05, UC-15: перед ответом список сверен с аккаунтом hirify; поиска нет — «!», отметка и числа сняты, проверить нельзя; нашёлся — «!» снят', async (t) => {
+test('перед ответом список сверен с аккаунтом hirify; поиска нет — «!», отметка и числа сняты, проверить нельзя; нашёлся — «!» снят', async (t) => {
   const account = hirifyAccount(t, 'Повара', 'Гриль');
   const w = sources();
   repo.updateSettings(w.db, { filters: [hirify('f1', 'Повара'), hirify('f2', 'Гриль', { keywords: 'grill', feed: feed('Гриль', 2) })] });
@@ -72,7 +73,7 @@ test('25 ER-INT-05, UC-15: перед ответом список сверен �
   assert.deepEqual([w.row('f1')?.filter.reset, w.row('f1')?.blocked], [null, null], 'общий агент сверяет так же');
 });
 
-test('25 UC-17, ER-HIR-07: «✕» у фильтра hirify удаляет и поиск в аккаунте; отказ hirify — строка на месте и об этом сказано', async (t) => {
+test('«✕» у фильтра hirify удаляет и поиск в аккаунте; отказ hirify — строка на месте и об этом сказано', async (t) => {
   const account = hirifyAccount(t, 'Повара');
   const w = sources();
   repo.updateSettings(w.db, { filters: [hirify('f1', 'Повара')] });
@@ -84,7 +85,7 @@ test('25 UC-17, ER-HIR-07: «✕» у фильтра hirify удаляет и п
   assert.deepEqual([account.feeds, setup.viewOf(w.deps).filters], [[], []]);
 });
 
-test('25 UC-17: удалённый фильтр — строкой в разговоре; агент её видит, и ему сказано снова не предлагать', async (t) => {
+test('удалённый фильтр — строкой в разговоре; агент её видит, и ему сказано снова не предлагать', async (t) => {
   hirifyAccount(t);
   const w = sources();
   repo.updateSettings(w.db, { filters: [filter()] });
@@ -96,7 +97,7 @@ test('25 UC-17: удалённый фильтр — строкой в разго
   assert.match(system, /Удалённый им фильтр снова не предлагай/);
 });
 
-test('25 UC-18: сменили слова у фильтра hirify — в аккаунте новый поиск вместо прежнего', async (t) => {
+test('сменили слова у фильтра hirify — в аккаунте новый поиск вместо прежнего', async (t) => {
   const account = hirifyAccount(t, 'Повара');
   const w = sources({ reply: 'Меняю.', actions: [act('filters_set', { filters: [{ id: 'f1', keywords: 'grill cook', criteria: { q: 'grill' } }] })] });
   repo.updateSettings(w.db, { filters: [hirify('f1', 'Повара')] });
@@ -106,14 +107,43 @@ test('25 UC-18: сменили слова у фильтра hirify — в акк
   assert.deepEqual(account.feeds.map((f) => [f.name, f.criteria]), [[saved?.feed?.name, { q: 'grill' }]]);
 });
 
-test('25 UC-02: настройка открывается на шаге, который был открыт, когда человек остановился', () => {
+test('пока агент шага отвечает, вторая реплика и «Да» не принимаются — и не остаются в разговоре без ответа', async (t) => {
+  hirifyAccount(t);
+  const w = sources();
+  w.hang();
+  await w.talk('sources', 'предложи фильтры');
+  await assert.rejects(setup.say(w.deps, 'sources', 'и ещё для Сербии'), /агент ещё отвечает/);
+  await assert.rejects(setup.confirm(w.deps, 'sources', []), /агент ещё отвечает/);
+  const { conversation, thinking } = setup.viewOf(w.deps);
+  assert.deepEqual([conversation?.messages.map((m) => m.text), thinking, w.heard.length], [['предложи фильтры'], true, 1]);
+});
+
+test('приложение закрыли посреди проверки фильтров — после запуска правки открыты, отмеченный «Подходит» цел, остальные снова «не проверен»', async () => {
+  const w = sources();
+  repo.updateSettings(w.db, { filters: [filter({ approved: true }), filter({ id: 'f2', keywords: 'chef' })] });
+  w.deps.check = createFilterCheck({ db: w.db, sources: [{ id: 'linkedin', name: 'LinkedIn', fetch: async () => [], preview: () => new Promise(() => undefined) }] });
+  setup.startFilterCheck(w.deps);
+  assert.throws(() => setup.toggleGrade(w.deps, 'r1', 'lead', true), /идёт проверка фильтров/);
+
+  const db = w.restart();
+  const deps = w.setupOf(db);
+  const { check, filters } = setup.viewOf(deps);
+  assert.deepEqual([check, filters.map((f) => f.state)], [{ running: false, pending: 1 }, ['approved', 'new']]);
+  setup.countryAct(deps, { op: 'restore', list: 'anyFormat', country: 'AM' });
+  assert.deepEqual(repo.getSettings(db).conditions.anyFormat, ['AM', 'RS']);
+  setup.startFilterCheck(deps);
+  await wait();
+  assert.deepEqual(setup.viewOf(deps).filters.map((f) => f.state), ['approved', 'checked'], 'и проверить можно заново');
+});
+
+test('настройка открывается на шаге, который был открыт, когда человек остановился', () => {
   const w = sources();
   setup.openStep(w.deps, 'did');
   const deps = w.setupOf(w.restart());
   assert.deepEqual([setup.viewOf(deps).openStep, setup.viewOf(deps).far], ['did', 'sources']);
 });
 
-test('25 UC-03: обязательное убрал агент по словам человека — шаг снова не закрыт и становится дальним', async () => {
+test('обязательное убрал агент по словам человека — шаг снова не закрыт и становится дальним', async () => {
   const w = sources({ reply: 'Убрал.', actions: [act('map_delete', { subject: 'Гриль' })] });
   setup.openStep(w.deps, 'did');
   await w.talk('did', 'гриль убери');
@@ -121,7 +151,7 @@ test('25 UC-03: обязательное убрал агент по словам
   assert.deepEqual([steps[2].closed, far, steps[5].available], [false, 'did', false]);
 });
 
-test('25 UC-06, 22: резюме заменили — сверку предлагает и агент шага «Опыт: чего не делали»', async () => {
+test('резюме заменили — сверку предлагает и агент шага «Опыт: чего не делали»', async () => {
   const w = sources();
   const { id, found } = await resumeUpload.receive(w.agent.dataDir, new Uint8Array(Buffer.from('Alex Demin\nalex.demo@example.com\n\nLine cook with sushi experience in restaurants.\nLumen Bistro — Line Cook, 2019–2024', 'utf8')), 'cv-2.txt', w.db);
   setup.confirmResume(w.deps, id, found, 'en');
@@ -134,7 +164,7 @@ test('25 UC-06, 22: резюме заменили — сверку предла�
   assert.match(w.heard[calls].prompt, /вернулся на этот шаг после правки более раннего шага/);
 });
 
-test('25 FL-02: «Подходит» и возврат в работу — строками в разговоре, агент их видит', async (t) => {
+test('«Подходит» и возврат в работу — строками в разговоре, агент их видит', async (t) => {
   hirifyAccount(t);
   const w = sources();
   repo.updateSettings(w.db, { filters: [filter()] });
@@ -148,7 +178,7 @@ test('25 FL-02: «Подходит» и возврат в работу — ст�
   for (const line of said) assert.ok(prompt.includes(`[событие] ${line}`), line);
 });
 
-test('25 FL-01: закрыть шаг дальше дальнего нельзя — ни отметки, ни перехода', () => {
+test('закрыть шаг дальше дальнего нельзя — ни отметки, ни перехода', () => {
   const w = sources();
   w.at('role', []);
   const { onboarding } = repo.getSettings(w.db);
@@ -158,7 +188,7 @@ test('25 FL-01: закрыть шаг дальше дальнего нельзя
   assert.deepEqual([after.steps.didnt.closed, after.openStep], [false, 'role']);
 });
 
-test('25 FL-05: отметка снята из-за стран — строка и в «Условиях», и в «Источниках», кто бы страну ни убрал', async (t) => {
+test('отметка снята из-за стран — строка и в «Условиях», и в «Источниках», кто бы страну ни убрал', async (t) => {
   hirifyAccount(t);
   const byAgent = { reply: 'Убрал.', actions: [act('conditions_set', { anyFormat: { add: [], remove: ['Сербия'] } })] };
   for (const who of ['человек', 'агент'] as const) {
@@ -173,7 +203,7 @@ test('25 FL-05: отметка снята из-за стран — строка 
   }
 });
 
-test('25 ER-CHK-03: после проверки в разговоре — сколько не проверено, что и почему', async () => {
+test('после проверки в разговоре — сколько не проверено, что и почему', async () => {
   const w = sources();
   repo.updateSettings(w.db, { filters: [filter(), filter({ id: 'f2', keywords: 'сбой' })] });
   const failed = setup.viewOf(w.deps).filters[1].title;

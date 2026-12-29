@@ -28,7 +28,7 @@ for (const [why, { source = 'hirify', text, contact = null, shows }] of Object.e
   'в Telegram не зовут': { text: 'Откликайтесь на сайте.', shows: 0 },
   'вакансия не из hirify': { source: 'linkedin', text: 'Резюме присылайте в Telegram.', shows: 0 },
 })) {
-  test(`CR-12: платный показ контакта hirify — ${why}: показов ${shows}`, async (t) => {
+  test(`платный показ контакта hirify — ${why}: показов ${shows}`, async (t) => {
     const db = memory();
     const asked = hirify(t, () => ({ contact: 'https://t.me/demo_recruiter' }));
     ingest(db, source, { externalId: '77', url: 'https://example.com/77', title: 'BA', company: 'Acme', description: `${text} ${'Нужен SQL. '.repeat(20)}`, publishedAt: null });
@@ -41,7 +41,7 @@ for (const [why, { source = 'hirify', text, contact = null, shows }] of Object.e
   });
 }
 
-test('CR-12: показ контакта hirify потрачен один раз — ник сохранён, даже если поиск людей сорвался; у двух вакансий компании — два ника', async (t) => {
+test('показ контакта hirify потрачен один раз — ник сохранён, даже если поиск людей сорвался; у двух вакансий компании — два ника', async (t) => {
   const db = memory();
   const asked = hirify(t, (path) => ({ contact: `https://t.me/demo_${path.split('/').at(-2)}` }));
   for (const id of ['77', '78']) ingest(db, 'hirify', { externalId: id, url: `https://example.com/${id}`, title: `BA ${id}`, company: 'Acme', description: `Вакансия ${id}. Резюме присылайте в Telegram. ${'Нужен SQL. '.repeat(20)}`, publishedAt: null });
@@ -59,7 +59,7 @@ test('CR-12: показ контакта hirify потрачен один раз
   assert.deepEqual(asked, ['77', '78'].map((id) => `POST /api/agent/vacancies/${id}/reveal`));
 });
 
-test('CR-12: показали контакт, а ника в нём нет — второй раз показ не тратится', async (t) => {
+test('показали контакт, а ника в нём нет — второй раз показ не тратится', async (t) => {
   const db = memory();
   const asked = hirify(t, () => ({ contact: 'https://example.com/form' }));
   ingest(db, 'hirify', { externalId: '77', url: 'https://example.com/77', title: 'BA', company: 'Acme', description: `Резюме присылайте в Telegram. ${'Нужен SQL. '.repeat(20)}`, publishedAt: null });
@@ -69,7 +69,7 @@ test('CR-12: показали контакт, а ника в нём нет — �
   assert.equal(asked.length, 1);
 });
 
-test('06 TR-03: у hirify читаются только вакансии, прошедшие отбор по названию', async (t) => {
+test('у hirify читаются только вакансии, прошедшие отбор по названию', async (t) => {
   const db = memory();
   storeKey(t, db);
   repo.updateSettings(db, { filters: feedFilters(7), role: { ...DEFAULT_ROLE, ...sanitizeRole({ roles: [{ name: 'Аналитик', grades: {} }] }) } });
@@ -84,7 +84,7 @@ test('06 TR-03: у hirify читаются только вакансии, про
   assert.deepEqual(readIds(asked), [1, 3]);
 });
 
-test('25 ER-CHK-06: у hirify — не больше десяти страниц на фильтр, и в проверке фильтров, и в обычной', async (t) => {
+test('у hirify — не больше десяти страниц на фильтр, и в проверке фильтров, и в обычной', async (t) => {
   const db = memory();
   storeKey(t, db);
   repo.updateSettings(db, { filters: feedFilters(7, 8) });
@@ -103,7 +103,7 @@ test('25 ER-CHK-06: у hirify — не больше десяти страниц 
 });
 
 const REFUSALS = ['quota_exhausted', 'rate_limited', 'reasonable_rate_limit_exceeded', 'unauthenticated', 'access_restricted', 'action_required'];
-test('04 C-10, 07 П-3: hirify отказал по лимиту или доступу — новых запросов нет, прочитанное сохранено', async (t) => {
+test('hirify отказал по лимиту или доступу — новых запросов нет, прочитанное сохранено', async (t) => {
   const db = memory();
   storeKey(t, db);
   repo.updateSettings(db, { filters: feedFilters(7) });

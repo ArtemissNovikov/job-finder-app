@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { migrate, openDb } from '../src/server/db.ts';
 import { ingest } from '../src/server/collector.ts';
 import * as repo from '../src/server/repo.ts';
+import * as agent from '../src/server/agent.ts';
 import * as app from '../src/server/applications.ts';
 import * as interviews from '../src/server/interviews.ts';
 import * as review from '../src/server/interview-review.ts';
@@ -16,8 +17,8 @@ import { track } from '../src/server/tasks.ts';
 import { workingCount, workingOn } from '../src/server/working.ts';
 import { idleWorker } from './support.ts';
 
-// Разбор интервью по транскрипту (08 TP-5c): чтение файла (IR-02), «кто вы» (IR-04), состояния (IR-10),
-// проверка ссылок на реплики (IR-07), замена транскрипта (IR-11), интервью «задним числом» (IR-03).
+// Разбор интервью по транскрипту: чтение файла, «кто вы», состояния,
+// проверка ссылок на реплики, замена транскрипта, интервью «задним числом».
 
 const LONG = 'Я описал процесс с периодом охлаждения, согласовал его с юристами и поддержкой, после запуска обращения снизились на треть.';
 const DIALOG = [
@@ -57,7 +58,7 @@ const RAW = {
   proposals: [],
 };
 
-test('транскрипт: реплики «[время] Имя: текст», .vtt, .json и сплошной текст (IR-02)', () => {
+test('транскрипт: реплики «[время] Имя: текст», .vtt, .json и сплошной текст', () => {
   const lines = parseTranscript(text());
   assert.equal(lines.diarized, true);
   assert.equal(lines.turns.length, 6);
@@ -93,7 +94,7 @@ test('транскрипт: реплики «[время] Имя: текст», 
   assert.throws(() => parseTranscript('Коротко.'), TranscriptError);
 });
 
-test('NFR-36: имя говорящего с одной репликой в запрос к модели не попадает', () => {
+test('имя говорящего с одной репликой в запрос к модели не попадает', () => {
   const me = 'Alex Demin';
   const guest = (line: string, said = 'Добрый день, я подключилась на минуту.') => `${line} ${said}`;
   const plain = DIALOG.map(([who, said]) => `${who}: ${said}`).join('\n');
@@ -116,7 +117,7 @@ test('NFR-36: имя говорящего с одной репликой в за
   }
 });
 
-test('NFR-36: имя уходит из подписи и в виде «Фамилия, Имя», и с компанией в скобках; список участников не уходит', () => {
+test('имя уходит из подписи и в виде «Фамилия, Имя», и с компанией в скобках; список участников не уходит', () => {
   const says = ['Расскажите о себе и о последнем проекте, пожалуйста?', LONG, 'Был ли у вас опыт с требованиями регулятора?', LONG];
   const talk = (sign: (name: string, at: string) => string, guest: string, me: string) => says.map((said, i) => `${sign(i % 2 ? me : guest, `0:0${i}`)}${said}`).join('\n\n');
   for (const [what, file] of [
@@ -145,7 +146,7 @@ test('NFR-36: имя уходит из подписи и в виде «Фами�
   assert.match(said, /Расскажите о себе/);
 });
 
-test('IR-05: фраза с двоеточием, начатая названием компании, — слова соискателя, а не новый говорящий', () => {
+test('фраза с двоеточием, начатая названием компании, — слова соискателя, а не новый говорящий', () => {
   const vtt = (lines: string[]) => `WEBVTT\n\n${lines.map((line, i) => `00:00:${10 + i}.000 --> 00:00:${11 + i}.000\n${line}`).join('\n\n')}`;
   for (const phrase of ['Google Cloud — это отдельная история: мы его выбрали сами.', 'Lumen Pay, где я работал три года: там я вёл сверку.', 'Lumen Pay, которую купили: я ушёл раньше.']) {
     const lines = [`Анна: Расскажите про опыт. ${LONG}`, `Пётр: Я работал аналитиком. ${LONG}`, phrase, ...[1, 2].flatMap(() => [`Анна: А дальше? ${LONG}`, `Пётр: Другой проект. ${LONG}`])];
@@ -157,7 +158,7 @@ test('IR-05: фраза с двоеточием, начатая название
   }
 });
 
-test('IR-05: говорящие не подписаны — речь после слов «Участники проекта» не пропадает', () => {
+test('говорящие не подписаны — речь после слов «Участники проекта» не пропадает', () => {
   const said = ['Lumen Pay был заказчиком', 'Да, у нас было три команды и один заказчик', 'Потом, когда всё запустили, ошибок стало меньше'];
   for (const file of [`Расскажите о проекте. ${LONG}\nУчастники проекта:\n${said.join('\n')}\n${LONG}`, `Участники проекта:\n${said.slice(1).join('\n')}\n${LONG} ${LONG}`]) {
     const text = parseTranscript(file).turns.map((t) => t.text).join(' ');
@@ -165,7 +166,7 @@ test('IR-05: говорящие не подписаны — речь после 
   }
 });
 
-test('IR-05: «Важно: …» в речи — не говорящий, реплика не рвётся', () => {
+test('«Важно: …» в речи — не говорящий, реплика не рвётся', () => {
   const plain = DIALOG.map(([who, said]) => `${who}: ${said}`).join('\n');
   for (const [what, file] of [
     ['слово из речи', `${plain}\nВажно: оклад до вычета налогов.`],
@@ -178,7 +179,7 @@ test('IR-05: «Важно: …» в речи — не говорящий, реп
   }
 });
 
-test('«кто вы» — по имени из шапки резюме; дата — из имени файла (IR-03, IR-04)', () => {
+test('«кто вы» — по имени из шапки резюме; дата — из имени файла', () => {
   assert.equal(guessMe(['Мария Соколова', 'Alex Demin'], ['Alex Demin']), 'Alex Demin');
   assert.equal(guessMe(['Speaker 1', 'Speaker 2'], ['Alex Demin']), null);
   assert.equal(dateFromName('Kappa screen 2026-11-05.txt'), '2026-11-05');
@@ -186,7 +187,7 @@ test('«кто вы» — по имени из шапки резюме; дата
   assert.equal(dateFromName('interview.txt'), null);
 });
 
-test('файл в UTF-16 и Windows-1251 читается текстом, а не «не текстовым файлом» (IR-02)', () => {
+test('файл в UTF-16 и Windows-1251 читается текстом, а не «не текстовым файлом»', () => {
   const sample = text();
   assert.equal(decodeText(new TextEncoder().encode(sample)), sample);
   const utf16 = new Uint8Array(2 + sample.length * 2);
@@ -201,7 +202,7 @@ test('файл в UTF-16 и Windows-1251 читается текстом, а н�
   assert.equal(decodeText(cp1251), sample);
 });
 
-test('интервью сегодня без времени — не «в будущем»: до полудня берётся текущая минута (IR-03)', () => {
+test('интервью сегодня без времени — не «в будущем»: до полудня берётся текущая минута', () => {
   const tz = 'UTC';
   const at = (iso: string) => interviews.pastStart('2026-11-05', null, tz, new Date(iso))!.toISOString();
   assert.equal(at('2026-11-05T09:30:40Z'), '2026-11-05T09:30:00.000Z', 'сегодня утром — сейчас');
@@ -214,7 +215,7 @@ test('интервью сегодня без времени — не «в буд
   assert.equal(interviews.pastStart('2026-03-29', null, 'Asia/Beirut')?.toISOString(), '2026-03-29T09:00:00.000Z', 'в этот день нет полуночи — дата есть');
 });
 
-test('два разбора по одному отклику: огонёк и счётчик «идёт» живут до конца обоих (UI-01)', async () => {
+test('два разбора по одному отклику: огонёк и счётчик «идёт» живут до конца обоих', async () => {
   const { db, vacancyId } = setup();
   const finish: (() => void)[] = [];
   const start = () => track(db, vacancyId, 'review', () => new Promise<boolean>((resolve) => finish.push(() => resolve(false))), (ok) => ok);
@@ -261,7 +262,7 @@ test('отказ запроса — 4xx с понятной причиной, а
   await api.close();
 });
 
-test('интервью «задним числом» статус отклика не меняет; будущая дата — отказ (IR-03)', () => {
+test('интервью «задним числом» статус отклика не меняет; будущая дата — отказ', () => {
   const { db, vacancyId } = setup();
   const status = () => db.prepare('SELECT status FROM vacancies WHERE id = ?').get(vacancyId)?.status;
   assert.equal(status(), 'applied');
@@ -272,7 +273,7 @@ test('интервью «задним числом» статус отклика
   assert.throws(() => interviews.addPast(db, { vacancyId, stage: 'other', stageName: ' ', startsAt: new Date(Date.now() - 1000), employerTz: 'UTC' }), app.ActionError);
 });
 
-test('состояния: нет → не разобран → кто вы → загружен → готов → устарел (IR-10, IR-11)', async () => {
+test('состояния: нет → не разобран → кто вы → загружен → готов → устарел', async () => {
   const { db, interviewId } = setup();
   const sandboxDir = join(mkdtempSync(join(tmpdir(), 'review-test-')), 'sandbox');
   mkdirSync(sandboxDir);
@@ -288,7 +289,7 @@ test('состояния: нет → не разобран → кто вы → �
   assert.equal(review.setMe(db, interviewId, 'Speaker 2').state, 'loaded');
   assert.equal(review.canRun(db, interviewId), true);
 
-  // В модель уходят подписи, а не имена (IR-05, NFR-36); ссылки мимо реплик отбрасываются (IR-07).
+  // В модель уходят подписи, а не имена; ссылки мимо реплик отбрасываются.
   let prompt = '';
   const outcome = await review.analyze({ db, sandboxDir, run: async (o) => ((prompt = o.prompt), answer(RAW)()) }, interviewId);
   assert.equal(outcome.kind, 'ok');
@@ -312,7 +313,62 @@ test('состояния: нет → не разобран → кто вы → �
   assert.deepEqual([replaced.state, replaced.me, replaced.fileName], ['stale', 'Alex Demin', 'talk-2.txt']);
 });
 
-test('лимит и ошибка разбора — в состоянии, с причиной; повтор снимает (IR-10)', async () => {
+test('агенту в чат уходят разобранные места разговора, а не весь транскрипт; имён нет', async () => {
+  const { db, vacancyId, interviewId } = setup();
+  const dir = mkdtempSync(join(tmpdir(), 'review-talk-'));
+  let sent = '';
+  const ask = async () => {
+    await agent.sendMessage({
+      db, sandboxDir: dir, dataDir: dir, proximityMapPath: join(dir, 'map.md'), storiesPath: join(dir, 'stories.md'), hirifyKey: async () => null, wake: () => undefined,
+      run: async ({ systemPrompt, prompt }) => ((sent = `${systemPrompt}\n${prompt}`), answer({ reply: 'Хорошо.', actions: [] })()),
+    }, vacancyId, 'как прошло?');
+    return sent;
+  };
+  review.upload(db, interviewId, 'talk.txt', text());
+  const loaded = await ask();
+  assert.match(loaded, /транскрипт загружен, разбора нет/);
+  for (const [who, said] of DIALOG) for (const part of [who, said]) assert.ok(!loaded.includes(part), `до разбора: ${part}`);
+
+  const { turns } = parseTranscript(text());
+  review.saveAnalysis(db, interviewId, review.normalize(RAW, turns)!);
+  const reviewed = await ask();
+  assert.match(reviewed, /Как спросили \[реплика 1\]: Расскажите о себе/);
+  assert.match(reviewed, /Ответ соискателя \[реплики 6–6\]: От четырёх тысяч/);
+  for (const n of [3, 5]) assert.ok(!reviewed.includes(turns[n - 1].text), `реплика ${n} в разбор не вошла — агент её не видит`);
+  assert.equal(reviewed.split(LONG).length, 2, 'повтор того же ответа в реплике 4 не отправлен');
+  assert.doesNotMatch(reviewed, /Мария|Соколова|Demin/);
+});
+
+test('говорящие не разделены — об этом сказано и модели, которая разбирает, и агенту в чате', async () => {
+  const plain = DIALOG.map(([, said]) => said).join('\n\n');
+  for (const [file, diarized] of [[plain, false], [text(), true]] as const) {
+    const { db, vacancyId, interviewId } = setup();
+    assert.equal(review.upload(db, interviewId, 'talk.txt', file).diarized, diarized);
+    let prompt = '';
+    await review.analyze({ db, sandboxDir: tmpdir(), run: async (o) => ((prompt = o.prompt), answer(RAW)()) }, interviewId);
+    assert.equal(/Говорящие в файле не разделены/.test(prompt), !diarized);
+    assert.equal(/Говорящие разделены/.test(prompt), diarized);
+    assert.equal(/говорящие в транскрипте не разделены, точность ниже/.test(review.describeForAgent(db, vacancyId)), !diarized);
+  }
+});
+
+test('длительность и доля речи соискателя посчитаны по транскрипту; кто из говорящих вы, не выбрано — доли нет', () => {
+  const { db, interviewId } = setup();
+  const said = (size: number) => 'слово '.repeat(size).trim().padEnd(size * 6, '.');
+  const file = [['00:10', 'Speaker 1', 10], ['01:00', 'Speaker 2', 30], ['12:00', 'Speaker 1', 10], ['25:10', 'Speaker 2', 30]].map(([at, who, size]) => `[${at}] ${who}: ${said(Number(size))}`).join('\n');
+  assert.equal(review.upload(db, interviewId, 'talk.txt', file).state, 'who');
+  const shown = () => {
+    const { durationSec, myShare } = review.view(db, interviewId);
+    return [durationSec, myShare];
+  };
+  assert.deepEqual(shown(), [1500, null]);
+  review.setMe(db, interviewId, 'Speaker 2');
+  assert.deepEqual(shown(), [1500, 75]);
+  review.setMe(db, interviewId, 'Speaker 1');
+  assert.deepEqual(shown(), [1500, 25]);
+});
+
+test('лимит и ошибка разбора — в состоянии, с причиной; повтор снимает', async () => {
   const { db, interviewId } = setup();
   const sandboxDir = join(mkdtempSync(join(tmpdir(), 'review-test-')), 'sandbox');
   mkdirSync(sandboxDir);
@@ -338,7 +394,7 @@ test('лимит и ошибка разбора — в состоянии, с п
   assert.match(review.describeForAgent(db, interviews.getInterview(db, interviewId).vacancyId), /Вопрос 1/);
 });
 
-test('транскрипт — только у прошедшего интервью (IR-02)', () => {
+test('транскрипт — только у прошедшего интервью', () => {
   const { db, vacancyId } = setup();
   const { id } = interviews.saveInterview(db, { interviewId: null, vacancyId, stage: 'tech', startsAt: new Date(Date.now() + 86_400_000), durationMin: 60, employerTz: 'UTC', link: null, inCalendar: true });
   assert.throws(() => review.upload(db, id, 'talk.txt', text()), /ещё не прошло/);

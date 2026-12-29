@@ -185,12 +185,12 @@ if (has('requirements') && has('map_proposals')) {
       output = { reply: `Проверил: ${checked.map((f) => `«${f.title}» — взято ${f.kept} из ${f.found}`).join('; ')}.${wide ? ` В «${wide.title}» много лишнего — можно сузить слова.` : ''} Что устраивает — отметьте «Подходит» или скажите мне.`, actions: [] };
     } else if (!filters.length && (self || /фильтр|предлож/.test(said))) {
       output = {
-        reply: 'Вход в LinkedIn выполнен. По вашим ролям, грейдам и странам предлагаю такие фильтры:\n1. business analyst · Serbia — Сербия у вас «В любом формате»\n2. business analyst · European Union — один фильтр на весь ЕС вместо фильтра на каждую страну: быстрее проверять; вакансии из Франции попадут в выдачу, их отсеет оценка. Могу и по странам — скажите\n3. business analyst · Portugal · удалённо — Португалия у вас «Только удалённо»\n4. system analyst · Worldwide · удалённо\nСоздать все четыре? Можно поправить словами.',
+        reply: 'Вход в LinkedIn выполнен. По вашим ролям, грейдам и странам предлагаю такие фильтры:\n1. business analyst · Serbia — Сербия у вас «В любом формате»\n2. business analyst · European Union — один фильтр на весь ЕС вместо фильтра на каждую страну: быстрее проверять; вакансии из Франции попадут в выдачу, их отсеет оценка. Могу и по странам — скажите\n3. business analyst · Portugal · удалённо — Португалия у вас «Только удалённо»\n4. system analyst · EMEA · удалённо — по всему миру LinkedIn не ищет, это самый широкий регион\nСоздать все четыре? Можно поправить словами.',
         actions: [act('propose', 'filters_set', { filters: [
           { source: 'linkedin', role: first, keywords: 'business analyst', place: 'Сербия', remote: false },
           { source: 'linkedin', role: first, keywords: 'business analyst', place: 'ЕС', remote: false },
           { source: 'linkedin', role: first, keywords: 'business analyst', place: 'Португалия', remote: true },
-          { source: 'linkedin', role: first, keywords: 'system analyst', place: '', remote: true },
+          { source: 'linkedin', role: first, keywords: 'system analyst', place: 'EMEA', remote: true },
         ] })],
       };
     } else if (/подход|норм|устраива/.test(said)) {

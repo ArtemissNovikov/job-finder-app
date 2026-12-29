@@ -8,9 +8,9 @@ import { createPrefilter } from '../src/server/analysis/prefilter.ts';
 import { record } from '../src/shared/read.ts';
 import { DEFAULT_SETTINGS } from '../src/shared/types.ts';
 
-// Вызов `claude -p` (07): признак лимита, проверка цитаты, файл системной инструкции.
+// Вызов `claude -p`: признак лимита, проверка цитаты, файл системной инструкции.
 
-test('LM-02: «429» — лимит, только если это код ответа, а не часть номера или числа', () => {
+test('«429» — лимит, только если это код ответа, а не часть номера или числа', () => {
   const kind = (result: string) => readStructured(JSON.stringify({ is_error: true, result })).kind;
   assert.equal(kind('API Error: 429 Too Many Requests'), 'limit');
   assert.equal(kind("You've hit your session limit · resets 3pm"), 'limit');
@@ -18,7 +18,7 @@ test('LM-02: «429» — лимит, только если это код отв�
   assert.equal(kind('Prompt is too long: 4290 tokens over the limit of context'), 'error');
 });
 
-test('06 PF-03: цитата отсева ищется как у анализа — в названии и тексте, без учёта регистра и пробелов', () => {
+test('цитата отсева ищется как у анализа — в названии и тексте, без учёта регистра и пробелов', () => {
   const input = { title: 'Аналитик (офис, Москва)', description: 'Работа в офисе\nв Москве, гибрид не предлагаем.' };
   assert.equal(quoteInVacancy(input, 'офис, москва'), true, 'цитата из названия');
   assert.equal(quoteInVacancy(input, 'Работа в офисе в Москве'), true, 'перевод строки в тексте');
@@ -81,7 +81,7 @@ async function withFakeClaude<T>(output: string, use: (sandboxDir: string) => Pr
   }
 }
 
-test('07: ключи API не доходят до процесса Claude — иначе расход идёт с оплаты по API, а не из подписки', async () => {
+test('ключи API не доходят до процесса Claude — иначе расход идёт с оплаты по API, а не из подписки', async () => {
   const keys = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY'];
   const previous = keys.map((key) => process.env[key]);
   for (const key of keys) process.env[key] = 'вымышленный';
@@ -103,7 +103,7 @@ test('07: ключи API не доходят до процесса Claude — и
   }
 });
 
-test('07: до Claude доходят только переменные из списка — новая попадает туда осознанно, вместе с этим тестом', () => {
+test('до Claude доходят только переменные из списка — новая попадает туда осознанно, вместе с этим тестом', () => {
   const everything: NodeJS.ProcessEnv = new Proxy({}, { get: () => 'значение' });
   assert.deepEqual(Object.keys(cleanEnv(everything)).sort(), [
     'APPDATA', 'CLAUDE_CONFIG_DIR', 'COMSPEC', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'LOCALAPPDATA', 'LOGNAME', 'PATH', 'PATHEXT',
@@ -112,7 +112,7 @@ test('07: до Claude доходят только переменные из сп
   ]);
 });
 
-test('LM-04: ошибка, на которую лимит не потрачен, отличима от ошибки модели', () => {
+test('ошибка, на которую лимит не потрачен, отличима от ошибки модели', () => {
   const zero = { usage: { input_tokens: 0, output_tokens: 0 }, total_cost_usd: 0 };
   const read = (payload: object) => readStructured(JSON.stringify(payload));
   assert.deepEqual(read({ is_error: true, result: 'не запустился', ...zero }), { kind: 'error', message: 'не запустился', unspent: true });
@@ -120,14 +120,14 @@ test('LM-04: ошибка, на которую лимит не потрачен,
   assert.deepEqual(read({ is_error: true, result: 'без расхода в ответе' }), { kind: 'error', message: 'без расхода в ответе' }, 'расход неизвестен — считается');
 });
 
-test('LM-01: Claude не установлен — свой вид сбоя, а не «ошибка анализа»', async (t) => {
+test('Claude не установлен — свой вид сбоя, а не «ошибка анализа»', async (t) => {
   t.mock.property(process, 'env', { ...process.env, JOBFINDER_CLAUDE: '' });
   const sandboxDir = mkdtempSync(join(tmpdir(), 'jf-none-'));
   const run = await runClaude({ command: join(sandboxDir, 'нет-такой-программы'), sandboxDir, timeoutMs: 20_000, systemPrompt: 'инструкция', schema: {}, settings: { claudeModel: 'haiku', claudeEffort: 'low' }, prompt: 'вакансия', label: { kind: 'analysis' } });
   assert.equal(run.kind, 'missing');
 });
 
-test('06 PF-03: дешёвый отсев без дословной цитаты из вакансии не отсеивает', async () => {
+test('дешёвый отсев без дословной цитаты из вакансии не отсеивает', async () => {
   const input = { title: 'Аналитик', company: 'Acme', description: 'Работа в офисе в Москве.', hints: null };
   const check = (quote: string, factor = 'banned_country') =>
     withFakeClaude(JSON.stringify({ stop: true, factor, quote, reason: 'офис' }), (sandboxDir) =>

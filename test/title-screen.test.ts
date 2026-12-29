@@ -1,4 +1,4 @@
-// Отбор по названию дешёвой моделью (06 раздел 1, TR-03…TR-11): инструкция, разбор ответа, общий шаг сборщика.
+// Отбор по названию дешёвой моделью: инструкция, разбор ответа, общий шаг сборщика.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -46,24 +46,24 @@ const byWords = (title: string): TitleVerdict =>
       ? { decision: 'drop_grade', role: 'Бизнес- и системный аналитик', grade: 'Junior' }
       : { decision: 'keep', role: 'Бизнес- и системный аналитик', grade: null };
 
-test('06 TR-11: инструкция отбора — блок файла правил с метками роли; о роли одного человека в ней ничего нет', () => {
+test('инструкция отбора — блок файла правил с метками роли; о роли одного человека в ней ничего нет', () => {
   const prompt = extractTitlePrompt(RULES)!;
   assert.ok(prompt, 'инструкция найдена между метками');
   assert.equal(extractTitlePrompt('без меток'), null);
   for (const mark of ['{{грейды}}', '{{чужие профессии}}']) assert.ok(prompt.includes(mark), `метка ${mark}`);
-  assert.ok(!prompt.includes('{{правила роли}}') && !prompt.includes('{{условия}}'), 'особые правила и условия по названию не оцениваются (TR-05)');
+  assert.ok(!prompt.includes('{{правила роли}}') && !prompt.includes('{{условия}}'), 'особые правила и условия по названию не оцениваются');
   assert.doesNotMatch(prompt, /аналитик|Product Owner/, 'в тексте нет роли одного человека');
   const filled = withRole(prompt, ROLE);
   assert.ok(!filled.includes('{{'), 'метки заменены');
   assert.match(filled, /- Бизнес- и системный аналитик \(также: fullstack-аналитик, .*\): Intern — не подходит; /);
   assert.match(filled, /соискателю не подходят \(инженер по требованиям, .*\)\./);
-  // TR-05: отсекается только явное — ячейка с условием и сомнение карточку не отсекают.
+  // Отсекается только явное — ячейка с условием и сомнение карточку не отсекают.
   assert.match(filled, /В ячейке есть условие \(«если…»\) — decision = keep/);
   assert.match(filled, /Сомнение — keep/);
   assert.deepEqual(TITLE_SCHEMA.properties.items.items.properties.decision.enum, ['keep', 'drop_role', 'drop_grade']);
 });
 
-test('06 TR-06: нет решения по карточке или оно не из списка — «берём»; ответ не по схеме — ошибка', () => {
+test('нет решения по карточке или оно не из списка — «берём»; ответ не по схеме — ошибка', () => {
   const verdicts = readTitleVerdicts(
     { items: [{ n: 1, decision: 'drop_role', role: null, grade: null }, { n: 3, decision: 'выбросить', role: ' PO ', grade: 'Senior' }, { n: 9, decision: 'drop_grade' }, { decision: 'drop_role' }] },
     3,
@@ -73,7 +73,7 @@ test('06 TR-06: нет решения по карточке или оно не �
   assert.equal(readTitleVerdicts(null, 2), null);
 });
 
-test('06 TR-04, TR-08, TR-09: один вызов на новые карточки; решения помнятся; отсеянные — виденные и в списке «по названию»', async () => {
+test('один вызов на новые карточки; решения помнятся; отсеянные — виденные и в списке «по названию»', async () => {
   const db = freshDb();
   const { screen, calls } = fakeScreen(byWords);
   const cards = [card('1', 'Business Analyst'), card('2', 'Data Analyst'), card('3', 'Junior Business Analyst')];
@@ -91,7 +91,7 @@ test('06 TR-04, TR-08, TR-09: один вызов на новые карточк
     ],
   );
 
-  // TR-08: взятая карточка ждёт следующей проверки с сохранённым решением — в модель идёт только новая.
+  // Взятая карточка ждёт следующей проверки с сохранённым решением — в модель идёт только новая.
   const again = await screenCards(db, 'linkedin', [...cards, card('4', 'Systems Analyst')], 50, screen);
   assert.deepEqual(again.map((c) => c.externalId), ['1', '4']);
   assert.deepEqual(calls[1], ['Systems Analyst']);
@@ -100,7 +100,7 @@ test('06 TR-04, TR-08, TR-09: один вызов на новые карточк
   assert.deepEqual(calls[2], ['Business Analyst']);
 });
 
-test('06 TR-04: карточек больше 100 — пачками, пока взятых не наберётся на лимит чтений; остальные ждут', async () => {
+test('карточек больше 100 — пачками, пока взятых не наберётся на лимит чтений; остальные ждут', async () => {
   const db = freshDb();
   const { screen, calls } = fakeScreen();
   const many = Array.from({ length: 250 }, (_, i) => card(String(i + 1), `Business Analyst ${i + 1}`));
@@ -115,7 +115,7 @@ test('06 TR-04: карточек больше 100 — пачками, пока �
   assert.deepEqual(half.calls.map((c) => c.length), [100, 100]);
 });
 
-test('06 TR-06, TR-07: таблица ролей пустая — берутся все, без вызова; вызов не удался — ничего не читается и не помечается', async () => {
+test('таблица ролей пустая — берутся все, без вызова; вызов не удался — ничего не читается и не помечается', async () => {
   const empty = freshDb(null);
   const { screen, calls } = fakeScreen(byWords);
   const cards = [card('1', 'Business Analyst'), card('2', 'Data Analyst')];
@@ -146,7 +146,7 @@ test('06 TR-06, TR-07: таблица ролей пустая — берутся
   assert.deepEqual([good.error, good.newCount, good.titleDropped], [null, 1, 1]);
 });
 
-test('06 TR-09, TR-10: «Всё-таки проверить» возвращает карточку — она читается в следующую проверку, минуя отбор', async () => {
+test('«Всё-таки проверить» возвращает карточку — она читается в следующую проверку, минуя отбор', async () => {
   const db = freshDb();
   const { screen, calls } = fakeScreen(byWords);
   const cards = [card('1', 'Business Analyst'), card('2', 'Data Analyst')];
@@ -174,7 +174,7 @@ test('06 TR-09, TR-10: «Всё-таки проверить» возвращае
   assert.equal(result.newCount, 1);
   assert.deepEqual(repo.restoredTitleCards(db, 'linkedin'), []);
 
-  // TR-10: правка таблицы ролей уже отсеянные сама не возвращает — сохранённое решение остаётся.
+  // Правка таблицы ролей уже отсеянные сама не возвращает — сохранённое решение остаётся.
   await screenCards(db, 'linkedin', [card('5', 'Junior Business Analyst')], 50, screen);
   const junior = structuredClone(ROLE);
   junior.roles[0].grades.junior = { fits: true, condition: '' };
@@ -183,7 +183,7 @@ test('06 TR-09, TR-10: «Всё-таки проверить» возвращае
   assert.deepEqual(repo.listTitleDropped(db).map((r) => r.externalId), ['5']);
 });
 
-test('hirify, 06 раздел 1: после отбора читаются возвращённые и взятые — свежие первыми, не больше лимита', () => {
+test('hirify: после отбора читаются возвращённые и взятые — свежие первыми, не больше лимита', () => {
   const feed = [5, 4, 3, 2, 1].map((id) => ({ vacancy_id: id, title: `Аналитик ${id}`, slug: `analyst-${id}` }));
   assert.deepEqual(toTitleCard(feed[0]), { externalId: '5', title: 'Аналитик 5', company: null, url: 'https://hirify.me/vacancy/analyst-5' });
   // Отбор взял 5, 3 и 1; соискатель вернул карточку 9, которой в ленте уже нет, и карточку 3, которая в ленте есть.
@@ -194,7 +194,7 @@ test('hirify, 06 раздел 1: после отбора читаются воз
   assert.deepEqual(planReads(feed, new Set(), [], 3), { toRead: [], rest: feed }, 'ничего не взято — ничего не читается');
 });
 
-test('06 TR-09: в списке «по названию» — отсеянные за последние 30 дней', () => {
+test('в списке «по названию» — отсеянные за последние 30 дней', () => {
   const db = freshDb();
   repo.saveTitleDecisions(db, 'hirify', [{ externalId: 'old', title: 'Data Analyst', company: null, url: null, decision: 'drop_role', role: null, grade: null }]);
   db.prepare("UPDATE title_decisions SET decided_at = ? WHERE external_id = 'old'").run(new Date(Date.now() - 31 * 86_400_000).toISOString());

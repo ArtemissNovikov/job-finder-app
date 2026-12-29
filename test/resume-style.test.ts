@@ -1,4 +1,4 @@
-// Оформление резюме (19 RS-19; ADR 0015, дополнение 2026-11-18; 08 ON-08). Данные — вымышленные.
+// Оформление резюме. Данные — вымышленные.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ import { pdfOf, pdfWith, readable } from './pdf.ts';
 import { serverOf } from './support.ts';
 import { streamResult } from '../src/server/analysis/claude.ts';
 
-test('RS-19: не выбрано — «Классическое»; вариант целиком, поля поверх; неверное отбрасывается, числа — в пределах', () => {
+test('не выбрано — «Классическое»; вариант целиком, поля поверх; неверное отбрасывается, числа — в пределах', () => {
   assert.deepEqual(styleOf(null), STYLE_PRESETS.classic);
   const modern = nextStyle(STYLE_PRESETS.classic, { preset: 'modern', fontSize: 30, nameColor: '#AA0000', font: 'comic', align: 'diagonal' })!;
   assert.equal(modern.preset, 'modern');
@@ -29,7 +29,7 @@ test('RS-19: не выбрано — «Классическое»; вариан�
   assert.deepEqual(css.classes, ['dates-below', 'layout-flow']);
 });
 
-test('ON-08: ответ stream-json сводится к событию result — как у --output-format json', () => {
+test('ответ stream-json сводится к событию result — как у --output-format json', () => {
   const out = [
     JSON.stringify({ type: 'system' }),
     JSON.stringify({ type: 'assistant' }),
@@ -88,7 +88,7 @@ async function untouched(png: Buffer): Promise<string[]> {
   return PAGE_LINES.filter((line, i) => RESUME_PAGE.open.includes(line) && shown[i].equals(wanted[i]));
 }
 
-test('ON-08, NFR-35: первая страница PDF — картинкой; закрашен каждый контакт, а не только подтверждённые, остальное видно', async () => {
+test('первая страница PDF — картинкой; закрашен каждый контакт, а не только подтверждённые, остальное видно', async () => {
   const page = await maskedFirstPage(pdfOf(PAGE_LINES), [{ name: 'Alex Demin', email: 'alex.demo@example.com', linkedin: 'linkedin.com/in/demo-alex' }]);
   assert.ok(page, 'страница отрисована');
   assert.equal(page.png.subarray(1, 4).toString('latin1'), 'PNG');
@@ -97,15 +97,15 @@ test('ON-08, NFR-35: первая страница PDF — картинкой; �
   assert.deepEqual(await untouched(page.png), RESUME_PAGE.open);
 });
 
-test('NFR-35: имя неизвестно — закрашивать нечего, картинка не отправляется', async () => {
+test('имя неизвестно — закрашивать нечего, картинка не отправляется', async () => {
   assert.equal(await maskedFirstPage(pdfOf(['Alex Demin', 'alex.demo@example.com', 'EXPERIENCE']), [{ name: ' ', email: 'alex.demo@example.com' }]), null);
 });
 
-test('NFR-35: на странице повёрнутый текст — закрасить его нельзя, картинка не отправляется', async () => {
+test('на странице повёрнутый текст — закрасить его нельзя, картинка не отправляется', async () => {
   assert.equal(await maskedFirstPage(pdfOf(['Alex Demin', 'alex.demo@example.com'], '0 1 -1 0 300 100 Tm'), []), null);
 });
 
-test('NFR-35: на картинке нет полей формы, вставленных картинок и контактов, разорванных колонками', async () => {
+test('на картинке нет полей формы, вставленных картинок и контактов, разорванных колонками', async () => {
   const known = [{ name: 'Alex Demin', email: 'alex.demo@example.com', phone: '+374 55 000 000', linkedin: 'linkedin.com/in/demo-second-1a2b3c' }];
   const open = line(50, 500, 'Business Analyst, SQL reports');
   const look = async (bytes: Uint8Array) => (await maskedFirstPage(bytes, known))?.png;
@@ -138,7 +138,7 @@ test('NFR-35: на картинке нет полей формы, вставле
   })) assert.equal(await look(bytes), undefined, why);
 });
 
-test('NFR-35: из загруженного PDF в Claude не доходит ни один контакт — ни текстом, ни картинкой', async () => {
+test('из загруженного PDF в Claude не доходит ни один контакт — ни текстом, ни картинкой', async () => {
   const db = openDb(':memory:');
   migrate(db);
   repo.updateSettings(db, { onboarding: { ...repo.getSettings(db).onboarding, done: true } });
@@ -166,7 +166,7 @@ test('NFR-35: из загруженного PDF в Claude не доходит н
   for (const line of RESUME_PAGE.open) assert.ok(said.includes(line), line);
 });
 
-test('ON-08: оформление из резюме — картинка уходит модели, параметры проверяются и видны агенту; резюме не меняется без «да»', async () => {
+test('оформление из резюме — картинка уходит модели, параметры проверяются и видны агенту; резюме не меняется без «да»', async () => {
   const db = openDb(':memory:');
   migrate(db);
   const dir = mkdtempSync(join(tmpdir(), 'jf-design-'));

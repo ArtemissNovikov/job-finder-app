@@ -6,6 +6,9 @@ import * as repo from '../src/server/repo.ts';
 import * as app from '../src/server/applications.ts';
 import { highlight } from '../src/web/highlight.ts';
 import type { Reason, Verdict } from '../src/shared/types.ts';
+import { INTERVIEW_STAGE_LABEL } from '../src/shared/types.ts';
+import { getCompanyPeople, searchForVacancy } from '../src/server/contacts.ts';
+import { saveInterview } from '../src/server/interviews.ts';
 import { generateMessage } from '../src/server/messages.ts';
 import * as resume from '../src/server/resume.ts';
 import { launches } from './fake-claude.ts';
@@ -35,7 +38,7 @@ function analyzed(db: ReturnType<typeof freshDb>, n: number, verdict: Verdict, c
 const status = (db: ReturnType<typeof freshDb>, id: number) =>
   ({ ...db.prepare('SELECT status, status_owner FROM vacancies WHERE id = ?').get(id) });
 
-test('пропуск и отмена: статус соискателя, затем возврат к системному (ST-01)', () => {
+test('пропуск и отмена: статус соискателя, затем возврат к системному', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   app.skip(db, id);
@@ -45,7 +48,7 @@ test('пропуск и отмена: статус соискателя, зат�
   assert.throws(() => undoLast(db, id), app.ActionError);
 });
 
-test('08 ST-02: «Отменить» касается своего действия: после него сделали другое — отказ, ничего не меняется', () => {
+test('«Отменить» касается своего действия: после него сделали другое — отказ, ничего не меняется', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   const applied = app.apply(db, id, [{ type: 'telegram', value: '@first' }]);
@@ -60,7 +63,7 @@ test('08 ST-02: «Отменить» касается своего действ�
   assert.deepEqual(kept().slice(0, 2), ['to_decide', []]);
 });
 
-test('08 IV-05: отклик с записанным интервью не отменяется — интервью осталось бы без отклика', () => {
+test('отклик с записанным интервью не отменяется — интервью осталось бы без отклика', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   const applied = app.apply(db, id, []);
@@ -69,7 +72,7 @@ test('08 IV-05: отклик с записанным интервью не от�
   assert.equal(status(db, id).status, 'applied');
 });
 
-test('BR-09: несогласие переносит системную вакансию и пишет журнал; отмена убирает запись', () => {
+test('несогласие переносит системную вакансию и пишет журнал; отмена убирает запись', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   assert.notEqual(app.disagree(db, id, 'no', 'нужен SAP').statusEvent, null);
@@ -86,7 +89,7 @@ test('BR-09: несогласие переносит системную вака
   assert.equal(journal().length, 1);
 });
 
-test('отклик: контакты, предупреждения D-9 (по компании) и CR-04, поиск по нику (CR-03)', () => {
+test('отклик: контакты, предупреждения «уже откликались» и «уже писали», поиск по нику', () => {
   const db = freshDb();
   const first = analyzed(db, 1, 'ok', 'ООО Acme');
   const second = analyzed(db, 2, 'caveats', 'Acme');
@@ -108,7 +111,7 @@ test('отклик: контакты, предупреждения D-9 (по к�
   assert.equal(found[0].daysWithoutReply, 0);
 });
 
-test('отмена отклика убирает контакты и канал; канал — по публикатору, без выбора (D-10)', () => {
+test('отмена отклика убирает контакты и канал; канал — по публикатору, без выбора', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   app.apply(db, id, [{ type: 'email', value: 'hr@acme.example' }]);
@@ -118,7 +121,7 @@ test('отмена отклика убирает контакты и канал;
   assert.equal(app.getCard(db, id).row.channel, null);
 });
 
-test('«Игнор» через 14 дней; новый контакт возвращает «Отклик» и сбрасывает счётчик (CR-07)', () => {
+test('«Игнор» через 14 дней; новый контакт возвращает «Отклик» и сбрасывает счётчик', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   app.apply(db, id, [{ type: 'telegram', value: '@hr' }]);
@@ -134,6 +137,76 @@ test('«Игнор» через 14 дней; новый контакт возв�
   assert.equal(app.sweepIgnored(db, new Date(Date.now() + 13 * day)), 0);
   assert.equal(app.getCard(db, id).contacts.length, 2);
 });
+
+test('написали ещё одному, пока отклик ждёт ответа, — 14 дней считаются заново, с этого дня', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'ok');
+  app.apply(db, id, [{ type: 'telegram', value: '@hr' }]);
+  const day = 86_400_000;
+  const waiting = () => app.listApplications(db, 'active', '').map((r) => r.daysWithoutReply);
+  db.prepare('UPDATE vacancies SET last_contact_at = ?').run(new Date(Date.now() - 10 * day).toISOString());
+  assert.deepEqual(waiting(), [10]);
+  app.addContact(db, id, { type: 'telegram', value: '@hr2' });
+  assert.deepEqual(waiting(), [0], '«дней без ответа» в списке — тоже');
+  assert.equal(app.sweepIgnored(db, new Date(Date.now() + 13 * day)), 0);
+  assert.equal(status(db, id).status, 'applied');
+  assert.equal(app.sweepIgnored(db, new Date(Date.now() + 15 * day)), 1);
+});
+
+test('найденные люди — только кандидаты: в «Кому написали» сами не попадают, срок «Игнора» не сдвигают', async () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'ok', 'Acme');
+  app.apply(db, id, [{ type: 'telegram', value: '@hr' }]);
+  db.exec("UPDATE vacancies SET last_contact_at = '2026-01-01T00:00:00.000Z'");
+  const written = () => {
+    const { row, contacts, history } = app.getCard(db, id);
+    return { status: row.status, lastContactAt: row.lastContactAt, contacts: contacts.map((c) => c.value), history: history.length };
+  };
+  const before = written();
+  const found = { name: 'Demo Recruiter', role: 'IT Recruiter', priority: 1, why: 'ведёт вакансию', linkedin_url: 'https://www.linkedin.com/in/demo-recruiter', email: null, email_kind: null, email_evidence_url: null, email_pattern: null, telegram: '@demo_found', source_url: 'https://acme.example/team', confidence: 'high' };
+  await launches((sandboxDir) => searchForVacancy({ db, sandboxDir }, id, repo.getSettings(db)), { is_error: false, result: '', usage: {}, structured_output: { company_linkedin_url: null, people: [found], notes: '' } });
+  assert.deepEqual(getCompanyPeople(db, 'Acme')?.people.map((p) => p.name), ['Demo Recruiter'], 'поиск удался, человек в списке кандидатов');
+  assert.deepEqual(written(), before);
+});
+
+test('«Игнор» снят руками — отклик ждёт ещё 14 дней, а не уходит в «Игнор» при следующей проверке', () => {
+  const db = freshDb();
+  const id = analyzed(db, 1, 'ok');
+  app.apply(db, id, []);
+  db.exec("UPDATE vacancies SET last_contact_at = '2026-01-01T00:00:00.000Z'; UPDATE status_events SET at = '2026-01-01T00:00:00.000Z'");
+  assert.equal(app.sweepIgnored(db), 1);
+  const event = app.setStatus(db, id, 'applied');
+  const day = 86_400_000;
+  assert.equal(app.sweepIgnored(db, new Date(Date.now() + 13 * day)), 0);
+  assert.equal(status(db, id).status, 'applied');
+  app.undoStatus(db, id, event);
+  assert.equal(status(db, id).status, 'ignored', 'отмена возвращает «Игнор»');
+  app.setStatus(db, id, 'applied');
+  assert.equal(app.sweepIgnored(db, new Date(Date.now() + 15 * day)), 1, 'снова молчат 14 дней');
+});
+
+for (const stage of ['manager', 'other'] as const) {
+  test(`назначено интервью «${INTERVIEW_STAGE_LABEL[stage]}» — «Игнора» нет; записали его из «Игнора» — снова «Отклик»`, () => {
+    const db = freshDb();
+    const day = 86_400_000;
+    const invite = (vacancyId: number) =>
+      saveInterview(db, { interviewId: null, vacancyId, stage, stageName: 'с командой', startsAt: new Date(Date.now() + 20 * day), durationMin: 60, employerTz: 'Europe/Belgrade', link: null, inCalendar: false });
+    const id = analyzed(db, 1, 'ok');
+    app.apply(db, id, []);
+    invite(id);
+    assert.equal(status(db, id).status, 'applied', 'своего статуса у этапа нет');
+    assert.equal(app.sweepIgnored(db, new Date(Date.now() + 15 * day)), 0);
+
+    const silent = analyzed(db, 2, 'ok');
+    app.apply(db, silent, []);
+    assert.equal(app.sweepIgnored(db, new Date(Date.now() + 15 * day)), 1);
+    const { statusEvent } = invite(silent);
+    assert.equal(status(db, silent).status, 'applied');
+    assert.ok(statusEvent);
+    app.undoStatusEvent(db, silent, statusEvent);
+    assert.equal(status(db, silent).status, 'ignored', 'отмена интервью возвращает «Игнор»');
+  });
+}
 
 test('ручная смена статуса после отклика попадает в «Завершённые»', () => {
   const db = freshDb();
@@ -169,7 +242,7 @@ test('подсветка: цитата находится несмотря на 
   assert.deepEqual(part.map((s) => s.text), ['знание Camunda']);
 });
 
-test('BR-09: «не согласен» после отклика — запись в журнал, вакансия остаётся в «Моих откликах»', () => {
+test('«не согласен» после отклика — запись в журнал, вакансия остаётся в «Моих откликах»', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   app.apply(db, id, []);
@@ -179,7 +252,7 @@ test('BR-09: «не согласен» после отклика — запис�
   assert.deepEqual(rows, [{ system_verdict: 'ok', correct_verdict: 'no', comment: 'понял после интервью' }]);
 });
 
-test('сообщение: истории генерации сохраняются, ручная правка их не стирает (16, 2026-11-03)', () => {
+test('сообщение: истории генерации сохраняются, ручная правка их не стирает', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   app.saveMessage(db, id, { format: 'telegram', subject: null, text: 'первый', maxChars: 1000, stories: ['PR-13. Проверка вакансий'], gaps: ['кредитный скоринг'] });
@@ -190,7 +263,7 @@ test('сообщение: истории генерации сохраняютс
   assert.deepEqual([app.channelOf('employer'), app.channelOf('agency'), app.channelOf('unknown')], ['direct', 'agency', null]);
 });
 
-test('08 UI-01: огонёк задачи — «идёт» в памяти, «готово» до открытия вакансии; неудача не зажигает', async () => {
+test('огонёк задачи — «идёт» в памяти, «готово» до открытия вакансии; неудача не зажигает', async () => {
   const { track } = await import('../src/server/tasks.ts');
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
@@ -208,7 +281,7 @@ test('08 UI-01: огонёк задачи — «идёт» в памяти, «г
   assert.equal(row().ready, null);
 });
 
-test('08 S-10: перепроверка сорвалась после трёх ошибок — «Перепроверить» ставит вакансию в очередь снова', () => {
+test('перепроверка сорвалась после трёх ошибок — «Перепроверить» ставит вакансию в очередь снова', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   for (let again = 0; again < 2; again++) {
@@ -222,7 +295,7 @@ test('08 S-10: перепроверка сорвалась после трёх �
   }
 });
 
-test('08 ST-01: перепроверка не трогает статус, который соискатель поставил, пока вакансия ждала разбора', () => {
+test('перепроверка не трогает статус, который соискатель поставил, пока вакансия ждала разбора', () => {
   const db = freshDb();
   const skipped = analyzed(db, 1, 'ok');
   const appliedId = analyzed(db, 2, 'caveats');
@@ -252,7 +325,7 @@ test('08 ST-01: перепроверка не трогает статус, ко�
   assert.deepEqual(status(db, system), { status: 'rejected', status_owner: 'system' });
 });
 
-test('08 ST-03: ручной перевод в «Отклик» ставит время контакта — «Игнор» через 14 дней; отмена его убирает', () => {
+test('ручной перевод в «Отклик» ставит время контакта — «Игнор» через 14 дней; отмена его убирает', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'no');
   app.setStatus(db, id, 'applied');
@@ -270,7 +343,7 @@ test('08 ST-03: ручной перевод в «Отклик» ставит в�
   assert.deepEqual([app.getCard(db, other).row.status, app.getCard(db, other).row.lastContactAt], ['to_decide', null]);
 });
 
-test('08 ST-01: после несогласия новый разбор меняет вердикт, но не статус', () => {
+test('после несогласия новый разбор меняет вердикт, но не статус', () => {
   const db = freshDb();
   const id = analyzed(db, 1, 'ok');
   app.disagree(db, id, 'no', 'не подходит');
@@ -281,7 +354,7 @@ test('08 ST-01: после несогласия новый разбор меня
   assert.equal(db.prepare('SELECT verdict FROM vacancies WHERE id = ?').get(id)?.verdict, 'caveats');
 });
 
-test('08 ST-02: у вакансии с первого дня есть история, и последнее событие равно статусу', () => {
+test('у вакансии с первого дня есть история, и последнее событие равно статусу', () => {
   const db = freshDb();
   const events = (id: number) => db.prepare('SELECT status, actor FROM status_events WHERE vacancy_id = ? ORDER BY id').all(id).map((e) => [e.status, e.actor].join('/'));
   const id = analyzed(db, 1, 'ok');
@@ -293,7 +366,7 @@ test('08 ST-02: у вакансии с первого дня есть истор
   }
 });
 
-test('08 ST-04: перепроверка — только «К решению» и «Отсеянные»', () => {
+test('перепроверка — только «К решению» и «Отсеянные»', () => {
   const db = freshDb();
   const [open, rejected, skipped] = [analyzed(db, 1, 'ok'), analyzed(db, 2, 'no'), analyzed(db, 3, 'ok')];
   app.skip(db, skipped);
@@ -308,7 +381,7 @@ function published(db: ReturnType<typeof freshDb>, n: number, company: string | 
   return job.vacancyId;
 }
 
-test('BR-08, BR-09: отметили «Подходит» — письмо и резюме доступны; отметили «Не подходит» — нет', async () => {
+test('отметили «Подходит» — письмо и резюме доступны; отметили «Не подходит» — нет', async () => {
   const db = freshDb();
   const [right, wrong] = [analyzed(db, 1, 'no'), analyzed(db, 2, 'ok')];
   app.disagree(db, right, 'ok', 'подходит');
@@ -323,7 +396,7 @@ test('BR-08, BR-09: отметили «Подходит» — письмо и р
   assert.equal(resume.getView(db, wrong).status, 'not_applicable');
 });
 
-test('CR-03: поиск — по всем откликам, какая бы вкладка ни была открыта, и по клиенту агентства', () => {
+test('поиск — по всем откликам, какая бы вкладка ни была открыта, и по клиенту агентства', () => {
   const db = freshDb();
   const [active, declined, skipped, inbox] = [published(db, 1, 'Redwood', null), published(db, 2, 'Talent Hub', 'Redwood'), analyzed(db, 3, 'ok', 'Redwood'), analyzed(db, 4, 'ok', 'Redwood')];
   app.apply(db, active, []);
@@ -336,7 +409,7 @@ test('CR-03: поиск — по всем откликам, какая бы вк
   assert.equal(repo.findVacancy(db, inbox)?.status, 'to_decide');
 });
 
-test('D-9: предупреждение об отклике видит и клиента агентства — в обе стороны', () => {
+test('предупреждение об отклике видит и клиента агентства — в обе стороны', () => {
   const db = freshDb();
   const direct = published(db, 1, 'ООО Redwood', null);
   const agency = published(db, 2, 'Talent Hub', 'Redwood');

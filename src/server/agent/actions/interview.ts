@@ -2,7 +2,7 @@ import * as interviews from '../../interviews.ts';
 import type { InterviewFields } from '../../interviews.ts';
 import * as repo from '../../repo.ts';
 import { numberOrNull, oneOf, orNull, record } from '../../../shared/read.ts';
-import { dayTimeRu, hhmm, isTimeZone, parseLocal, zoneLabel } from '../../../shared/time.ts';
+import { dayTimeRu, hhmm, parseLocal, readTimeZone, zoneLabel } from '../../../shared/time.ts';
 import { INTERVIEW_OUTCOMES, INTERVIEW_STAGES, STAGE_STATUS, STATUS_LABEL, stageLabel } from '../../../shared/types.ts';
 import { ActionFailure, defineAction, fieldLines, messageOf, optStr, str } from '../action.ts';
 import type { Context, Params } from '../action.ts';
@@ -20,7 +20,9 @@ function interviewInput({ db, vacancyId }: Context, params: Params): interviews.
   if (vid === null || !Number.isInteger(vid)) throw new ActionFailure('не указан отклик');
   const stage = oneOf(INTERVIEW_STAGES, str(params.stage));
   if (!stage) throw new ActionFailure(`неизвестный этап: ${String(params.stage)}`);
-  const tz = isTimeZone(params.tz) ? params.tz : repo.getSettings(db).timeZone;
+  const named = str(params.tz);
+  const tz = named ? readTimeZone(named) : repo.getSettings(db).timeZone;
+  if (!tz) throw new ActionFailure(`пояс «${named}» не узнан, а без него время вышло бы неверным — назови его как «Europe/Belgrade» или «UTC+1», не знаешь — уточни у соискателя`);
   const startsAt = parseLocal(str(params.local), tz);
   if (!startsAt) throw new ActionFailure(`такой даты или времени нет: ${String(params.local)} — уточни у соискателя`);
   const durationMin = Number(params.duration_min);
@@ -73,7 +75,7 @@ function storedFields(value: unknown): InterviewFields | null {
 }
 
 export const interviewSet = defineAction<interviews.InterviewInput, InterviewChange>({
-  help: '- interview_set {"vacancy_id", "interview_id": номер для переноса или null, "stage": "screen|tech|fit|manager|other", "stage_name": название этапа — только у other, иначе null, "local": "ГГГГ-ММ-ДДTЧЧ:ММ", "tz": пояс IANA, в котором названо время, "duration_min", "link": ссылка или null, "in_calendar": true|false} — записать интервью по отклику или перенести записанное (08 TP-5b). Только у активного отклика из <applications>.',
+  help: '- interview_set {"vacancy_id", "interview_id": номер для переноса или null, "stage": "screen|tech|fit|manager|other", "stage_name": название этапа — только у other, иначе null, "local": "ГГГГ-ММ-ДДTЧЧ:ММ", "tz": пояс IANA, в котором названо время, "duration_min", "link": ссылка или null, "in_calendar": true|false} — записать интервью по отклику или перенести записанное. Только у активного отклика из <applications>.',
   mode: 'confirm',
   parse: interviewInput,
   describe({ db }, input) {

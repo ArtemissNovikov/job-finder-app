@@ -1,7 +1,8 @@
-// Основной сценарий карточки и отклика (14 «Тестирование»). Сервер общий на все тесты —
+// Основной сценарий карточки и отклика. Сервер общий на все тесты —
 // каждый тест работает со своей вакансией, чтобы сообщения одного не мешали другому.
 import { expect, test, type Page } from '@playwright/test';
 import { VACANCIES } from './data.ts';
+import { caughtUp, peopleOf } from './fixtures.ts';
 
 const [ALPHA, BETA, GAMMA] = VACANCIES;
 
@@ -130,7 +131,44 @@ test('письмо пишется в фоне: в чужую карточку н
   await expect(row(page, GAMMA.title).locator('td.stripe.ready')).toHaveCount(0);
 });
 
-test('«Агент» открывает чат; подсказка «Не согласен с вердиктом» кладёт первую строку (08, 2026-11-07)', async ({ page }) => {
+test('людей ищут только по кнопке: ни открытие карточки, ни «Откликаться» поиск не запускают', async ({ page }) => {
+  const searches: string[] = [];
+  await page.route('**/people/search', (route) => {
+    searches.push(route.request().method());
+    return route.fulfill({ json: peopleOf() });
+  });
+  await open(page, BETA.title);
+  const people = page.locator('.panel.people');
+  await expect(people.getByRole('button', { name: 'Найти контакты' })).toBeEnabled();
+  await applyButton(page).click();
+  await expect(applyPanels(page)).toHaveCount(1);
+  await caughtUp(page);
+  expect(searches).toEqual([]);
+
+  await people.getByRole('button', { name: 'Найти контакты' }).click();
+  await expect(people).toContainText('Demo Recruiter');
+  expect(searches).toEqual(['POST']);
+});
+
+test('у найденного человека видно, какая почта опубликована, а какая — предположение', async ({ page }) => {
+  const [person] = peopleOf().people;
+  await page.route('**/people', (route) =>
+    route.fulfill({
+      json: peopleOf([
+        { ...person, id: 1, name: 'Demo Published', email: 'published@example.com', emailKind: 'published', emailEvidenceUrl: 'https://example.com/team' },
+        { ...person, id: 2, name: 'Demo Guessed', email: 'guessed@example.com', emailKind: 'guessed', emailPattern: 'имя@example.com' },
+      ]),
+    }),
+  );
+  await open(page, BETA.title);
+  const candidate = (name: string) => page.locator('.candidates li', { hasText: name });
+  await expect(candidate('Demo Guessed')).toContainText('guessed@example.com — предположение по шаблону имя@example.com');
+  await expect(candidate('Demo Guessed')).not.toContainText('опубликована');
+  await expect(candidate('Demo Published')).toContainText('published@example.com — опубликована');
+  await expect(candidate('Demo Published')).not.toContainText('предположение');
+});
+
+test('«Агент» открывает чат; подсказка «Не согласен с вердиктом» кладёт первую строку', async ({ page }) => {
   await open(page, BETA.title);
   await page.locator('.card-actions').getByRole('button', { name: 'Агент', exact: true }).click();
   await expect(page.locator('.chat')).toBeVisible();
@@ -138,7 +176,7 @@ test('«Агент» открывает чат; подсказка «Не сог
   await expect(page.locator('.chat-input textarea')).toHaveValue(/^Не согласен с вердиктом «Подходит с оговорками»/);
 });
 
-test('сортировка «Входящих»; после решения и стрелками — по списку на экране (UX-20)', async ({ page }) => {
+test('сортировка «Входящих»; после решения и стрелками — по списку на экране', async ({ page }) => {
   const [, , , DELTA, EPSILON, ZETA] = VACANCIES;
   const published = page.locator('th', { hasText: 'Опубликована' });
   const titles = () => page.locator('tbody tr .row-title span:last-child').allTextContents();
@@ -168,7 +206,7 @@ test('сортировка «Входящих»; после решения и с
   await expect(page.locator('.card-nav')).toContainText(`1 из ${VACANCIES.length - 1}`);
 });
 
-test('«Настройки → Профиль»: одна кнопка агента, карта с поиском, истории раскрываются (UI-04)', async ({ page }) => {
+test('«Настройки → Профиль»: одна кнопка агента, карта с поиском, истории раскрываются', async ({ page }) => {
   await page.locator('nav.tabs').getByRole('button', { name: 'Настройки' }).click();
   const profile = page.locator('.settings', { has: page.getByRole('heading', { name: 'Профиль', exact: true }) });
   await expect(profile.getByRole('button', { name: 'Поговорить с агентом' })).toHaveCount(1);
@@ -193,7 +231,7 @@ test('«Настройки → Профиль»: одна кнопка аген�
   await expect(profile.locator('.story.general')).toContainText('Открытые вопросы');
 });
 
-test('после отклика сообщения на месте, любое можно перегенерировать (CR-05)', async ({ page }) => {
+test('после отклика сообщения на месте, любое можно перегенерировать', async ({ page }) => {
   // Гамма: письмо на ней уже написано в тесте «письмо пишется в фоне»; тест последний — отклик не мешает остальным.
   await open(page, GAMMA.title);
   await applyButton(page).click();
@@ -223,13 +261,13 @@ test('после отклика сообщения на месте, любое �
   await expect(sent.locator('.message-draft textarea')).not.toHaveValue(email, { timeout: 10_000 });
 });
 
-test('25 FL-07: профиль с вакансиями экрана настройки не видит — открываются «Входящие»', async ({ page }) => {
+test('профиль с вакансиями экрана настройки не видит — открываются «Входящие»', async ({ page }) => {
   await expect(page.locator('tr', { hasText: ALPHA.title })).toBeVisible();
   await expect(page.locator('.onb')).toHaveCount(0);
   await expect(page.locator('.setup-banner')).toHaveCount(0);
 });
 
-test('05 DS-09, DS-10: без источников «Проверить» недоступна; фильтры добавляет агент — формы добавления поиска нет', async ({ page }) => {
+test('без источников «Проверить» недоступна; фильтры добавляет агент — формы добавления поиска нет', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Проверить' })).toBeDisabled();
   await expect(page.locator('.topbar .sources')).toContainText('источники не включены');
 
@@ -242,10 +280,10 @@ test('05 DS-09, DS-10: без источников «Проверить» нед
   await expect(page.locator('.chat textarea')).toHaveValue('Фильтры источников: ');
 });
 
-test('ADR 0012, 2026-11-18: общий разговор — счётчик окна истории и «Очистить разговор»', async ({ page }) => {
+test('общий разговор — счётчик окна истории и «Очистить разговор»', async ({ page }) => {
   await page.getByRole('button', { name: /Агент/ }).first().click();
   const meter = page.locator('.chat .history-meter');
-  // Приветствия в общем разговоре больше нет: первичная настройка идёт на своём экране (25).
+  // Приветствия в общем разговоре больше нет: первичная настройка идёт на своём экране.
   await expect(meter).toHaveCount(0);
   await page.locator('.chat textarea').fill('Привет');
   await page.locator('.chat').getByRole('button', { name: 'Отправить' }).click();
@@ -256,7 +294,7 @@ test('ADR 0012, 2026-11-18: общий разговор — счётчик ок�
   await expect(page.locator('.chat-log')).not.toContainText('Привет');
 });
 
-test('08 ON-04: резюме файлом — контакты на проверку, агенту уходит текст без них', async ({ page }) => {
+test('резюме файлом — контакты на проверку, агенту уходит текст без них', async ({ page }) => {
   await page.getByRole('button', { name: /Агент/ }).first().click();
   const resume = 'Alex Demin\nYerevan · alex.demo@example.com · +374 55 000 000\n\nEXPERIENCE\nLumen Pay — Business Analyst, 2021–2024\n- Designed payment reconciliation with three partner banks.';
   await page.locator('.chat input[type=file]').setInputFiles({ name: 'cv.txt', mimeType: 'text/plain', buffer: Buffer.from(resume, 'utf8') });
@@ -271,7 +309,7 @@ test('08 ON-04: резюме файлом — контакты на провер
   await expect(form).toHaveCount(0);
 });
 
-test('19 RS-19: «Настройки → Профиль → Оформление резюме» — параметры и образец, своё резюме по банку', async ({ page }) => {
+test('«Настройки → Профиль → Оформление резюме» — параметры и образец, своё резюме по банку', async ({ page }) => {
   await page.locator('nav.tabs').getByRole('button', { name: 'Настройки' }).click();
   const profile = page.locator('.settings', { has: page.getByRole('heading', { name: 'Профиль', exact: true }) });
   await expect(profile.locator('.profile-tile', { hasText: 'Оформление резюме' })).toContainText('«Классическое» — по умолчанию');

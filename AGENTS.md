@@ -61,7 +61,7 @@
 5. Если нужен LinkedIn: `npx playwright install firefox`.
 6. Если нет Google Chrome: `npx playwright install chromium` — для «Скачать PDF» у резюме.
 7. Если нужен голос:
-   - **Windows** — с [страницы релизов whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases) сборку для Windows x64 (с CUDA — если есть NVIDIA, иначе обычную) распакуй целиком, со всеми библиотеками, куда угодно внутри `%LOCALAPPDATA%\JobFinder\whisper\` — приложение само найдёт `whisper-cli.exe`;
+   - **Windows** — с [страницы релизов whisper.cpp](https://github.com/ggml-org/whisper.cpp/releases) сборку для Windows x64 (с CUDA — если есть NVIDIA, иначе обычную) распакуй целиком, со всеми библиотеками, куда угодно внутри `%LOCALAPPDATA%\JobFinder\whisper\` — приложение само найдёт `whisper-cli.exe`. Работаешь внутри Claude Desktop на Windows — дай человеку команды для обычного терминала: файлы, которые ты сам запишешь в `AppData`, приложение не увидит;
    - **Mac** — `brew install whisper-cpp`: приложение найдёт `whisper-cli` в PATH; на Apple Silicon он сам работает на видеоядре;
    - **модель** `ggml-<название>.bin` — с [huggingface.co/ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) в папку `whisper` (Windows — `%LOCALAPPDATA%\JobFinder\whisper\models\`, Mac — `~/Library/Application Support/JobFinder/whisper/models/`). Приложение берёт `ggml-large-v3-turbo.bin`, если она есть, иначе самую большую модель в папке. Модель VAD (`silero`) — не модель распознавания.
 8. `npm run doctor` — повторяй и исправляй, пока нет пунктов с ✗. Пункты с «!» — необязательное: голос, браузер для PDF, Git, отрисовка PDF; что человек хотел — исправь. «База» с «!» — строки от старых версий: данные на месте, исправлять их не нужно.

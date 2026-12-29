@@ -73,7 +73,7 @@ function conditionsInput(current: Conditions, params: Params): Conditions {
 }
 
 export const conditionsSet = defineAction({
-  help: '- conditions_set {только меняемое: "anyFormat": {"add": [...], "remove": [...]}, "remoteOnly": {"add": [...], "remove": [...]}, "languages": [коды: ru, en, uk, sr, pl, de, tr…]} — правка «Моих условий» соискателя (06 раздел 6a). В add и remove — названия стран и регионов по-русски, как сказал соискатель: «Сербия», «ЕС», «страны Залива», «EMEA». Регион приложение само развернёт в страны по справочнику. languages — целиком новым значением.',
+  help: '- conditions_set {только меняемое: "anyFormat": {"add": [...], "remove": [...]}, "remoteOnly": {"add": [...], "remove": [...]}, "languages": [коды: ru, en, uk, sr, pl, de, tr…]} — правка «Моих условий» соискателя. В add и remove — названия стран и регионов по-русски, как сказал соискатель: «Сербия», «ЕС», «страны Залива», «EMEA». Регион приложение само развернёт в страны по справочнику. languages — целиком новым значением.',
   mode: 'confirm',
   parse({ db }, params) {
     const current = repo.getSettings(db).conditions;

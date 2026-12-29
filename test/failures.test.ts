@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sendMessage } from '../src/server/agent.ts';
 import type { AgentDeps } from '../src/server/agent.ts';
-import { resetTurns } from '../src/server/agent-setup.ts';
+import { resetTurns, stepTurn } from '../src/server/agent-setup.ts';
 import { createClaudeAnalyzer, readStructured } from '../src/server/analysis/claude.ts';
 import { createPrefilter } from '../src/server/analysis/prefilter.ts';
 import type { TitleScreen } from '../src/server/analysis/title-screen.ts';
@@ -17,6 +17,7 @@ import { migrate, openDb } from '../src/server/db.ts';
 import type { Db } from '../src/server/db.ts';
 import { createFilterCheck } from '../src/server/filter-check.ts';
 import { connectedSources } from '../src/server/filters.ts';
+import { initLog } from '../src/server/log.ts';
 import { upsertMapEntry } from '../src/server/profile.ts';
 import * as repo from '../src/server/repo.ts';
 import { createHirifySource } from '../src/server/sources/hirify.ts';
@@ -67,7 +68,7 @@ const OFFLINE = [
 ];
 const BROKEN = ['API Error: 500 Internal server error', 'Prompt is too long', 'Failed to refresh OAuth token: another Claude Code process is refreshing it or exited mid-refresh'];
 
-test('LM-01, LM-02: ответ «claude -p» — вход, лимит, нет сети и поломка различаются', () => {
+test('ответ «claude -p» — вход, лимит, нет сети и поломка различаются', () => {
   const kinds = (results: string[]) => results.map((result) => `${readStructured(JSON.stringify(refused(result))).kind}: ${result}`);
   assert.deepEqual(kinds(LOGIN), LOGIN.map((text) => `login: ${text}`));
   assert.deepEqual(kinds(LIMIT), LIMIT.map((text) => `limit: ${text}`));
@@ -98,14 +99,14 @@ function queue({ prefilter = false } = {}) {
 const VERDICT = { is_error: false, result: '', usage: {}, structured_output: { summary: 'Подходит', vacancy: { publisher: 'employer', agency_client: null, contact: null }, requirements: [], map_proposals: [] } };
 
 for (const prefilter of [false, true]) {
-  test(`LM-01, S-09: вход в Claude истёк (${prefilter ? 'на отсеве' : 'на анализе'}) — разбор на паузе, задания и попытки целы; «Продолжить» после входа разбирает всё`, async () => {
+  test(`вход в Claude истёк (${prefilter ? 'на отсеве' : 'на анализе'}) — разбор на паузе, задания и попытки целы; «Продолжить» после входа разбирает всё`, async () => {
     const q = queue({ prefilter });
     const { calls } = await q.work(refused(LOGIN[1]), () => repo.getWorkerState(q.db).pause !== null || q.failed().length === 3);
     assert.deepEqual(q.failed().map((v) => v.analysisError), [], 'ни у одной вакансии нет «ошибки анализа»');
     assert.deepEqual(repo.getWorkerState(q.db).pause, { reason: 'login', resetAt: null });
     assert.deepEqual(q.attempts(), ['pending 0', 'pending 0', 'pending 0']);
     assert.equal(calls.length, 1, 'остальные вакансии не отправлялись');
-    assert.equal(repo.getWorkerState(q.db).windowCount, 0, 'LM-04: лимит не потрачен');
+    assert.equal(repo.getWorkerState(q.db).windowCount, 0, 'лимит не потрачен');
 
     // Пауза держится и после перезапуска; снимает её только «Продолжить».
     let waitedEnough = false;
@@ -116,7 +117,7 @@ for (const prefilter of [false, true]) {
   });
 }
 
-test('LM-01, S-10: лимит — пауза до сброса, нет сети — пауза на пять минут, поломка — повторы, затем «ошибка анализа»', async () => {
+test('лимит — пауза до сброса, нет сети — пауза на пять минут, поломка — повторы, затем «ошибка анализа»', async () => {
   const limited = queue();
   await limited.work(refused(LIMIT[3]), () => repo.getWorkerState(limited.db).pause !== null || limited.failed().length === 3);
   assert.deepEqual([repo.getWorkerState(limited.db).pause?.reason, repo.getWorkerState(limited.db).pause?.resetAt !== null, limited.attempts()], ['limit', true, ['pending 0', 'pending 0', 'pending 0']]);
@@ -132,7 +133,7 @@ test('LM-01, S-10: лимит — пауза до сброса, нет сети 
   for (const v of broken.failed()) assert.match(v.analysisError ?? '', /500 Internal server error/);
 });
 
-test('LM-01: Claude не установлен — разбор на паузе, вакансии без «ошибки анализа»; чат говорит, что поставить', async (t) => {
+test('Claude не установлен — разбор на паузе, вакансии без «ошибки анализа»; чат говорит, что поставить', async (t) => {
   t.mock.property(process, 'env', { ...process.env, JOBFINDER_CLAUDE: '' });
   const q = queue();
   const dir = mkdtempSync(join(tmpdir(), 'jf-none-'));
@@ -148,7 +149,7 @@ test('LM-01: Claude не установлен — разбор на паузе, 
   assert.match(conversation.messages.at(-1)?.text ?? '', /Claude Code не найден.*установите.*claude auth login/);
 });
 
-test('CR-12: платный показ контакта hirify не удался — причина рядом с результатом поиска, и когда поиск удался, и когда нет', async (t) => {
+test('платный показ контакта hirify не удался — причина рядом с результатом поиска, и когда поиск удался, и когда нет', async (t) => {
   const db = memory();
   storeKey(t, db);
   repo.updateSettings(db, { onboarding: { ...repo.getSettings(db).onboarding, done: true } });
@@ -176,7 +177,7 @@ test('CR-12: платный показ контакта hirify не удался
   assert.match(found.notes ?? '', /смотрел сайт/);
 });
 
-test('LM-01: вход в Claude истёк — чат говорит, что сделать, а не пересказывает ошибку программы', async () => {
+test('вход в Claude истёк — чат говорит, что сделать, а не пересказывает ошибку программы', async () => {
   const db = memory();
   const { run: _run, ...deps } = agentDeps(db, tmpdir());
   await launches(async (sandboxDir) => {
@@ -185,7 +186,32 @@ test('LM-01: вход в Claude истёк — чат говорит, что с�
   }, refused(LOGIN[0]));
 });
 
-test('06 PF-03: дешёвый отсев назвал причину не из списка — вакансия идёт в полный разбор', async () => {
+test('сбой агента, агента шага и проверки фильтров остаётся в журнале приложения — с местом и причиной', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'jf-log-'));
+  t.after(() => initLog(join(dir, 'other.log')));
+  resetTurns();
+  const db = memory();
+  repo.updateSettings(db, { role, linkedinLoggedIn: true, filters: sanitizeFilters([{ id: 'a', source: 'linkedin', roleIds: ['r1'], keywords: 'cook', place: { kind: 'country', code: 'RS' }, geoId: '1' }]) });
+  const answering = (run: AgentDeps['run']): AgentDeps => ({ ...agentDeps(db, dir), run });
+  const lost: AgentDeps['run'] = async () => ({ kind: 'error', message: 'ответ оборвался' });
+  const broken: AgentDeps['run'] = () => Promise.reject(new Error('диск занят'));
+  const source: SourceModule = { id: 'linkedin', name: 'LinkedIn', fetch: async () => [], preview: () => Promise.reject(new Error('страница не открылась')) };
+  const cases: [string, () => Promise<unknown>, RegExp][] = [
+    ['чат', () => sendMessage(answering(lost), null, 'привет'), / WARN .*агент.*ответ оборвался/],
+    ['агент шага не ответил', () => stepTurn(answering(lost), 'role', 'open'), / WARN .*«Роль».*ответ оборвался/],
+    ['агент шага: лимит', () => stepTurn(answering(async () => ({ kind: 'limit', resetAt: null, message: '' })), 'did', 'open'), / WARN .*«Опыт: что делали».*лимит/],
+    ['агент шага: сбой', () => stepTurn(answering(broken), 'conditions', 'open'), / ERROR .*«Условия».*диск занят/],
+    ['проверка фильтров', () => new Promise((resolve) => assert.ok(createFilterCheck({ db, sources: [source] }).start(resolve))), / WARN .*фильтров.*linkedin.*страница не открылась/],
+  ];
+  for (const [what, fail, line] of cases) {
+    const file = join(dir, `${what.replace(':', '')}.log`);
+    initLog(file);
+    await fail();
+    assert.match(readFileSync(file, 'utf8'), line, what);
+  }
+});
+
+test('дешёвый отсев назвал причину не из списка — вакансия идёт в полный разбор', async () => {
   const q = queue({ prefilter: true });
   const { calls } = await q.work(
     { ...VERDICT, structured_output: { ...VERDICT.structured_output, stop: true, factor: 'company_culture', quote: 'Нужен SQL', reason: 'не нравится' } },
@@ -223,7 +249,7 @@ function sources(t: TestContext) {
 }
 const ACCOUNT = (path: string) => (path === '/api/agent/feeds' ? [{ id: 7, name: 'BA 7' }] : path.endsWith('/guide') ? { guide: 'справочник' } : path.endsWith('/me') ? { plan: 'plus' } : []);
 
-test('25 ER-HIR-02: ключ hirify не проверить — нет сети или сбой hirify: ключ неверным не объявляется', async (t) => {
+test('ключ hirify не проверить — нет сети или сбой hirify: ключ неверным не объявляется', async (t) => {
   const s = sources(t);
   for (const [answer, shown] of [[noNetwork, /^hirify не отвечает/], [() => refusal('server_error', 500), /^hirify ответил ошибкой: отказ/]] as const) {
     hirify(t, answer);
@@ -239,11 +265,11 @@ test('25 ER-HIR-02: ключ hirify не проверить — нет сети 
   }
   hirify(t, () => refusal('unauthorized', 401));
   assert.match((await s.ask('PUT', '/api/sources/hirify/key', { key: 'demo-new-key' })).body.error, /^ключ hirify не подошёл: отказ/);
-  assert.equal(connectedSources(s.db).hirify, true, 'ER-HIR-04: прежний ключ действует');
+  assert.equal(connectedSources(s.db).hirify, true, 'прежний ключ действует');
 });
 
 for (const [code, status] of [['unauthenticated', 401], ['access_restricted', 403], ['action_required', 400], ['unauthorized', 401]] as const) {
-  test(`25 ER-HIR-03: hirify отклонил сохранённый ключ (${code}) — ключ хранится, но рабочим не считается`, async (t) => {
+  test(`hirify отклонил сохранённый ключ (${code}) — ключ хранится, но рабочим не считается`, async (t) => {
     const s = sources(t);
     hirify(t, ACCOUNT);
     await s.ask('GET', '/api/sources/hirify');
@@ -270,7 +296,7 @@ for (const [code, status] of [['unauthenticated', 401], ['access_restricted', 40
   });
 }
 
-test('25 ER-HIR-03: новый ключ принят или ключ удалён — отказ прежнего забыт', async (t) => {
+test('новый ключ принят или ключ удалён — отказ прежнего забыт', async (t) => {
   const s = sources(t);
   const reject = async () => {
     hirify(t, () => refusal('unauthorized', 401));
@@ -287,7 +313,7 @@ test('25 ER-HIR-03: новый ключ принят или ключ удалё�
 });
 
 for (const [answer, shown] of [[noNetwork, /hirify не отвечает/], [() => refusal('server_error', 500), /hirify ответил ошибкой: отказ/]] as const) {
-  test(`25 ER-HIR-02, ER-GEN: сверка с hirify не удалась (${shown.source}) — на шаге «Источники» видна строка, пока сверка не пройдёт`, async (t) => {
+  test(`ER-GEN: сверка с hirify не удалась (${shown.source}) — на шаге «Источники» видна строка, пока сверка не пройдёт`, async (t) => {
     const s = sources(t);
     hirify(t, answer);
     await s.ask('POST', '/api/onboarding/say', { step: 'sources', text: 'что с hirify?' });
@@ -301,7 +327,7 @@ for (const [answer, shown] of [[noNetwork, /hirify не отвечает/], [() 
   });
 }
 
-test('25 ER-HIR-02: связь с hirify пропала посреди чтения — ошибка источника, а не «+0»', async (t) => {
+test('связь с hirify пропала посреди чтения — ошибка источника, а не «+0»', async (t) => {
   const db = memory();
   storeKey(t, db);
   repo.updateSettings(db, { filters: feedFilters(7) });
@@ -316,7 +342,7 @@ test('25 ER-HIR-02: связь с hirify пропала посреди чтен�
   assert.deepEqual((await createHirifySource(db).fetch(context())).map((p) => p.externalId), ['1']);
 });
 
-test('05 DS-05: hirify отвечает 500 на вакансии — не прочитано ничего — ошибка источника, прочитана часть — предупреждение с числами; непрочитанное читается в следующую проверку', async (t) => {
+test('hirify отвечает 500 на вакансии — не прочитано ничего — ошибка источника, прочитана часть — предупреждение с числами; непрочитанное читается в следующую проверку', async (t) => {
   const db = memory();
   storeKey(t, db);
   repo.updateSettings(db, { filters: feedFilters(7) });
@@ -346,7 +372,7 @@ for (const [what, { ids, answer, broken, fixed }] of Object.entries<{ ids: numbe
   'hirify «не знает» ни одной — сбой, и ни одна не потеряна': { ids: [1, 2, 3, 4], answer: () => refusal('not_found', 404), broken: [0, 'hirify отвечает, что вакансий нет, на все открытые: 4', 4], fixed: [4, null, 4] },
   '404 ответил не hirify — вакансия не потеряна': { ids: [1, 2], answer: page404, broken: [0, null, 2], fixed: [2, null, 2] },
 })) {
-  test(`05 DS-05: вакансия hirify не открылась: ${what}`, async (t) => {
+  test(`вакансия hirify не открылась: ${what}`, async (t) => {
     const db = memory();
     storeKey(t, db);
     repo.updateSettings(db, { filters: feedFilters(7) });
@@ -367,9 +393,9 @@ for (const [what, { ids, answer, broken, fixed }] of Object.entries<{ ids: numbe
   });
 }
 
-test('25 ER-MOD-08: повторный отбор не удался — числа прежние, с пометкой, и фильтр проверяется ещё раз', async () => {
+test('повторный отбор не удался — числа прежние, с пометкой, и фильтр проверяется ещё раз', async () => {
   const db = memory();
-  repo.updateSettings(db, { role, linkedinLoggedIn: true, filters: sanitizeFilters([{ id: 'a', source: 'linkedin', roleIds: ['r1'], keywords: 'cook', place: { kind: 'anywhere' }, geoId: '1' }]) });
+  repo.updateSettings(db, { role, linkedinLoggedIn: true, filters: sanitizeFilters([{ id: 'a', source: 'linkedin', roleIds: ['r1'], keywords: 'cook', place: { kind: 'country', code: 'RS' }, geoId: '1' }]) });
   const titles = ['Line cook', 'Baker'];
   const source: SourceModule = { id: 'linkedin', name: 'LinkedIn', fetch: async () => [], preview: async (filters, emit) => filters.forEach((f) => emit(f.id, { cards: titles.map((title) => ({ externalId: title, title, company: null, url: null })), truncated: false })) };
   let fail = false;

@@ -1,8 +1,8 @@
-// Каждый вызов Claude (NFR-30, NFR-35): как запущен процесс, что он услышал и что осталось в журнале. Данные вымышленные.
+// Каждый вызов Claude: как запущен процесс, что он услышал и что осталось в журнале. Данные вымышленные.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import child from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -135,7 +135,7 @@ const FULL_ANSWER = { is_error: false, result: '', usage: {}, structured_output:
 
 for (const [name, row] of Object.entries(CALLS)) for (const [outcome, answer] of [['ошибка', undefined], ['ответ', FULL_ANSWER]] as const) {
   const { call, kind = name } = row;
-  test(`NFR-30, NFR-35: ${name}, ${outcome} — запуск без чужих файлов, ключей и лишних инструментов; контактов, ключа и имени файла нет ни в запросе, ни в журнале`, async (t) => {
+  test(`${name}, ${outcome} — запуск без чужих файлов, ключей и лишних инструментов; контактов, ключа и имени файла нет ни в запросе, ни в журнале`, async (t) => {
     t.mock.method(globalThis, 'fetch', async () => new Response('{"ok":true,"data":[],"meta":{}}'));
     const w = await world();
     const log = join(w.dir, 'app.log');
@@ -163,7 +163,7 @@ for (const [name, row] of Object.entries(CALLS)) for (const [outcome, answer] of
   });
 }
 
-test('NFR-30: настоящий claude запускается тем же способом, что и подставной, — без ключей и чужих переменных', async (t) => {
+test('настоящий claude запускается тем же способом, что и подставной, — без ключей и чужих переменных', async (t) => {
   const seen: { command: string; env: NodeJS.ProcessEnv | undefined }[] = [];
   const { spawn } = child;
   t.mock.method(child, 'spawn', (command: string, _args: string[], options: child.SpawnOptionsWithoutStdio) => {
@@ -182,4 +182,11 @@ test('NFR-30: настоящий claude запускается тем же сп�
   await runClaude({ command: 'claude-demo', sandboxDir: mkdtempSync(join(tmpdir(), 'jf-real-')), timeoutMs: 5000, systemPromptFile: 'нет', schema: {}, settings: { claudeModel: 'm', claudeEffort: 'low' }, prompt: '', label: { kind: 'agent' } });
   assert.equal(seen[0]?.command, 'claude-demo');
   assert.deepEqual(Object.keys(seen[0].env ?? process.env).filter((k) => /ANTHROPIC|OPENAI|JF_|JOBFINDER/i.test(k)), []);
+});
+
+test('CODEX.md называет каждый файл, который запускает Claude, — иначе при переводе на ChatGPT вызов забудут', () => {
+  const guide = readFileSync(join(root, 'CODEX.md'), 'utf8');
+  const callers = globSync('src/server/**/*.ts', { cwd: root }).map((path) => path.replaceAll('\\', '/')).filter((path) => /import \{[^}]*\brunClaude\b[^}]*\} from|export (async )?function runClaude\b/.test(readFileSync(join(root, path), 'utf8')));
+  assert.ok(callers.includes('src/server/analysis/claude.ts') && callers.length > 5, callers.join());
+  assert.deepEqual(callers.filter((path) => !guide.includes(`\`${path}\``)), []);
 });

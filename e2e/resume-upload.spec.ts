@@ -1,4 +1,4 @@
-// Резюме файлом в общем разговоре (08 ON-04; 25 UC-06): что в форме, то и в шапке резюме. Данные вымышленные.
+// Резюме файлом в общем разговоре: что в форме, то и в шапке резюме. Данные вымышленные.
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import type { Settings } from '../src/shared/types.ts';
@@ -10,7 +10,7 @@ const headers = async (page: Page) => {
   return settings.resumeHeaders;
 };
 
-test('25 UC-06: контакта нет в новом файле — в форме прежний; стёртое в форме стирается в шапке, шапка на другом языке не задета', async ({ page }) => {
+test('контакта нет в новом файле — в форме прежний; стёртое в форме стирается в шапке, шапка на другом языке не задета', async ({ page }) => {
   await page.request.delete('/api/agent/settings');
   const filled = { city: '', email: '', phone: '', linkedin: '', availability: '', languages: '', education: '' };
   await page.request.put('/api/settings', { data: { resumeHeaders: { en: null, ru: { ...filled, name: 'Алекс Демин', telegram: '@demo_ru' } } } });
@@ -43,7 +43,7 @@ test('25 UC-06: контакта нет в новом файле — в форм
   await page.request.delete('/api/agent/settings');
 });
 
-test('08 ON-04: резюме отправлено, чат закрыли и открыли — агент всё ещё отвечает, вторую реплику не послать, ответ появляется сам', async ({ page }) => {
+test('резюме отправлено, чат закрыли и открыли — агент всё ещё отвечает, вторую реплику не послать, ответ появляется сам', async ({ page }) => {
   await page.request.delete('/api/agent/settings');
   await page.goto('/');
   const chat = page.locator('.chat');
@@ -69,7 +69,7 @@ test('08 ON-04: резюме отправлено, чат закрыли и от
   await page.request.delete('/api/agent/settings');
 });
 
-test('NFR-41: резюме не записалось — форма на месте; записалось, а ответ упал — форма закрыта, второй раз резюме не уйдёт', async ({ page }) => {
+test('резюме не записалось — форма на месте; записалось, а ответ упал — форма закрыта, второй раз резюме не уйдёт', async ({ page }) => {
   await page.request.delete('/api/agent/settings');
   await page.goto('/');
   await page.getByRole('button', { name: /Агент/ }).first().click();
@@ -92,7 +92,7 @@ test('NFR-41: резюме не записалось — форма на мес�
   await page.request.delete('/api/agent/settings');
 });
 
-test('NFR-41: резюме отправлено, приложение пропало до ответа и вернулось — записанное второй раз не просит, незаписанное ждёт в форме', async ({ page }) => {
+test('резюме отправлено, приложение пропало до ответа и вернулось — записанное второй раз не просит, незаписанное ждёт в форме', async ({ page }) => {
   await page.request.delete('/api/agent/settings');
   await page.goto('/');
   await page.getByRole('button', { name: /Агент/ }).first().click();

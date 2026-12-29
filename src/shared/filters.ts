@@ -176,9 +176,15 @@ export function filterState(filter: Filter, opts: { checking: boolean; hasNumber
   return opts.hasNumbers && !filter.reset ? 'checked' : 'new';
 }
 
+export const NO_WORLDWIDE = 'по всему миру LinkedIn не ищет';
+
+export const placeBlocked = ({ geoId, place }: Pick<LinkedinFilter, 'geoId' | 'place'>): string | null =>
+  place.kind === 'anywhere' || geoId === '92000000' ? `${NO_WORLDWIDE} — попросите агента заменить место на регион или страну` : geoId ? null : 'номер места ещё не собран';
+
 export function filterBlocked(filter: Filter, connected: Record<FilterSource, boolean>): string | null {
   if (filter.source === 'linkedin') {
-    if (!filter.geoId) return 'номер места ещё не собран';
+    const noPlace = placeBlocked(filter);
+    if (noPlace) return noPlace;
     return connected.linkedin ? null : 'нет входа в LinkedIn';
   }
   if (filter.reset?.reason === 'hirify_missing') return 'поиска нет в этом аккаунте hirify';

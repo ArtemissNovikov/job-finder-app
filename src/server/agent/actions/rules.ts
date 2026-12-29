@@ -1,19 +1,22 @@
 import * as repo from '../../repo.ts';
 import { strings } from '../../../shared/read.ts';
-import { MESSAGE_RULE_MAX, cleanRules } from '../../../shared/resume.ts';
+import { MESSAGE_RULE_MAX, RESUME_RULE_MAX, RULES_MAX, readRules } from '../../../shared/resume.ts';
 import { ActionFailure, defineAction, fieldLines } from '../action.ts';
 import type { Action } from '../action.ts';
 import { requireLeft } from '../undo.ts';
 
 const listed = (rules: string[]) => ({ Список: rules.map((rule, i) => `${i + 1}. ${rule}`).join('; ') });
 
-function rulesAction({ help, field, whose, maxLength }: { help: string; field: 'resumeRules' | 'messageRules'; whose: 'резюме' | 'сообщений'; maxLength?: number }): Action {
+function rulesAction({ help, field, whose, maxLength }: { help: string; field: 'resumeRules' | 'messageRules'; whose: 'резюме' | 'сообщений'; maxLength: number }): Action {
   return defineAction({
     help,
     mode: 'confirm',
     parse({ db }, params) {
-      const next = cleanRules(params.rules, maxLength);
-      if (!next) throw new ActionFailure(`правила ${whose} — списком`);
+      if (!Array.isArray(params.rules)) throw new ActionFailure(`правила ${whose} — списком`);
+      const next = readRules(params.rules);
+      const long = next.find((rule) => rule.length > maxLength);
+      if (long) throw new ActionFailure(`правило длиннее ${maxLength} символов (${long.length}): «${long.slice(0, 60)}…» — сократите его или разделите на два`);
+      if (next.length > RULES_MAX) throw new ActionFailure(`правил ${whose} не больше ${RULES_MAX}, а в списке ${next.length} — объедините или уберите лишние`);
       const before = repo.getSettings(db)[field];
       if (JSON.stringify(before) === JSON.stringify(next)) throw new ActionFailure(`в правилах ${whose} ничего не меняется`);
       return { before, next };
@@ -41,13 +44,14 @@ function rulesAction({ help, field, whose, maxLength }: { help: string; field: '
 }
 
 export const resumeRulesSet = rulesAction({
-  help: '- resume_rules_set {"rules": [...]} — правила резюме соискателя (19 RS-18) целиком новым списком: было из <resume_rules> + добавленное − убранное.',
+  help: '- resume_rules_set {"rules": [...]} — правила резюме соискателя целиком новым списком: было из <resume_rules> + добавленное − убранное.',
   field: 'resumeRules',
   whose: 'резюме',
+  maxLength: RESUME_RULE_MAX,
 });
 
 export const messageRulesSet = rulesAction({
-  help: '- message_rules_set {"rules": [...]} — правила сообщений соискателя (16 MS-01) целиком новым списком: было из <message_rules> + добавленное − убранное.',
+  help: '- message_rules_set {"rules": [...]} — правила сообщений соискателя целиком новым списком: было из <message_rules> + добавленное − убранное.',
   field: 'messageRules',
   whose: 'сообщений',
   maxLength: MESSAGE_RULE_MAX,

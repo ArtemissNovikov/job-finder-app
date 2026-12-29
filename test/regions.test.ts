@@ -2,24 +2,40 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { COUNTRIES, countryCode, countryName } from '../src/shared/countries.ts';
 import { REGIONS } from '../src/shared/regions.ts';
+import { linkedinGeoId } from '../src/shared/linkedin-places.ts';
 import {
   EMPTY_LISTS, addRegion, changeLists, colorRegion, describeList, editRegion, findRegion, moveCountry, regionCount, regionCountries, regionMissing,
   removeCountry, removeRegion, sanitizeLists,
 } from '../src/shared/country-lists.ts';
 
-// Справочник регионов (24) и два списка стран (06 LR-03; 25 FL-03, FL-04).
+// Справочник регионов и два списка стран.
 
-test('24: справочник — 36 регионов, 199 стран, каждая хотя бы в одном регионе, составы только из перечня', () => {
+test('справочник — 36 регионов, 199 стран, каждая хотя бы в одном регионе, составы только из перечня', () => {
   assert.equal(REGIONS.length, 36);
   assert.equal(COUNTRIES.length, 199);
   const codes = new Set(COUNTRIES.map((c) => c.code));
   const used = new Set(REGIONS.flatMap((r) => r.countries));
   assert.equal(used.size, 199);
   for (const c of used) assert.ok(codes.has(c), c);
-  assert.equal(findRegion('eu')!.countries.length, 27);
-  assert.equal(findRegion('EMEA')!.countries.length, 123);
+  // Состав союзов — факт о мире: число меняется вместе со справочником и осознанно.
+  assert.deepEqual(Object.fromEntries(REGIONS.map((r) => [r.key, new Set(r.countries).size])), {
+    eu: 27, schengen: 29, eea: 30, efta: 4, gcc: 6, cis: 12, eaeu: 5, asean: 11, emea: 123, apac: 41, latam: 23, na: 2, amer: 35, dach: 3, nordics: 5, benelux: 3, baltics: 3, cee: 19,
+    mena: 21, balkans: 12, western_balkans: 6, uki: 2, anz: 2, europe: 46, western_europe: 11, northern_europe: 10, southern_europe: 17, eastern_europe: 13, caucasus: 3, central_asia: 5,
+    middle_east: 16, north_africa: 6, south_asia: 8, southeast_asia: 11, east_asia: 8, oceania: 14,
+  });
   assert.equal(findRegion('Страны Залива')!.key, 'gcc');
   assert.equal(findRegion('Атлантида'), null);
+});
+
+test('номера мест LinkedIn: у каждой страны свой, у стран ЕС и у тех, куда чаще ищут, — есть', () => {
+  const known = COUNTRIES.flatMap((c) => linkedinGeoId({ kind: 'country', code: c.code }) ?? []);
+  assert.equal(known.length, 146);
+  assert.equal(new Set(known).size, 146, 'один номер у двух стран — искали бы не там');
+  assert.ok(known.every((id) => /^\d{8,9}$/.test(id)));
+  const missing = [...findRegion('eu')!.countries, 'CH', 'NO', 'GB', 'US', 'CA', 'AU', 'RS', 'UA', 'SG', 'JP', 'KR', 'TH', 'AE'].filter((code) => !linkedinGeoId({ kind: 'country', code }));
+  assert.deepEqual(missing, []);
+  // Номера собраны открытием страниц LinkedIn 2026-12-29: подпись места совпала с названием страны.
+  assert.deepEqual(['SG', 'CH', 'UA'].map((code) => linkedinGeoId({ kind: 'country', code })), ['102454443', '106693272', '102264497']);
 });
 
 test('перечень стран: страна узнаётся по коду и по написаниям на русском и английском', () => {
@@ -30,7 +46,7 @@ test('перечень стран: страна узнаётся по коду �
   assert.equal(countryName('RS'), 'Сербия');
 });
 
-test('25 FL-03: страна стоит не более чем в одном списке — названная уходит из другого, регион её не возвращает', () => {
+test('страна стоит не более чем в одном списке — названная уходит из другого, регион её не возвращает', () => {
   let { lists } = changeLists(EMPTY_LISTS, { anyFormat: { add: ['ЕС', 'Сербия'], remove: ['Франция'] }, remoteOnly: { add: ['Португалия'] } });
   assert.ok(lists.remoteOnly.includes('PT') && !lists.anyFormat.includes('PT'), 'Португалия названа отдельно — в ЕС другого списка не попала');
   assert.ok(!lists.anyFormat.includes('FR'));
@@ -42,7 +58,7 @@ test('25 FL-03: страна стоит не более чем в одном с�
   assert.deepEqual(clean, { anyFormat: ['RS'], remoteOnly: ['PT'], regions: [{ region: 'eu', list: 'anyFormat' }], regionEdits: [] });
 });
 
-test('25 FL-04: метка региона — счёт, «!» с убранными и стоящими в другом списке, цвет первого названного региона', () => {
+test('метка региона — счёт, «!» с убранными и стоящими в другом списке, цвет первого названного региона', () => {
   let { lists } = changeLists(EMPTY_LISTS, { anyFormat: { add: ['ЕС'], remove: ['Франция'] }, remoteOnly: { add: ['Португалия'] } });
   const mark = lists.regions[0];
   assert.deepEqual(regionCount(lists, mark), { inList: 25, total: 27 });
@@ -63,7 +79,7 @@ test('25 FL-04: метка региона — счёт, «!» с убранны�
   assert.deepEqual(removeCountry(noEast, 'LT').anyFormat.sort(), ['EE', 'LV']);
 });
 
-test('25 UC-13: правка состава региона — только у соискателя; добавленная страна встаёт в список, убранная остаётся без цвета', () => {
+test('правка состава региона — только у соискателя; добавленная страна встаёт в список, убранная остаётся без цвета', () => {
   let { lists } = changeLists(EMPTY_LISTS, { remoteOnly: { add: ['страны Залива'] } });
   lists = editRegion(lists, 'gcc', 'IQ', 'add');
   assert.ok(regionCountries('gcc', lists.regionEdits).includes('IQ') && lists.remoteOnly.includes('IQ'));

@@ -38,6 +38,8 @@ type AgentSetting = keyof typeof HELP;
 const isAgentSetting = (key: string): key is AgentSetting => Object.hasOwn(HELP, key);
 const KEYS = Object.keys(HELP).filter(isAgentSetting);
 
+export const ASKED: readonly AgentSetting[] = ['profileText', 'enabledSources', 'maxAgeDays'];
+
 const isHome = (path: string) => resolve(path).toLowerCase() === homedir().toLowerCase();
 const folder = (path: string | null) => path && (isHome(path) ? '~' : `…/${path.split(/[\\/]/).filter(Boolean).at(-1)}`);
 const shown = (settings: Settings, key: AgentSetting) => JSON.stringify(key === 'profileText' ? resumeForModel(settings).text : settings[key]);

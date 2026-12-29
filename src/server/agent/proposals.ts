@@ -63,7 +63,7 @@ export async function handleActions(
     const summary = action.summary.trim() || type;
     try {
       const detail = ACTIONS[type].describe(ctx, params);
-      const approved = op === 'do' ? approveAtOnce({ type, params, detail }, immediate) : null;
+      const approved = op === 'do' && !ACTIONS[type].asks(ctx, params) ? approveAtOnce({ type, params, detail }, immediate) : null;
       if (approved) await carryOut(ctx, approved, results);
       else proposals.push({ id: nextId++, type, summary, detail, params, ...(earlier === undefined ? {} : { replaces: earlier }) });
     } catch (error) {

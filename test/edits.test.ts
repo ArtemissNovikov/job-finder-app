@@ -57,7 +57,7 @@ const statusOf = (db: Db, id: number) => app.getCard(db, id).row.status;
 const historyOf = (db: Db, id: number) => app.getCard(db, id).history.map((h) => h.status);
 const interview = (vacancyId: number, stage: string, local: string, interviewId: number | null = null) => ({ vacancy_id: vacancyId, interview_id: interviewId, stage, local, tz: 'Asia/Yerevan', duration_min: 60, link: null, in_calendar: false });
 
-test('ADR 0012, «Отмена»: «Мои условия» и состав региона — одно место, поздняя правка не стирается', async () => {
+test('«Отмена»: «Мои условия» и состав региона — одно место, поздняя правка не стирается', async () => {
   const { db, edit, undo } = setup();
   const conditions = await edit('conditions_set', { languages: ['en'] });
   const region = await edit('region_edit', { region: 'EMEA', country: 'Ирак', op: 'remove' });
@@ -69,7 +69,7 @@ test('ADR 0012, «Отмена»: «Мои условия» и состав ре
   assert.deepEqual(repo.getSettings(db).conditions.languages, []);
 });
 
-test('ADR 0012, «Отмена»: правка, сделанная щелчком или формой, не стирается — отказ называет место', async () => {
+test('«Отмена»: правка, сделанная щелчком или формой, не стирается — отказ называет место', async () => {
   const { db, edit, undo } = setup();
   const settings = await edit('settings', { patch: { concurrency: 3 } });
   repo.updateSettings(db, { concurrency: 5 });
@@ -91,7 +91,7 @@ test('ADR 0012, «Отмена»: правка, сделанная щелчко�
   assert.equal(agent.listEdits(db).filter((e) => e.undoneAt).length, 1, 'отказанные правки в журнале — действующие');
 });
 
-test('ADR 0012, «Отмена»: отмена роли оставляет фильтры, созданные позже, и возвращает отметку сброшенному', async () => {
+test('«Отмена»: отмена роли оставляет фильтры, созданные позже, и возвращает отметку сброшенному', async () => {
   const { db, edit, undo } = setup();
   await edit('role_set', { roles: [cook, baker] });
   await edit('filters_set', { filters: [linkedin('Line cook', 'Сербия')] });
@@ -114,7 +114,7 @@ test('ADR 0012, «Отмена»: отмена роли оставляет фи�
   ]);
 });
 
-test('ADR 0012, «Отмена»: старая запись журнала, где одна роль без фильтров, отменяется и фильтры не трогает', async () => {
+test('«Отмена»: старая запись журнала, где одна роль без фильтров, отменяется и фильтры не трогает', async () => {
   const { db, edit, undo } = setup();
   await edit('role_set', { roles: [cook] });
   await edit('filters_set', { filters: [linkedin('Line cook', 'Сербия')] });
@@ -125,7 +125,7 @@ test('ADR 0012, «Отмена»: старая запись журнала, гд
   assert.deepEqual([repo.getSettings(db).role, repo.getSettings(db).filters], [before.role, before.filters]);
 });
 
-test('ADR 0012, «Отмена»: старая запись о переносе интервью, где нет нового времени, возвращает прежнее', async () => {
+test('«Отмена»: старая запись о переносе интервью, где нет нового времени, возвращает прежнее', async () => {
   const { db, edit, undo } = setup();
   const id = vacancy(db, 1);
   app.apply(db, id, []);
@@ -137,7 +137,7 @@ test('ADR 0012, «Отмена»: старая запись о переносе 
   assert.equal(interviews.interviewsOf(db, id)[0].startsAt, planned.startsAt);
 });
 
-test('ADR 0012, «Отмена»: фильтры отменяются по одному — другой фильтр и щелчок «включён» остаются', async () => {
+test('«Отмена»: фильтры отменяются по одному — другой фильтр и щелчок «включён» остаются', async () => {
   const { db, edit, undo } = setup();
   await edit('role_set', { roles: [cook, baker] });
   await edit('filters_set', { filters: [linkedin('Line cook', 'Сербия'), linkedin('Line cook', 'Армения')] });
@@ -155,7 +155,7 @@ test('ADR 0012, «Отмена»: фильтры отменяются по од�
   assert.deepEqual(repo.getSettings(db).filters.map((f) => [f.id, f.keywords, f.enabled]), [['f1', 'line cook', !enabled], ['f2', 'line cook', enabled]]);
 });
 
-test('ADR 0012, «Отмена»: в аккаунте hirify отмена убирает только свой поиск; щелчок во время запроса не теряется', async (t) => {
+test('«Отмена»: в аккаунте hirify отмена убирает только свой поиск; щелчок во время запроса не теряется', async (t) => {
   const { db, deps, edit, undo } = setup();
   deps.hirifyKey = async () => 'ключ';
   const account = new Map<string, unknown>();
@@ -184,7 +184,7 @@ test('ADR 0012, «Отмена»: в аккаунте hirify отмена уби
   assert.deepEqual(repo.getSettings(db).filters.map((f) => [f.keywords, f.enabled]), [['line cook', !enabled], ['Поиск соискателя', false]]);
 });
 
-test('08 IV-05: два интервью — отмена первого не меняет статус второго', async () => {
+test('два интервью — отмена первого не меняет статус второго', async () => {
   const { db, edit, undo } = setup();
   const id = vacancy(db, 1);
   app.apply(db, id, []);
@@ -198,7 +198,7 @@ test('08 IV-05: два интервью — отмена первого не м�
   assert.equal(statusOf(db, id), 'applied');
 });
 
-test('08 IV-05: статус держится, пока есть второе интервью того же этапа', async () => {
+test('статус держится, пока есть второе интервью того же этапа', async () => {
   for (const order of [[0, 1], [1, 0]]) {
     const { db, edit, undo } = setup();
     const id = vacancy(db, 1);
@@ -211,7 +211,7 @@ test('08 IV-05: статус держится, пока есть второе и
   }
 });
 
-test('08 IV-05: статус, поставленный соискателем позже, отмена интервью не трогает', async () => {
+test('статус, поставленный соискателем позже, отмена интервью не трогает', async () => {
   const { db, edit, undo } = setup();
   const id = vacancy(db, 1);
   app.apply(db, id, []);
@@ -221,7 +221,7 @@ test('08 IV-05: статус, поставленный соискателем п
   assert.equal(statusOf(db, id), 'offer');
 });
 
-test('08 IV-05: запись журнала до обновления — событие статуса находится по времени правки', async () => {
+test('запись журнала до обновления — событие статуса находится по времени правки', async () => {
   const { db, edit, undo } = setup();
   const id = vacancy(db, 1);
   app.apply(db, id, []);
@@ -235,7 +235,7 @@ test('08 IV-05: запись журнала до обновления — соб
   assert.deepEqual([statusOf(db, id), historyOf(db, id).slice(-2)], ['tech', ['applied', 'tech']]);
 });
 
-test('06 MR-11: отмена старой правки не возвращает домену «далеко»', async () => {
+test('отмена старой правки не возвращает домену «далеко»', async () => {
   const { db, edit, undo } = setup();
   const insurance = { subject: 'Страхование', kind: 'domain', evidence: null, aliases: null, section: 'Домены' };
   const recorded = await edit('map_set', { ...insurance, level: 'have', replaces: null });
@@ -249,7 +249,7 @@ test('06 MR-11: отмена старой правки не возвращает
   assert.equal(findMapEntry(db, 'Страхование')?.evidence, null, 'уровень исправило обновление, а не человек: отменить можно');
 });
 
-test('ADR 0012, «Отмена»: интервью с транскриптом или исходом не удаляется; перенос возвращает время, а не щелчки', async () => {
+test('«Отмена»: интервью с транскриптом или исходом не удаляется; перенос возвращает время, а не щелчки', async () => {
   const { db, edit, undo } = setup();
   const id = vacancy(db, 1);
   app.apply(db, id, []);
@@ -268,7 +268,21 @@ test('ADR 0012, «Отмена»: интервью с транскриптом �
   assert.equal(interviews.interviewsOf(db, id).length, 1);
 });
 
-test('08 IV-07: «Отказ» снимается, только когда он не отмечен у другого интервью', () => {
+test('«Как прошло?» — «Дальше»: статус отклика прежний на любом этапе, меняет его только человек или следующее интервью', () => {
+  for (const [stage, status] of [['screen', 'screen'], ['tech', 'tech'], ['fit', 'fit'], ['manager', 'applied'], ['other', 'applied']] as const) {
+    const { db } = setup();
+    const id = vacancy(db, 1);
+    app.apply(db, id, []);
+    const { id: interviewId } = interviews.saveInterview(db, { interviewId: null, vacancyId: id, stage, stageName: 'с командой', startsAt: new Date('2026-11-01T10:00:00Z'), durationMin: 30, employerTz: 'UTC', link: null, inCalendar: false });
+    const history = historyOf(db, id);
+    interviews.setOutcome(db, interviewId, 'next');
+    assert.deepEqual([statusOf(db, id), historyOf(db, id), interviews.getInterview(db, interviewId).outcome], [status, history, 'next'], stage);
+    interviews.undoOutcome(db, interviewId);
+    assert.deepEqual([statusOf(db, id), historyOf(db, id), interviews.getInterview(db, interviewId).outcome], [status, history, null], stage);
+  }
+});
+
+test('«Отказ» снимается, только когда он не отмечен у другого интервью', () => {
   const { db } = setup();
   const id = vacancy(db, 1);
   app.apply(db, id, []);
@@ -282,7 +296,7 @@ test('08 IV-07: «Отказ» снимается, только когда он 
   assert.equal(statusOf(db, id), 'screen');
 });
 
-test('ADR 0012, «Отмена»: отмена «Моих условий» возвращает отметку «Подходит», которую сняла правка, но не изменённому с тех пор фильтру', async () => {
+test('«Отмена»: отмена «Моих условий» возвращает отметку «Подходит», которую сняла правка, но не изменённому с тех пор фильтру', async () => {
   const { db, edit, undo } = setup();
   await edit('conditions_set', { anyFormat: { add: ['Сербия'], remove: [] } });
   await edit('role_set', { roles: [cook, baker] });
@@ -297,7 +311,7 @@ test('ADR 0012, «Отмена»: отмена «Моих условий» во�
   assert.deepEqual(marks(), [[true, false], [false, false]]);
 });
 
-test('08 IV-07: отказ на одном интервью, ответили, отказ на другом — отмена второго возвращает «Ответили»', () => {
+test('отказ на одном интервью, ответили, отказ на другом — отмена второго возвращает «Ответили»', () => {
   const { db } = setup();
   const id = vacancy(db, 1);
   app.apply(db, id, []);
@@ -310,7 +324,7 @@ test('08 IV-07: отказ на одном интервью, ответили, �
   assert.equal(statusOf(db, id), 'reply');
 });
 
-test('BR-09: отмена переезда убирает своё несогласие, а не последнее', async () => {
+test('отмена переезда убирает своё несогласие, а не последнее', async () => {
   const { db, edit, undo } = setup();
   const comments = () => db.prepare('SELECT comment FROM disagreements ORDER BY id').all().map((r) => r.comment);
   const id = vacancy(db, 1);
@@ -333,7 +347,7 @@ test('BR-09: отмена переезда убирает своё несогл�
   assert.deepEqual(comments(), ['второе', 'четвёртое'], 'прежние версии записывали несогласие чуть раньше события');
 });
 
-test('ADR 0012, «Отмена»: номер удалённого события достался новому — правка агента чужое событие и контакт не трогает', async () => {
+test('«Отмена»: номер удалённого события достался новому — правка агента чужое событие и контакт не трогает', async () => {
   const { db, edit, undo } = setup();
   const id = vacancy(db, 1);
   app.apply(db, id, []);
@@ -355,7 +369,7 @@ test('ADR 0012, «Отмена»: номер удалённого события
   assert.equal(statusOf(db, id), 'applied', 'старая правка с тем же номером событие не держит');
 });
 
-test('BR-09: номер удалённого несогласия достался новому — отмена правки агента новое не стирает', async () => {
+test('номер удалённого несогласия достался новому — отмена правки агента новое не стирает', async () => {
   const { db, edit, undo } = setup();
   const id = vacancy(db, 1);
   const recorded = await edit('disagree', { verdict: 'no', comment: 'агенту' }, id);
@@ -366,7 +380,7 @@ test('BR-09: номер удалённого несогласия досталс
   assert.deepEqual(db.prepare('SELECT comment FROM disagreements').all().map((r) => r.comment), ['моё']);
 });
 
-test('08 IV-05: отмена интервью возвращает статус, даже если потом «написали» ещё одному', async () => {
+test('отмена интервью возвращает статус, даже если потом «написали» ещё одному', async () => {
   const { db, edit, undo } = setup();
   const id = vacancy(db, 1);
   app.apply(db, id, []);
@@ -387,7 +401,7 @@ test('08 IV-05: отмена интервью возвращает статус,
   assert.deepEqual([statusOf(db, moved), historyOf(db, moved).slice(-3)], ['offer', ['applied', 'applied', 'offer']]);
 });
 
-test('08 ST-02, IV-05: отклик был в «Игноре», записали интервью, написали ещё одному, интервью отменили — «Отклик», а не «Игнор»', async () => {
+test('отклик был в «Игноре», записали интервью, написали ещё одному, интервью отменили — «Отклик», а не «Игнор»', async () => {
   const { db, edit, undo } = setup();
   const id = vacancy(db, 1);
   app.apply(db, id, []);
@@ -401,7 +415,7 @@ test('08 ST-02, IV-05: отклик был в «Игноре», записали
   assert.equal(statusOf(db, id), 'ignored', '«написали» отменили тоже');
 });
 
-test('08 ST-02, CR-07: отмена «написали» убирает контакт и время; после «Игнора» вакансия остаётся соискателя', () => {
+test('отмена «написали» убирает контакт и время; после «Игнора» вакансия остаётся соискателя', () => {
   const { db } = setup();
   const id = vacancy(db, 1);
   app.apply(db, id, [{ type: 'telegram', value: '@first' }]);
@@ -416,7 +430,7 @@ test('08 ST-02, CR-07: отмена «написали» убирает конт
   assert.deepEqual({ ...db.prepare('SELECT status, status_owner FROM vacancies WHERE id = ?').get(id) }, { status: 'ignored', status_owner: 'user' });
 });
 
-test('ADR 0012, «Отмена»: журнал не записался — нет и правки', async () => {
+test('«Отмена»: журнал не записался — нет и правки', async () => {
   const { db, act } = setup();
   const id = vacancy(db, 1);
   const declined = vacancy(db, 2);
@@ -450,7 +464,7 @@ test('ADR 0012, «Отмена»: журнал не записался — не�
   }
 });
 
-test('ADR 0012, «Отмена»: файл выгрузки недоступен — правка записана, видна в журнале и отменяется', async () => {
+test('«Отмена»: файл выгрузки недоступен — правка записана, видна в журнале и отменяется', async () => {
   const { db, dir, deps, act, undo } = setup();
   const path = deps.proximityMapPath;
   mkdirSync(path);
@@ -465,7 +479,7 @@ test('ADR 0012, «Отмена»: файл выгрузки недоступен
   assert.match(readFileSync(deps.proximityMapPath, 'utf8'), /BPMN.*близко/);
 });
 
-test('ADR 0012, «Отмена»: сбой посреди отмены ничего не меняет, а повтор проходит', async () => {
+test('«Отмена»: сбой посреди отмены ничего не меняет, а повтор проходит', async () => {
   const { db, edit, undo } = setup();
   const story = await edit('story_set', { code: 'PR-01', result: 'втрое быстрее' });
   const written = getStoriesDoc(db);

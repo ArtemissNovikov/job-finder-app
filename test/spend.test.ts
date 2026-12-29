@@ -13,7 +13,9 @@ import { ingest } from '../src/server/collector.ts';
 import { migrate, openDb } from '../src/server/db.ts';
 import type { Db } from '../src/server/db.ts';
 import { createFilterCheck } from '../src/server/filter-check.ts';
+import { setStoriesDoc } from '../src/server/profile.ts';
 import * as repo from '../src/server/repo.ts';
+import { buildResume } from '../src/server/resume.ts';
 import * as setup from '../src/server/setup.ts';
 import type { SourceModule } from '../src/server/sources/types.ts';
 import { Worker } from '../src/server/worker.ts';
@@ -60,7 +62,7 @@ function queue(t: TestContext, { vacancies = 1, settings = {}, tickMs, answers }
 const OK: AnalysisOutcome = { kind: 'ok', verdict: 'ok', reasons: [], model: null };
 const limit = (resetAt: Date | null): AnalysisOutcome => ({ kind: 'limit', resetAt, message: 'лимит' });
 
-test('08 S-10, NFR-07: повтор после сбоя анализа — через 30 секунд, затем через минуту, третьего нет', async (t) => {
+test('повтор после сбоя анализа — через 30 секунд, затем через минуту, третьего нет', async (t) => {
   const q = queue(t, { answers: () => ({ kind: 'error', message: 'модель ответила не по схеме' }) });
   await q.pass(10 * MINUTE);
   assert.equal(q.calls.length, 3);
@@ -69,7 +71,7 @@ test('08 S-10, NFR-07: повтор после сбоя анализа — че�
   assert.ok(third - second >= 60 * SECOND && third - second <= 62 * SECOND, `второй повтор через ${third - second} мс`);
 });
 
-test('07 П-2: три анализа параллельно — первый после перерыва идёт один: он оплачивает общую часть промпта, остальные берут её из кеша', async (t) => {
+test('три анализа параллельно — первый после перерыва идёт один: он оплачивает общую часть промпта, остальные берут её из кеша', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START });
   const db = memory();
   repo.updateSettings(db, { concurrency: 3 });
@@ -104,7 +106,7 @@ test('07 П-2: три анализа параллельно — первый п�
   }
 });
 
-test('LM-01, LM-03: дообработка включена — после сброса лимита очередь продолжает сама, до сброса молчит', async (t) => {
+test('дообработка включена — после сброса лимита очередь продолжает сама, до сброса молчит', async (t) => {
   const q = queue(t, { vacancies: 3, tickMs: MINUTE, answers: (call) => (call === 1 ? limit(new Date(START + 2 * HOUR)) : OK) });
   await q.pass(2 * HOUR - 2 * MINUTE);
   assert.equal(q.calls.length, 1);
@@ -113,7 +115,7 @@ test('LM-01, LM-03: дообработка включена — после сб�
   assert.deepEqual(repo.countJobs(q.db), { pending: 0, running: 0 });
 });
 
-test('LM-02: время сброса неизвестно — Claude не спрашивают снова, пока не нажата «Продолжить»', async (t) => {
+test('время сброса неизвестно — Claude не спрашивают снова, пока не нажата «Продолжить»', async (t) => {
   const q = queue(t, { vacancies: 2, tickMs: 10 * MINUTE, answers: (call) => (call === 1 ? limit(null) : OK) });
   await q.pass(48 * HOUR);
   assert.equal(q.calls.length, 1);
@@ -127,7 +129,7 @@ const OFFLINE: AnalysisOutcome = { kind: 'offline', message: 'Unable to connect 
 const minutes = (calls: number[]) => calls.map((at) => Math.round(at / MINUTE));
 const attempts = (db: ReturnType<typeof memory>) => db.prepare('SELECT SUM(attempts) AS n FROM jobs').get()?.n;
 
-test('LM-01, S-10: Claude не отвечает — попытки целы, каждые пять минут пробует одна вакансия; ответил — дальше как обычно, «дорабатывать очередь» ни при чём', async (t) => {
+test('Claude не отвечает — попытки целы, каждые пять минут пробует одна вакансия; ответил — дальше как обычно, «дорабатывать очередь» ни при чём', async (t) => {
   const q = queue(t, {
     vacancies: 7, settings: { autoContinue: false, concurrency: 3, perWindowCap: 50 },
     // Связь пропала на второй вакансии; одна из трёх ждёт ответа почти до конца паузы.
@@ -142,10 +144,10 @@ test('LM-01, S-10: Claude не отвечает — попытки целы, к�
   await q.pass(5 * MINUTE);
   assert.deepEqual(minutes(q.calls).slice(5), Array(6).fill(10), 'ответил — очередь идёт дальше');
   assert.deepEqual([repo.countJobs(q.db), attempts(q.db), repo.getWorkerState(q.db).pause], [{ pending: 0, running: 0 }, 0, null]);
-  assert.equal(repo.getWorkerState(q.db).windowCount, 7, 'LM-04: считаются только ответы, счёт за окно не сброшен');
+  assert.equal(repo.getWorkerState(q.db).windowCount, 7, 'считаются только ответы, счёт за окно не сброшен');
 });
 
-test('LM-01, S-10: ответ обрывается — следующей пробует другая вакансия; за оборванный ответ заплачено — это попытка, их не больше трёх', async (t) => {
+test('ответ обрывается — следующей пробует другая вакансия; за оборванный ответ заплачено — это попытка, их не больше трёх', async (t) => {
   for (const [what, { answer, order, left }] of Object.entries<{ answer: AnalysisOutcome; order: string[]; left: string[] }>({
     'обрыв бесплатный': { answer: OFFLINE, order: ['BA 1', 'BA 2', 'BA 1', 'BA 2'], left: ['pending 0', 'pending 0'] },
     'обрыв оплачен': { answer: { kind: 'offline', message: 'Connection dropped' }, order: ['BA 1', 'BA 2', 'BA 1', 'BA 2', 'BA 1', 'BA 2'], left: ['failed 3', 'failed 3'] },
@@ -167,7 +169,7 @@ test('LM-01, S-10: ответ обрывается — следующей про
   }
 });
 
-test('LM-01: Claude не отвечает — «Продолжить» пробует сразу', async (t) => {
+test('Claude не отвечает — «Продолжить» пробует сразу', async (t) => {
   const q = queue(t, { vacancies: 2, tickMs: 10 * SECOND, answers: (call) => (call === 1 ? OFFLINE : OK) });
   await q.pass(MINUTE);
   q.worker.resume();
@@ -175,7 +177,7 @@ test('LM-01: Claude не отвечает — «Продолжить» проб�
   assert.deepEqual(minutes(q.calls), [0, 1, 1]);
 });
 
-test('LM-04: окно потолка — пять часов от первого анализа', async (t) => {
+test('окно потолка — пять часов от первого анализа', async (t) => {
   const q = queue(t, { vacancies: 3, tickMs: MINUTE, settings: { perWindowCap: 1 }, answers: () => OK });
   await q.pass(5 * HOUR - 2 * MINUTE);
   assert.equal(q.calls.length, 1);
@@ -188,7 +190,7 @@ const agentDeps = (db: Db, sandboxDir: string, key: string | null = null): Agent
   db, sandboxDir, dataDir: join(sandboxDir, '..'), proximityMapPath: join(sandboxDir, '..', 'map.md'), storiesPath: join(sandboxDir, '..', 'stories.md'), hirifyKey: async () => key, wake: () => undefined,
 });
 
-test('ADR 0012: справочник фильтров hirify уходит Claude, только когда речь о поисках', async (t) => {
+test('справочник фильтров hirify уходит Claude, только когда речь о поисках', async (t) => {
   const db = memory();
   const asked = hirify(t, (path) => (path.endsWith('/guide') ? { guide: 'СПРАВОЧНИК ФИЛЬТРОВ' } : []));
   const guide = () => asked.filter((line) => line.endsWith('/guide')).length;
@@ -202,7 +204,7 @@ test('ADR 0012: справочник фильтров hirify уходит Claude
   assert.equal(guide(), 1);
 });
 
-test('LM-01, ADR 0012: лимит подписки исчерпан — чат Claude не зовёт и называет время сброса', async () => {
+test('лимит подписки исчерпан — чат Claude не зовёт и называет время сброса', async () => {
   const db = memory();
   const resetAt = new Date(Date.now() + HOUR);
   const at = (pause: { reason: 'limit' | 'cap'; resetAt: string | null }) => repo.setWorkerState(db, { ...repo.getWorkerState(db), pause });
@@ -228,7 +230,7 @@ test('LM-01, ADR 0012: лимит подписки исчерпан — чат C
   assert.equal(calls.length, 2);
 });
 
-test('08 BR-08: сообщение для отклика — только по кнопке и только для подходящих: иначе Claude не запускается', async () => {
+test('сообщение для отклика — только по кнопке и только для подходящих: иначе Claude не запускается', async () => {
   const LETTER = { ...REPLY, structured_output: { plan: [], gaps: [], subject: 'Отклик', text: 'Здравствуйте' } };
   for (const [verdict, code, runs] of [['no', 400, 0], [null, 400, 0], ['ok', 200, 1], ['caveats', 200, 1]] satisfies [Verdict | null, number, number][]) {
     const db = memory();
@@ -265,7 +267,7 @@ function onboarding(openStep: OnbStep, previews: Record<string, 'сбой' | str
   for (const step of ['resume', 'role', 'did', 'didnt', 'conditions', 'sources'] satisfies OnbStep[]) steps[step] = { closed: step !== 'sources', stale: false, greeted: true };
   repo.updateSettings(db, {
     role: { ...role, roles: withRoleIds(role.roles, []) }, linkedinLoggedIn: true, onboarding: { ...o, started: true, steps, openStep },
-    filters: sanitizeFilters(Object.keys(previews).map((id) => ({ id, source: 'linkedin', roleIds: ['r1'], keywords: id, place: { kind: 'anywhere' }, geoId: '1' }))),
+    filters: sanitizeFilters(Object.keys(previews).map((id) => ({ id, source: 'linkedin', roleIds: ['r1'], keywords: id, place: { kind: 'country', code: 'RS' }, geoId: '1' }))),
   });
   const source: SourceModule = {
     id: 'linkedin', name: 'LinkedIn', fetch: async () => [],
@@ -286,16 +288,42 @@ function onboarding(openStep: OnbStep, previews: Record<string, 'сбой' | str
   return { db, use };
 }
 
-test('25 FL-02: источник подключён — агент говорит сам, только если открыт шаг «Источники»', async () => {
+test('источник подключён — агент говорит сам, только если открыт шаг «Источники»', async () => {
   for (const [step, runs] of [['conditions', 0], ['role', 0], ['sources', 1]] satisfies [OnbStep, number][]) {
     const { calls } = await onboarding(step).use((deps) => setup.sourceConnected(deps, 'linkedin'));
     assert.equal(calls.length, runs, `открыт шаг «${step}»`);
   }
 });
 
-test('25 FL-02, UC-16: числа проверки агент разбирает, только если проверен хоть один фильтр', async () => {
+test('числа проверки агент разбирает, только если проверен хоть один фильтр', async () => {
   for (const [previews, runs] of [[{ a: 'сбой', b: 'сбой' }, 0], [{ a: 'сбой', b: ['Line cook'] }, 1]] satisfies [Record<string, 'сбой' | string[]>, number][]) {
     const { calls } = await onboarding('sources', previews).use((deps) => assert.equal(setup.startFilterCheck(deps), 2));
     assert.equal(calls.length, runs);
+  }
+});
+
+test('резюме: Claude запускается один раз и только когда есть из чего собирать и вакансия подходит', async () => {
+  const header = { name: 'Alex Demin', city: 'Yerevan', email: 'alex.demo@example.com', phone: '', linkedin: '', telegram: '', availability: '', languages: 'English', education: '' };
+  const place = '## Lumen Pay · Business Analyst · март 2024 — сейчас\n\n- **Для резюме — официально:** Business Analyst · **грейд:** — · **домен (EN / RU):** payments / платежи\n- **Для резюме — функции:** Бизнес-анализ · **не ставится:** Lead\n\n### PR-01. Возвраты\n\n- **Пункты резюме:**\n  1. EN: Designed a refund flow.\n     RU: Спроектировал возвраты.\n';
+  for (const [what, { verdict = 'ok', filled = true, times = 1, runs, said }] of Object.entries<{ verdict?: Verdict; filled?: boolean; times?: number; runs: number; said?: RegExp }>({
+    'всё есть': { runs: 1 },
+    'вторая сборка, пока идёт первая': { times: 2, runs: 1, said: /уже собирается/ },
+    '«Не подходит»': { verdict: 'no', runs: 0, said: /только для подходящих/ },
+    'нет ни шапки, ни мест работы': { filled: false, runs: 0, said: /не хватает данных: .*шапка.*места работы/ },
+  })) {
+    const db = memory();
+    if (filled) {
+      repo.updateSettings(db, { resumeHeaders: { en: header, ru: header } });
+      setStoriesDoc(db, `# Истории\n\n${place}`);
+    }
+    add(db, 1);
+    const [job] = repo.claimJobs(db, 1);
+    repo.saveAnalysis(db, job, { verdict, reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+    let answers: string[] = [];
+    const { calls } = await launches(async (sandboxDir) => {
+      answers = (await Promise.all(Array.from({ length: times }, () => buildResume({ db, sandboxDir }, job.vacancyId)))).map((o) => ('message' in o ? o.message : o.kind));
+    });
+    assert.equal(calls.length, runs, what);
+    if (said) assert.ok(answers.some((text) => said.test(text)), `${what}: ${answers.join()}`);
   }
 });

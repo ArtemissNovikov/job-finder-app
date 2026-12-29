@@ -16,6 +16,7 @@ import {
   CHANNEL_LABEL,
   CONTACT_TYPE_LABEL,
   MESSAGE_FORMAT_LABEL,
+  RECHECK_STATUSES,
   STATUS_LABEL,
   companyLabel,
   contactCompany,
@@ -130,6 +131,8 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
   const { row } = card;
   const canMessage = isPositiveVerdict(standingVerdict(row));
   const applied = AFTER_APPLY_STATUSES.includes(row.status);
+  const failed = row.analysisError && !card.rechecking && RECHECK_STATUSES.includes(row.status);
+  const again = failed ? 'Оценки нет: анализ не прошёл' : card.stale.length > 0 && staleText(card.stale);
   const reviewed = reviewOf === null ? undefined : card.interviews.find((i) => i.id === reviewOf);
 
   if (reviewed) {
@@ -200,9 +203,9 @@ export function Card({ id, rows, onOpen, onStay, onChanged, onToast, version, ch
       <div className="card-body">
         {card.rechecking && <p className="banner">Вакансия в очереди на перепроверку — вердикт обновится после анализа.</p>}
         <Interrupted row={row} onForget={() => (load(), onChanged())} />
-        {card.stale.length > 0 && (
+        {again && (
           <p className="banner warn">
-            {staleText(card.stale)} ·{' '}
+            {again} ·{' '}
             <button className="link" onClick={() => api.recheck([id]).then(() => (load(), onChanged()))}>
               Перепроверить
             </button>

@@ -189,7 +189,18 @@ export function setLastContact(db: Db, id: number, lastContactAt: string | null,
 }
 
 export function silentApplications(db: Db, threshold: string): number[] {
-  return all(db, "SELECT id FROM vacancies WHERE status = 'applied' AND last_contact_at IS NOT NULL AND last_contact_at <= ?", threshold).map((row) => number(row, 'id'));
+  const rows = all(
+    db,
+    `SELECT v.id FROM vacancies v WHERE v.status = 'applied' AND v.last_contact_at IS NOT NULL AND v.last_contact_at <= ?
+       AND NOT EXISTS (SELECT 1 FROM interviews i WHERE i.vacancy_id = v.id)
+       AND NOT EXISTS (SELECT 1 FROM status_events back JOIN status_events earlier ON earlier.vacancy_id = back.vacancy_id AND earlier.id < back.id
+                         WHERE back.vacancy_id = v.id AND back.status = 'applied' AND back.actor = 'user' AND back.at > ?
+                           AND earlier.status IN (${marks(AFTER_APPLY_STATUSES)}))`,
+    threshold,
+    threshold,
+    ...AFTER_APPLY_STATUSES,
+  );
+  return rows.map((row) => number(row, 'id'));
 }
 
 export function otherApplications(db: Db, id: number): (Pick<VacancyRow, 'title' | 'company' | 'client'> & { appliedAt: string | null })[] {

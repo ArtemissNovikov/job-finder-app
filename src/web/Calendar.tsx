@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { Interview, Settings } from '../shared/types.ts';
-import { interviewTitle, stageLabel } from '../shared/types.ts';
+import { stageLabel } from '../shared/types.ts';
 import { TIME_ZONES, dayMonthRu, dayTimeRu, hhmm, zoneLabel, zonedParts, zonedToUtc } from '../shared/time.ts';
+import { googleLink } from '../shared/calendar.ts';
 import { oneOf } from '../shared/read.ts';
 import { api } from './api.ts';
 import { useLoaded, useOnce } from './common.tsx';
@@ -78,19 +79,6 @@ function slotsText(slots: Slot[], tz: string, lang: 'en' | 'ru'): string {
     });
   if (lang === 'en') return `Hi! I'm available at these times (${zone?.short ?? tz}):\n${lines.join('\n')}\nHappy to adjust if none of these work.`;
   return `Здравствуйте! Мне удобно в эти окна (${zone?.label ?? tz}):\n${lines.join('\n')}\nЕсли не подходит — подстроюсь.`;
-}
-
-export function googleLink(i: Interview): string {
-  const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-  const start = new Date(i.startsAt);
-  const end = new Date(start.getTime() + i.durationMin * 60_000);
-  const params = new URLSearchParams({
-    action: 'TEMPLATE',
-    text: `${interviewTitle(i)} · ${i.company ?? i.title}`,
-    dates: `${fmt(start)}/${fmt(end)}`,
-    details: [i.title, i.link].filter(Boolean).join('\n'),
-  });
-  return `https://calendar.google.com/calendar/render?${params}`;
 }
 
 export function when(i: Interview, tz: string): { mine: string; theirs: string | null } {

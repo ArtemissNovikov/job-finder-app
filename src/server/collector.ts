@@ -3,7 +3,7 @@ import type { RawPublication, SourceModule, TitleCard } from './sources/types.ts
 import { TITLE_BATCH } from './analysis/title-screen.ts';
 import type { TitleScreen } from './analysis/title-screen.ts';
 import { failureText } from './analysis/types.ts';
-import type { SourceResult } from '../shared/types.ts';
+import type { SourceResult, VacancyStatus } from '../shared/types.ts';
 import { NEAR_LITERAL_THRESHOLD, fingerprint, jaccard, matchKey, shingles } from './dedup.ts';
 import * as repo from './repo.ts';
 import { log } from './log.ts';
@@ -119,6 +119,13 @@ function store(db: Db, source: SourceModule, outcome: PromiseSettledResult<RawPu
 
 type IngestResult = 'known' | 'copy' | 'new';
 
+export const RETURN_AFTER_DAYS: Partial<Record<VacancyStatus, number>> = { skipped: 30, rejected: 30, ignored: 30, declined: 90 };
+
+function canReturn({ status, statusSince }: Pick<repo.StoredPublication, 'status' | 'statusSince'>, at: Date): boolean {
+  const days = RETURN_AFTER_DAYS[status];
+  return days !== undefined && at.getTime() - Date.parse(statusSince) >= days * 86_400_000;
+}
+
 export function ingest(
   db: Db,
   sourceId: string,
@@ -137,18 +144,16 @@ export function ingest(
     fingerprint: fingerprint(raw.description),
   };
 
-  const candidates = repo.copyCandidates(db, pub.matchKey, pub.fingerprint);
-  if (candidates.length) {
-    const own = shingles(raw.description);
-    let best: { vacancyId: number; similarity: number } | null = null;
-    for (const candidate of candidates) {
-      const similarity = candidate.fingerprint === pub.fingerprint ? 1 : jaccard(own, shingles(candidate.description));
-      if (!best || similarity > best.similarity) best = { vacancyId: candidate.vacancyId, similarity };
-    }
-    if (best && best.similarity >= NEAR_LITERAL_THRESHOLD) {
-      repo.addCopy(db, best.vacancyId, pub, 'почти буквальная копия текста', Math.round(best.similarity * 100) / 100);
-      return 'copy';
-    }
+  const own = shingles(raw.description);
+  let best: { vacancyId: number; similarity: number } | null = null;
+  for (const candidate of own.size ? repo.copyCandidates(db, pub.matchKey, pub.fingerprint) : []) {
+    if (canReturn(candidate, new Date())) continue;
+    const similarity = candidate.fingerprint === pub.fingerprint ? 1 : jaccard(own, shingles(candidate.description));
+    if (!best || similarity > best.similarity) best = { vacancyId: candidate.vacancyId, similarity };
+  }
+  if (best && best.similarity >= NEAR_LITERAL_THRESHOLD) {
+    repo.addCopy(db, best.vacancyId, pub, 'почти буквальная копия текста', Math.round(best.similarity * 100) / 100);
+    return 'copy';
   }
 
   repo.createVacancy(db, pub);

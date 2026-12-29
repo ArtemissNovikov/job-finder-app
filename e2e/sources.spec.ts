@@ -16,7 +16,7 @@ async function show(page: Page, last: Partial<SourceResult>, linkedin: LinkedinS
 }
 const chip = (page: Page) => page.locator('.topbar .sources .source');
 
-test('DS-05: «+0» — только когда новых нет; пусто во всех фильтрах, часть не прочитана и сбой видны', async ({ page }) => {
+test('«+0» — только когда новых нет; пусто во всех фильтрах, часть не прочитана и сбой видны', async ({ page }) => {
   await show(page, {});
   await expect(chip(page)).toHaveText('LinkedIn: +0');
   await expect(chip(page)).not.toHaveClass(/problem/);
@@ -30,7 +30,7 @@ test('DS-05: «+0» — только когда новых нет; пусто в
   await expect(chip(page)).toHaveAttribute('title', /ни один фильтр не прочитан/);
 });
 
-test('ER-LI-07: LinkedIn просит проверку — «подождите», а не «нужен вход»; и сразу после сбора, и после перезапуска', async ({ page }) => {
+test('LinkedIn просит проверку — «подождите», а не «нужен вход»; и сразу после сбора, и после перезапуска', async ({ page }) => {
   for (const [last, live] of [[{ blocked: 'challenge' }, 'challenge'], [{ blocked: 'challenge' }, 'idle'], [{}, 'challenge']] as const) {
     await show(page, last, live);
     await expect(chip(page)).toContainText('LinkedIn: просит проверку, подождите');
@@ -39,7 +39,7 @@ test('ER-LI-07: LinkedIn просит проверку — «подождите�
   }
 });
 
-test('08 UX-23: в «Настройках → Источники» остановка LinkedIn видна так же, как в верхней строке, и после перезапуска', async ({ page }) => {
+test('в «Настройках → Источники» остановка LinkedIn видна так же, как в верхней строке, и после перезапуска', async ({ page }) => {
   const linkedin = page.locator('.settings', { has: page.getByRole('heading', { name: 'LinkedIn', exact: true }) });
   const texts = { challenge: 'LinkedIn просит проверку, сбор остановлен', needs_login: 'Нужен вход.' } as const;
   for (const blocked of ['challenge', 'needs_login'] as const) {
@@ -51,7 +51,14 @@ test('08 UX-23: в «Настройках → Источники» остано�
   }
 });
 
-test('08 UX-23: человек вошёл, а сбор ещё не прошёл — «нужен вход» не возвращается, и это не «новых нет»', async ({ page }) => {
+test('в «Настройках» сказано заранее: вход через Google не сработает, а сверх лимита Claude может брать деньги', async ({ page }) => {
+  await show(page, {});
+  await page.locator('nav.tabs').getByRole('button', { name: 'Настройки' }).click();
+  await expect(page.locator('.settings', { has: page.getByRole('heading', { name: 'LinkedIn', exact: true }) })).toContainText('вход через Google в этом окне не сработает');
+  await expect(page.locator('.settings', { has: page.getByRole('heading', { name: 'Расход Claude' }) })).toContainText('Claude может брать деньги сверх подписки');
+});
+
+test('человек вошёл, а сбор ещё не прошёл — «нужен вход» не возвращается, и это не «новых нет»', async ({ page }) => {
   await show(page, { blocked: 'needs_login' }, 'idle', true);
   await expect(chip(page)).toHaveText('LinkedIn: +0 · сбор не закончен');
   await expect(chip(page)).toHaveClass(/problem/);
@@ -60,7 +67,7 @@ test('08 UX-23: человек вошёл, а сбор ещё не прошёл 
   await expect(page.getByText('Нужен вход.')).toHaveCount(0);
 });
 
-test('08 UX-23: вход истёк — «нужен вход» и кнопка окна', async ({ page }) => {
+test('вход истёк — «нужен вход» и кнопка окна', async ({ page }) => {
   await show(page, { blocked: 'needs_login' });
   await expect(chip(page)).toContainText('LinkedIn: нужен вход');
   await expect(chip(page).getByRole('button', { name: 'Открыть окно LinkedIn' })).toBeVisible();

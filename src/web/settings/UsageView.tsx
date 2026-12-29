@@ -21,7 +21,8 @@ export function UsageView() {
       <h2>Расход Claude</h2>
       {failed}
       <p className="wide muted small">
-        Стоимость — расчётная по ценам API: по подписке деньги не списываются, но она показывает, сколько лимита съел вызов.
+        Стоимость — расчётная по ценам API: по подписке деньги не списываются, но она показывает, сколько лимита съел вызов. Если в claude.ai включены
+        usage credits («Settings → Usage»), после исчерпания лимита Claude может брать деньги сверх подписки: не нужно — выключите их там.
       </p>
       {data.map((period) => (
         <div key={period.hours} className="wide">

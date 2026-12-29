@@ -1,4 +1,4 @@
-// Оформление резюме при первой настройке (08 ON-04; 19 RS-19): разбирается в фоне, предлагается, без «Да» не меняется. Данные вымышленные.
+// Оформление резюме при первой настройке: разбирается в фоне, предлагается, без «Да» не меняется. Данные вымышленные.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtempSync } from 'node:fs';
@@ -53,7 +53,7 @@ function world() {
   return { db, deps, pictures, answers, load, chat, until, step: () => repo.getSettings(db).onboarding.openStep };
 }
 
-test('RS-19: резюме в настройке — шаг не ждёт разбора оформления; найденное предложено в разговоре с «Агентом» и действует только после «Да»', async () => {
+test('резюме в настройке — шаг не ждёт разбора оформления; найденное предложено в разговоре с «Агентом» и действует только после «Да»', async () => {
   const { db, deps, pictures, answers, load, chat, until, step } = world();
   let reply = (_result: RunResult) => {};
   answers.push(() => new Promise((resolve) => (reply = resolve)));
@@ -76,7 +76,7 @@ test('RS-19: резюме в настройке — шаг не ждёт раз�
   assert.deepEqual([repo.getSettings(db).resumeStyle?.font, repo.getSettings(db).resumeStyle?.nameColor], ['calibri', '#1f4e79']);
 });
 
-test('RS-19: тот же файл ещё раз — второго вызова нет, другой файл — новое предложение вместо прежнего', async () => {
+test('тот же файл ещё раз — второго вызова нет, другой файл — новое предложение вместо прежнего', async () => {
   const { db, pictures, load, chat, until } = world();
   await load(FIRST);
   await load(FIRST);
@@ -91,7 +91,7 @@ test('RS-19: тот же файл ещё раз — второго вызова 
   assert.deepEqual(agent.getConversation(db, null).awaiting, [chat()[1].proposals[0].id], 'ждёт «Да» только последнее');
 });
 
-test('RS-19: файл заменили, пока прежний разбирался, — предложено оформление нового', async () => {
+test('файл заменили, пока прежний разбирался, — предложено оформление нового', async () => {
   const { db, pictures, answers, load, chat, until } = world();
   let late = (_result: RunResult) => {};
   answers.push(() => new Promise((resolve) => (late = resolve)), () => answer({ ...DESIGN, notes: 'Новый файл.' }));
@@ -104,7 +104,7 @@ test('RS-19: файл заменили, пока прежний разбирал
   assert.deepEqual([chat().length, getDesign(db)?.notes], [1, 'Новый файл.']);
 });
 
-test('RS-19: оформление не разобралось — настройка идёт дальше, в разговоре пусто; тот же файл можно разобрать снова', async () => {
+test('оформление не разобралось — настройка идёт дальше, в разговоре пусто; тот же файл можно разобрать снова', async () => {
   const { db, pictures, answers, load, chat, until, step } = world();
   answers.push(() => ({ kind: 'error', message: 'модель не ответила' }), () => Promise.reject(new Error('процесс упал')));
   for (const calls of [1, 2]) {
@@ -124,7 +124,7 @@ test('RS-19: оформление не разобралось — настрой
   assert.deepEqual([text.step(), text.pictures.length, text.chat()], ['role', 0, []], 'не PDF — разбирать нечего');
 });
 
-test('RS-19: предлагать нечего или человек уже решает другое предложение — разговор не трогается', async () => {
+test('предлагать нечего или человек уже решает другое предложение — разговор не трогается', async () => {
   const same = world();
   same.answers.push(() => answer({ style: STYLE_PRESETS.classic, notes: 'Как классическое.' }));
   await same.load(FIRST);

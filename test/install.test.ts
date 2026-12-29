@@ -1,4 +1,4 @@
-// Установка у другого человека (20 — срезы 6 и 7).
+// Установка у другого человека.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -7,16 +7,31 @@ import { dirname, join } from 'node:path';
 import { findWhisper } from '../src/server/config.ts';
 import { DEFAULT_SETTINGS } from '../src/shared/types.ts';
 
-test('05 DS-10: у нового профиля ни один источник не включён — hirify необязателен', () => {
+test('у нового профиля ни один источник не включён — hirify необязателен', () => {
   assert.deepEqual(DEFAULT_SETTINGS.enabledSources, []);
   assert.deepEqual(DEFAULT_SETTINGS.filters, []);
 });
 
-test('08 ON-12: у нового профиля — не больше 50 вакансий за окно', () => {
+test('у нового профиля — не больше 50 вакансий за окно', () => {
   assert.equal(DEFAULT_SETTINGS.perWindowCap, 50);
 });
 
-test('20, срез 7: любая сборка whisper.cpp и любая модель в папке whisper; turbo — первой, иначе самая большая', () => {
+test('у нового профиля дешёвое делает дешёвая модель: отбор — Haiku, анализ, резюме и поиск людей — Sonnet, а не Opus; за проверку — не больше 50 вакансий и не старше 14 дней', () => {
+  const s = DEFAULT_SETTINGS;
+  assert.deepEqual(
+    {
+      отбор: [s.prefilterModel, s.prefilterEffort], анализ: [s.claudeModel, s.claudeEffort], резюме: [s.resumeModel, s.resumeEffort], 'поиск людей': [s.contactSearchModel, s.contactSearchEffort],
+      письма: [s.messageModel, s.messageEffort], агент: [s.agentModel, s.agentEffort],
+    },
+    {
+      отбор: ['haiku', 'low'], анализ: ['sonnet', 'medium'], резюме: ['sonnet', 'medium'], 'поиск людей': ['sonnet', 'medium'],
+      письма: ['opus', 'medium'], агент: ['opus', 'medium'],
+    },
+  );
+  assert.deepEqual([s.concurrency, s.hirifyMaxReads, s.linkedinMaxReads, s.maxAgeDays], [1, 50, 50, 14]);
+});
+
+test('любая сборка whisper.cpp и любая модель в папке whisper; turbo — первой, иначе самая большая', () => {
   const dir = mkdtempSync(join(tmpdir(), 'jf-whisper-'));
   const put = (path: string, size = 1) => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });

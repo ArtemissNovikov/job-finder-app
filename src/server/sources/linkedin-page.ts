@@ -1,6 +1,7 @@
 // Функции …InPage выполняет браузер: код сервера из них не виден.
 
-import type { FilterLevel } from '../../shared/filters.ts';
+import { parsePlace } from '../../shared/filters.ts';
+import type { FilterLevel, FilterPlace } from '../../shared/filters.ts';
 
 export interface JobCard {
   id: string;
@@ -10,14 +11,31 @@ export interface JobCard {
   posted: string | null;
 }
 
-// f_SAL — внутренние номера LinkedIn, сняты пробой 2026-12-08; прежний f_E выдача не принимает.
+// f_SAL — внутренние номера LinkedIn, сняты пробой 2026-12-29; прежние f_E и f_WT выдача молча отбрасывает.
 const LEVEL_SAL: Record<FilterLevel, string> = { entry: 'f_SA_id_227001:276001' };
+const REMOTE_SAL = 'f_SA_id_225001:272001';
 
-export const searchUrl = (search: { keywords: string; geoId: string; remote?: boolean; level?: FilterLevel | null }, tpr: string, start: number) =>
+interface SearchFilters {
+  remote?: boolean;
+  level?: FilterLevel | null;
+}
+const salOf = ({ remote, level }: SearchFilters): string => [remote ? REMOTE_SAL : '', level ? LEVEL_SAL[level] : ''].filter(Boolean).join('$');
+
+export const searchUrl = (search: { keywords: string; geoId: string } & SearchFilters, tpr: string, start: number) =>
   `https://www.linkedin.com/jobs/search-results/?keywords=${encodeURIComponent(search.keywords)}&geoId=${search.geoId}` +
-  `&f_TPR=${tpr}&sortBy=DD${search.remote ? '&f_WT=2' : ''}${search.level ? `&f_SAL=${encodeURIComponent(LEVEL_SAL[search.level])}` : ''}${start ? `&start=${start}` : ''}`;
+  `&f_TPR=${tpr}&sortBy=DD${salOf(search) ? `&f_SAL=${encodeURIComponent(salOf(search))}` : ''}${start ? `&start=${start}` : ''}`;
 
-export const levelKept = (url: string, level: FilterLevel | null | undefined): boolean => !level || new URL(url).searchParams.get('f_SAL') === LEVEL_SAL[level];
+export const filtersKept = (url: string, search: SearchFilters): boolean => (new URL(url).searchParams.get('f_SAL') ?? '') === salOf(search);
+
+export function otherPlace(asked: FilterPlace, seen: string | null): boolean {
+  const found = seen ? parsePlace(seen) : null;
+  if (!found || found.kind === 'anywhere' || asked.kind === 'other') return false;
+  return JSON.stringify(found) !== JSON.stringify(asked);
+}
+
+export function readPlaceInPage(): string | null {
+  return document.querySelector('[aria-label^="Location "]')?.getAttribute('aria-label')?.slice('Location '.length) ?? null;
+}
 
 export const jobUrl = (id: string) => `https://www.linkedin.com/jobs/view/${id}/`;
 

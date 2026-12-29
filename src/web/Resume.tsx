@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { STYLE_PRESETS, styleCss } from '../shared/resume-style.ts';
 import type { ResumeStyle } from '../shared/resume-style.ts';
 import type { Settings, VacancyCard } from '../shared/types.ts';
-import { HEADER_FIELDS, RESUME_LABEL, RESUME_LANGS, summaryWarnings, trimOne } from '../shared/resume.ts';
+import { HEADER_FIELDS, RESUME_LABEL, RESUME_LANGS, summaryWarnings, trimOne, unknownNumbers } from '../shared/resume.ts';
 import type { ResumeDoc, ResumeHeader, ResumeLang, ResumeView } from '../shared/resume.ts';
 import { api } from './api.ts';
 import { MOD, useFailure } from './common.tsx';
@@ -214,8 +214,8 @@ function summaryOf(view: ResumeView | null): string {
   }
 }
 
-function ResumeInfo({ doc, summaryMax, onChat }: { doc: ResumeDoc; summaryMax: number; onChat: (prefill: string) => void }) {
-  const warnings = summaryWarnings(doc.summary, summaryMax);
+function ResumeInfo({ doc, view, onChat }: { doc: ResumeDoc; view: ResumeView; onChat: (prefill: string) => void }) {
+  const warnings = [...summaryWarnings(doc.summary, view.summaryMaxChars), ...unknownNumbers(doc.summary, view.summaryFacts)];
   return (
     <>
       {warnings.length > 0 && <p className="warn-text small">Сводка: {warnings.join('; ')}</p>}
@@ -346,7 +346,7 @@ function ResumeEditor(props: {
           </button>
           <button onClick={cancel}>Отменить</button>
         </div>
-        <ResumeInfo doc={doc} summaryMax={props.view.summaryMaxChars} onChat={(prefill) => canLeave('Несохранённые правки пропадут. Перейти к «Агенту»?') && props.onChat(prefill)} />
+        <ResumeInfo doc={doc} view={props.view} onChat={(prefill) => canLeave('Несохранённые правки пропадут. Перейти к «Агенту»?') && props.onChat(prefill)} />
       </div>
     </div>,
     document.body,
@@ -486,7 +486,7 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
     <div className="resume-block">
       {d.stale && (
         <p className="banner warn">
-          Данные изменились после сборки — пункты, места работы или шапка ·{' '}
+          Данные изменились после сборки — пункты, места работы, карта опыта или шапка ·{' '}
           <button className="link" onClick={build}>
             Собрать заново
           </button>
@@ -499,7 +499,7 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
         <div className="resume-side">
           <div className="small muted">{summaryOf(view)}</div>
           {overflow && <p className="warn-text small">Не помещается на страницу: опыт должен уместиться на первой.</p>}
-          {error && <p className="warn-text small">{error}</p>}
+          {(error ?? view.error) && <p className="warn-text small">{error ?? `Пересобрать не удалось: ${view.error}. Здесь прежнее резюме.`}</p>}
           <div className="resume-actions">
             <button
               className="primary"
@@ -532,7 +532,7 @@ export function ResumeBlock(props: { card: VacancyCard; autoStart?: boolean; onC
             </button>
             : «подними Kafka выше», «сделай на русском».
           </p>
-          <ResumeInfo doc={d.doc} summaryMax={view.summaryMaxChars} onChat={props.onChat} />
+          <ResumeInfo doc={d.doc} view={view} onChat={props.onChat} />
         </div>
       </div>
       {editing && (

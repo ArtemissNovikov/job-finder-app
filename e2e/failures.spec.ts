@@ -23,7 +23,7 @@ async function settingsWith(page: Page, status: HirifyStatus) {
   return page.locator('.settings', { has: page.getByRole('heading', { name: 'hirify', exact: true }) });
 }
 
-test('LM-01, S-10: вход в Claude истёк — в верхней строке причина и «Продолжить»', async ({ page }) => {
+test('вход в Claude истёк — в верхней строке причина и «Продолжить»', async ({ page }) => {
   await page.route('**/api/state', async (route) => {
     const response = await route.fetch();
     const state: AppState = await response.json();
@@ -38,7 +38,7 @@ test('LM-01, S-10: вход в Claude истёк — в верхней стро�
   await resumed;
 });
 
-test('LM-01: Claude не отвечает или не установлен — в верхней строке причина, что сделать и «Продолжить»', async ({ page }) => {
+test('Claude не отвечает или не установлен — в верхней строке причина, что сделать и «Продолжить»', async ({ page }) => {
   let pause: AppState['queue']['pause'] = { reason: 'offline', resetAt: '2027-01-04T11:05:00Z' };
   await withState(page, (state) => ({ queue: { ...state.queue, pending: 3, running: 0, pause } }));
   await page.goto('/');
@@ -51,7 +51,7 @@ test('LM-01: Claude не отвечает или не установлен — �
   await expect(queue.getByRole('button', { name: 'Продолжить' })).toBeVisible();
 });
 
-test('08, S-09: прерванное закрытием приложения — в строке списка и в карточке, пока не нажато «Понятно»', async ({ page }) => {
+test('прерванное закрытием приложения — в строке списка и в карточке, пока не нажато «Понятно»', async ({ page }) => {
   const rows = [row(1, { interrupted: ['message', 'contacts'] }), row(2)];
   await withList(page, rows);
   await page.route('**/api/vacancies/1/interrupted', (route) => {
@@ -70,7 +70,7 @@ test('08, S-09: прерванное закрытием приложения —
   await expect(line).not.toContainText('прервано');
 });
 
-test('08 ON-04, IR-02: файл больше предела — сказано, какого, а не «приложение не отвечает»', async ({ page }) => {
+test('файл больше предела — сказано, какого, а не «приложение не отвечает»', async ({ page }) => {
   const tooBig = { name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(17 * 1024 * 1024, 'a') };
   await page.goto('/');
   await page.getByRole('button', { name: /Агент/ }).first().click();
@@ -98,14 +98,14 @@ test('08 ON-04, IR-02: файл больше предела — сказано, 
   await expect(page.locator('.onb-pane')).toContainText('big.txt: файл больше 15 МБ');
 });
 
-test('25 ER-HIR-03: ключ hirify отклонён — в настройках причина и поле для нового ключа', async ({ page }) => {
+test('ключ hirify отклонён — в настройках причина и поле для нового ключа', async ({ page }) => {
   const settings = await settingsWith(page, { hasKey: true, rejected: true, account: null, error: REJECTED });
   await expect(settings).toContainText(REJECTED);
   await expect(settings).toContainText('нет рабочего ключа hirify');
   await expect(settings.locator('input[type=password]')).toBeVisible();
 });
 
-test('25 ER-HIR-02: hirify не отвечает — ключ заново не спрашивается', async ({ page }) => {
+test('hirify не отвечает — ключ заново не спрашивается', async ({ page }) => {
   const settings = await settingsWith(page, { hasKey: true, rejected: false, account: null, error: OFFLINE });
   await expect(settings).toContainText(OFFLINE);
   await expect(settings.locator('input[type=password]')).toHaveCount(0);
@@ -113,7 +113,7 @@ test('25 ER-HIR-02: hirify не отвечает — ключ заново не 
   await expect(settings).not.toContainText('нет рабочего ключа');
 });
 
-test('25 ER-HIR-02, ER-HIR-03: шаг «Источники» — строка о сбое hirify, пока «Повторить» не пройдёт', async ({ page }) => {
+test('шаг «Источники» — строка о сбое hirify, пока «Повторить» не пройдёт', async ({ page }) => {
   let trouble: OnboardingView['hirifyTrouble'] = { kind: 'login', message: REJECTED };
   await page.route('**/api/onboarding', async (route) => {
     const response = await route.fetch();

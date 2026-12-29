@@ -63,8 +63,9 @@ async function withPrintPage<T>(selfUrl: string, vacancyId: number, fit: boolean
 
 export async function fitCurrent(db: Db, selfUrl: string, vacancyId: number): Promise<void> {
   try {
+    const built = repo.currentResumeId(db, vacancyId);
     const result = await withPrintPage(selfUrl, vacancyId, true, async (_page, r) => r);
-    if (result.doc) resume.replaceCurrentDoc(db, vacancyId, result.doc);
+    if (result.doc && built !== null) repo.fitResume(db, vacancyId, built, result.doc);
   } catch (error) {
     log('warn', `резюме: подгонка под страницу не удалась (вакансия ${vacancyId})`, error);
   }

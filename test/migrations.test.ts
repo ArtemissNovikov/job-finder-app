@@ -27,7 +27,7 @@ const RELEASED: string[] = [
   '9b07a669e72810d0',
 ];
 
-test('ADR 0002: выпущенная миграция не меняется, новая добавляется в конец', () => {
+test('выпущенная миграция не меняется, новая добавляется в конец', () => {
   const now = MIGRATIONS.map((sql) => createHash('sha256').update(sql).digest('hex').slice(0, 16));
   RELEASED.forEach((hash, i) => assert.equal(now[i], hash, `миграция ${i + 1} уже стоит у людей: верните её и допишите новую в конец`));
   assert.equal(now.length, RELEASED.length, `новая миграция ${now.length}: допишите её хеш ${now.at(-1)} в RELEASED`);

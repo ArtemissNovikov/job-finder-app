@@ -62,9 +62,9 @@
             ],
             "patterns": [
               { "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" },
-              { "group": ["**/db.ts"], "importNames": ["raw", "Row", "Param"], "message": "запросы пишутся только в src/server/data/ (ADR 0017)" },
+              { "group": ["**/db.ts"], "importNames": ["raw", "Row", "Param"], "message": "запросы пишутся только в src/server/data/" },
               { "group": ["**/db.ts"], "importNames": ["openDb", "openReadOnly", "OpenDb"], "message": "базу открывают запуск, проверка и восстановление; остальным хватает Db" },
-              { "group": ["**/data/**"], "message": "данные берут через repo.ts (ADR 0017)" }
+              { "group": ["**/data/**"], "message": "данные берут через repo.ts" }
             ]
           }
         ]
@@ -73,16 +73,33 @@
     {
       "files": ["src/server/**"],
       "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "globals": [{ "name": "fetch", "message": "в сеть ходят только sources/hirify.ts и health.ts" }],
+            "checkGlobalObject": true,
+            "globalObjects": ["global"]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/server/sources/hirify.ts", "src/server/health.ts"],
+      "rules": { "no-restricted-globals": "off" }
+    },
+    {
+      "files": ["src/server/**"],
+      "rules": {
         "no-restricted-properties": [
           "error",
-          { "property": "profileText", "message": "текст резюме для модели — только resumeForModel из resume-file.ts (NFR-35)" },
-          { "property": "resumeHeaders", "message": "шапка резюме в модель не уходит (NFR-35): нужна резюме, загрузке или разбору интервью — добавьте файл в исключения осознанно" }
+          { "property": "profileText", "message": "текст резюме для модели — только resumeForModel из resume-file.ts" },
+          { "property": "resumeHeaders", "message": "шапка резюме в модель не уходит: нужна резюме, загрузке или разбору интервью — добавьте файл в исключения осознанно" }
         ]
       }
     },
     {
       "files": ["src/server/resume.ts", "src/server/interview-review.ts", "src/server/setup.ts"],
-      "rules": { "no-restricted-properties": ["error", { "property": "profileText", "message": "текст резюме для модели — только resumeForModel из resume-file.ts (NFR-35)" }] }
+      "rules": { "no-restricted-properties": ["error", { "property": "profileText", "message": "текст резюме для модели — только resumeForModel из resume-file.ts" }] }
     },
     {
       "files": ["src/server/settings.ts", "src/server/resume-file.ts", "src/server/resume-upload.ts"],
@@ -99,7 +116,7 @@
             ],
             "patterns": [
               { "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" },
-              { "group": ["**/data/**"], "message": "данные берут через repo.ts (ADR 0017)" }
+              { "group": ["**/data/**"], "message": "данные берут через repo.ts" }
             ]
           }
         ]
@@ -117,8 +134,8 @@
             ],
             "patterns": [
               { "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" },
-              { "group": ["**/db.ts"], "importNames": ["raw", "Row", "Param"], "message": "запросы пишутся только в src/server/data/ (ADR 0017)" },
-              { "group": ["**/data/**"], "message": "данные берут через repo.ts (ADR 0017)" }
+              { "group": ["**/db.ts"], "importNames": ["raw", "Row", "Param"], "message": "запросы пишутся только в src/server/data/" },
+              { "group": ["**/data/**"], "message": "данные берут через repo.ts" }
             ]
           }
         ]
@@ -153,9 +170,9 @@
             ],
             "patterns": [
               { "group": ["**/web/**"], "message": "сервер не зависит от интерфейса" },
-              { "group": ["**/db.ts"], "importNames": ["raw", "Row", "Param"], "message": "запросы пишутся только в src/server/data/ (ADR 0017)" },
+              { "group": ["**/db.ts"], "importNames": ["raw", "Row", "Param"], "message": "запросы пишутся только в src/server/data/" },
               { "group": ["**/db.ts"], "importNames": ["openDb", "openReadOnly", "OpenDb"], "message": "базу открывают запуск, проверка и восстановление; остальным хватает Db" },
-              { "group": ["**/data/**"], "message": "данные берут через repo.ts (ADR 0017)" }
+              { "group": ["**/data/**"], "message": "данные берут через repo.ts" }
             ]
           }
         ]

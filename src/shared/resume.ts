@@ -90,10 +90,44 @@ const CLICHES = [
   'ответственн', 'коммуникабельн', 'стрессоустойчив', 'целеустремл', 'командный игрок', 'обладаю', 'имею навыки', 'имею опыт',
 ];
 
-export function cleanRules(value: unknown, maxLength = 300): string[] | null {
-  if (!Array.isArray(value)) return null;
-  const rules = value.map((r) => (typeof r === 'string' ? r.trim().replace(/\s+/g, ' ') : '')).filter((r) => r && r.length <= maxLength);
-  return [...new Set(rules)].slice(0, 30);
+export const RESUME_RULE_MAX = 300;
+export const MESSAGE_RULE_MAX = 600;
+export const RULES_MAX = 30;
+
+export function readRules(value: unknown[]): string[] {
+  return [...new Set(value.map((r) => (typeof r === 'string' ? r.trim().replace(/\s+/g, ' ') : '')).filter(Boolean))];
+}
+
+export function cleanRules(value: unknown, maxLength: number): string[] | null {
+  return Array.isArray(value) ? readRules(value).filter((r) => r.length <= maxLength).slice(0, RULES_MAX) : null;
+}
+
+export interface SummaryFacts {
+  years: number | null;
+  numbers: number[];
+}
+
+const YEARS = /(?<![\p{L}\d.,])(\d+)\s*\+?[\s-]*(?:years?|yrs?|лет|года?)(?!\p{L})/giu;
+
+const NUMBER = /(?<![\p{L}\d.,/-])(\d{1,3}(?:[ ,\u00a0\u202f]\d{3})+|\d+(?:[.,]\d+)?)(?![\d/])(?:\s?(k|тыс|thousand|m|млн|million|x)(?!\p{L})|(?!\p{L}))/giu;
+const TIMES: Record<string, number> = { k: 1e3, тыс: 1e3, thousand: 1e3, m: 1e6, млн: 1e6, million: 1e6 };
+
+function numbersWithText(text: string): { said: string; value: number }[] {
+  return [...text.matchAll(NUMBER)].map(([said, digits, unit]) => {
+    const plain = /^\d{1,3}(?:[ ,\u00a0\u202f]\d{3})+$/.test(digits) ? digits.replace(/\D/g, '') : digits.replace(',', '.');
+    return { said, value: Math.round(Number(plain) * (TIMES[unit?.toLowerCase()] ?? 1) * 100) / 100 };
+  });
+}
+
+export const numbersIn = (text: string): number[] => [...new Set(numbersWithText(text).map((n) => n.value))];
+
+export function unknownNumbers(summary: string, { years, numbers }: SummaryFacts): string[] {
+  const out: string[] = [];
+  const over = [...summary.matchAll(YEARS)].filter((m) => years !== null && Number(m[1]) > years).map((m) => `«${m[0].trim()}»`);
+  if (over.length) out.push(`стаж больше, чем в ваших историях (полных лет: ${years}): ${over.join(', ')}`);
+  const unknown = numbersWithText(summary.replace(YEARS, ' ')).filter((n) => !numbers.includes(n.value)).map((n) => n.said);
+  if (unknown.length) out.push(`чисел нет в ваших историях: ${[...new Set(unknown)].join(', ')}`);
+  return out;
 }
 
 export function summaryWarnings(summary: string, max = SUMMARY_MAX_CHARS): string[] {
@@ -113,6 +147,7 @@ export interface ResumeView {
   status: ResumeStatus;
   missing: string[];
   summaryMaxChars: number;
+  summaryFacts: SummaryFacts;
   header: ResumeHeader | null;
   draft: {
     id: number;
@@ -145,5 +180,3 @@ export function trimOne(doc: ResumeDoc): ResumeDoc | null {
     coverage: doc.coverage.map((c) => (c.covered && start.startsWith(c.covered.replace(/…$/, '').slice(0, 30)) ? { ...c, covered: null } : c)),
   };
 }
-
-export const MESSAGE_RULE_MAX = 600;

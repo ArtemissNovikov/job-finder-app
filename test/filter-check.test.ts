@@ -1,4 +1,4 @@
-// Проверка фильтров (22, шаг 6; 25 UC-16, FL-05, ER-CHK, ER-MOD-07, ER-MOD-08): в базу ничего не пишет, числа — в памяти.
+// Проверка фильтров: в базу ничего не пишет, числа — в памяти.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { migrate, openDb } from '../src/server/db.ts';
@@ -58,7 +58,7 @@ function setup(previews: Record<string, FilterPreview | 'throw'>, during: () => 
 }
 const cards = (...titles: string[]) => ({ cards: titles.map((title, i) => ({ externalId: `${title}-${i}`, title, company: 'Acme', url: null })), truncated: false });
 
-test('25 UC-16: проверка — числа по каждому фильтру; в базе ничего нового; отмеченные «Подходит» не проверяются', async () => {
+test('проверка — числа по каждому фильтру; в базе ничего нового; отмеченные «Подходит» не проверяются', async () => {
   const { db, check, run, asked } = setup({
     a: cards('Line Cook', 'Junior Line Cook', 'Pastry Chef', 'Cook'),
     b: { cards: [], truncated: false },
@@ -72,7 +72,7 @@ test('25 UC-16: проверка — числа по каждому фильтр
   const state = check.state();
   assert.equal(state.running, false);
   assert.deepEqual(state.rows.a, { found: 4, kept: 2, notRole: 1, notGrade: 1, truncated: false, stale: false });
-  assert.deepEqual(state.rows.b, { found: 0, kept: 0, notRole: 0, notGrade: 0, truncated: false, stale: false }, 'ничего не найдено — проверен с нулями, а не сбой (ER-CHK-05)');
+  assert.deepEqual(state.rows.b, { found: 0, kept: 0, notRole: 0, notGrade: 0, truncated: false, stale: false }, 'ничего не найдено — проверен с нулями, а не сбой');
   assert.equal(state.rows.h.truncated, true);
   assert.equal(check.numbers('ok'), null);
   // В базу проверка ничего не пишет.
@@ -83,7 +83,7 @@ test('25 UC-16: проверка — числа по каждому фильтр
   assert.equal(check.start(() => undefined), false);
 });
 
-test('25 ER-CHK-01, ER-CHK-02, ER-MOD-07: сбой одного источника не мешает другому; фильтр проверен только целиком', async () => {
+test('сбой одного источника не мешает другому; фильтр проверен только целиком', async () => {
   const { db, check, run, failScreen } = setup({ a: cards('Line Cook'), b: 'throw', c: cards('Cook'), h: cards('Повар'), e: { error: 'hirify не ответил' } });
   repo.updateSettings(db, { filters: [filter('a', 'linkedin'), filter('b', 'linkedin'), filter('c', 'linkedin'), filter('h', 'hirify'), filter('e', 'hirify')] });
   let summary = await run();
@@ -91,7 +91,7 @@ test('25 ER-CHK-01, ER-CHK-02, ER-MOD-07: сбой одного источник
   assert.deepEqual(summary.failed.map((x) => [x.filter.id, x.reason]).sort(byText), [['b', 'linkedin просит войти заново'], ['c', 'linkedin просит войти заново'], ['e', 'hirify не ответил']]);
   assert.deepEqual(Object.keys(check.state().rows).sort(), ['a', 'h']);
   assert.equal(check.state().errors.b, 'linkedin просит войти заново');
-  assert.equal(check.state().running, false, 'запрет правок снят после сбоя (ER-CHK-04)');
+  assert.equal(check.state().running, false, 'запрет правок снят после сбоя');
 
   // Отбор по названию не прошёл — чисел нет, фильтр остаётся «не проверен».
   failScreen(true);
@@ -101,7 +101,7 @@ test('25 ER-CHK-01, ER-CHK-02, ER-MOD-07: сбой одного источник
   assert.equal(check.numbers('c'), null);
 });
 
-test('25 FL-05: роль сменилась посреди проверки — новый «!» на месте, чисел по старой роли нет, фильтр ждёт повторной проверки', async () => {
+test('роль сменилась посреди проверки — новый «!» на месте, чисел по старой роли нет, фильтр ждёт повторной проверки', async () => {
   let change: Partial<Role> | null = null;
   const { db, check, run } = setup({ a: cards('Line Cook'), b: cards('Line Cook', 'Senior Line Cook') }, () => {
     if (!change) return;
@@ -123,7 +123,7 @@ test('25 FL-05: роль сменилась посреди проверки — 
   assert.deepEqual([summary.checked.length, summary.failed.length, repo.getSettings(db).filters.map((f) => f.reset), check.numbers('b')?.found], [2, 0, [null, null], 2]);
 });
 
-test('25 FL-05: чужие профессии сменились посреди проверки — числа помечены устаревшими у всех проверенных, проверить можно ещё раз', async () => {
+test('чужие профессии сменились посреди проверки — числа помечены устаревшими у всех проверенных, проверить можно ещё раз', async () => {
   let foreign: string[] | null = null;
   const { db, check, run } = setup({ a: cards('Baker'), b: cards('Baker', 'Cook') }, () => {
     if (foreign) repo.updateSettings(db, { role: { ...repo.getSettings(db).role, foreignProfessions: foreign } });
@@ -139,7 +139,7 @@ test('25 FL-05: чужие профессии сменились посреди 
   assert.deepEqual(['a', 'b'].map((id) => [check.state().rows[id].kept, check.state().rows[id].stale]), [[0, false], [1, false]]);
 });
 
-test('25 FL-05: изменённый или сброшенный фильтр теряет числа; чужие профессии — повторный отбор без источников', async () => {
+test('изменённый или сброшенный фильтр теряет числа; чужие профессии — повторный отбор без источников', async () => {
   const { db, check, run, asked, screened, failScreen } = setup({ a: cards('Line Cook', 'Baker', 'Pastry Chef'), b: cards('Cook') });
   repo.updateSettings(db, { filters: [filter('a', 'linkedin'), filter('b', 'linkedin')] });
   await run();

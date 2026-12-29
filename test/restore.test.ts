@@ -44,7 +44,7 @@ async function crashed(t: TestContext) {
 
 const files = (dir: string) => readdirSync(dir).filter((name) => name.startsWith('jobfinder.db')).sort();
 
-test('NFR-37: восстановление возвращает копию, даже если рядом остался -wal, и само обратимо', async (t) => {
+test('восстановление возвращает копию, даже если рядом остался -wal, и само обратимо', async (t) => {
   const { root, dbPath, backupDir } = await crashed(t);
   const [first] = listBackups(backupDir);
   assert.equal(first.kind, 'start');
@@ -59,7 +59,7 @@ test('NFR-37: восстановление возвращает копию, да
   assert.equal(listBackups(backupDir).filter((copy) => copy.kind === 'before-restore').length, 2, 'второе восстановление не заменило отложенное первым');
 });
 
-test('NFR-37: негодная копия — отказ, база не тронута', async (t) => {
+test('негодная копия — отказ, база не тронута', async (t) => {
   const { root, dbPath, backupDir, copy } = await crashed(t);
   const before = [readFileSync(dbPath), readFileSync(`${dbPath}-wal`)];
   writeFileSync(join(backupDir, 'jobfinder-20260101-000000.db'), 'это не база '.repeat(1000));
@@ -79,7 +79,7 @@ test('NFR-37: негодная копия — отказ, база не трон
   assert.ok(before[0].equals(readFileSync(dbPath)) && before[1].equals(readFileSync(`${dbPath}-wal`)));
 });
 
-test('NFR-37: база открыта другой программой — отказ, файлы на месте', { skip: process.platform !== 'win32' && 'открытый файл не даёт переименовать только Windows' }, async (t) => {
+test('база открыта другой программой — отказ, файлы на месте', { skip: process.platform !== 'win32' && 'открытый файл не даёт переименовать только Windows' }, async (t) => {
   const { root, dbPath, backupDir } = await crashed(t);
   const db = openDb(dbPath);
   try {
@@ -91,7 +91,7 @@ test('NFR-37: база открыта другой программой — от
   assert.deepEqual(notes(dbPath), ['новое']);
 });
 
-test('NFR-37: перенос сорвался на полпути — прежние файлы возвращаются на место', async (t) => {
+test('перенос сорвался на полпути — прежние файлы возвращаются на место', async (t) => {
   const { root, dbPath, backupDir } = await crashed(t);
   const now = Date.now();
   for (let i = 0; i < 10; i++) mkdirSync(join(backupDir, `before-restore-${backupStamp(new Date(now + i * 1000))}.db-wal`));
@@ -100,7 +100,7 @@ test('NFR-37: перенос сорвался на полпути — прежн
   assert.deepEqual(notes(dbPath), ['новое']);
 });
 
-test('NFR-09, NFR-37: «до восстановления» чистка последних 10 копий не удаляет', async (t) => {
+test('«до восстановления» чистка последних 10 копий не удаляет', async (t) => {
   const { dbPath, backupDir } = await crashed(t);
   restoreBackup(dbPath, backupDir, listBackups(backupDir)[0].name);
   await backupOnStart(dbPath, backupDir, 1);

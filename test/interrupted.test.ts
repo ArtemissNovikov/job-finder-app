@@ -80,7 +80,24 @@ async function start(w: ReturnType<typeof world>) {
   return { server, send, get, until };
 }
 
-test('08, S-09: приложение закрыли посреди письма, резюме, поиска контактов, разбора и ответа агента — всё прервано сразу; после запуска это видно и само не повторяется', async (t) => {
+test('приложение запустили — отклик, на который 14 дней не отвечают, сам уходит в «Игнор»', async (t) => {
+  const w = world();
+  const db = openDb(join(w.dataDir, 'jobfinder.db'));
+  ingest(db, 'demo', { externalId: '2', url: 'https://example.com/2', title: 'BA', company: 'Lumen Pay', description: 'Нужен BPMN. '.repeat(20), publishedAt: null });
+  const [job] = repo.claimJobs(db, 1);
+  repo.saveAnalysis(db, job, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1 });
+  apply(db, job.vacancyId, []);
+  db.exec("UPDATE vacancies SET last_contact_at = '2026-01-01T00:00:00.000Z'; UPDATE status_events SET at = '2026-01-01T00:00:00.000Z'");
+  db.close();
+  const { server, get, send, until } = await start(w);
+  t.after(() => server.kill());
+  await until('статус «Игнор»', async () => (await get(`/vacancies/${job.vacancyId}`)).row.status === 'ignored');
+  assert.equal((await get(`/vacancies/${w.vacancyId}`)).row.status, 'applied', 'с интервью — остаётся');
+  await send('POST', '/shutdown');
+  await once(server, 'exit');
+});
+
+test('приложение закрыли посреди письма, резюме, поиска контактов, разбора и ответа агента — всё прервано сразу; после запуска это видно и само не повторяется', async (t) => {
   const w = world();
   const first = await start(w);
   t.after(() => first.server.kill());

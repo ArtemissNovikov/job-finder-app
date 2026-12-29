@@ -12,7 +12,7 @@ import { RESUME_LANGS } from '../src/shared/resume.ts';
 import { CHANNEL_LABEL, CONTACT_TYPE_LABEL, INTERVIEW_STAGES, MESSAGE_FORMAT_LABEL, STATUS_LABEL, VERDICTS } from '../src/shared/types.ts';
 import type { ChatMessage, InterviewOutcome, TaskKind } from '../src/shared/types.ts';
 
-// ADR 0002, NFR-40: неверное значение не принимает сама база; старые строки обновление не теряет.
+// Неверное значение не принимает сама база; старые строки обновление не теряет.
 
 type Row = Record<string, string | number | null>;
 
@@ -137,7 +137,7 @@ const tables = (db: OpenDb) => all(db, "SELECT name FROM sqlite_master WHERE typ
 
 const countRows = (db: OpenDb) => Object.fromEntries(tables(db).map((name) => [name, all(db, `SELECT COUNT(*) AS n FROM ${name}`)[0].n]));
 
-test('NFR-40: значения из списков кода база принимает, остальные — нет, ни новой строкой, ни правкой', () => {
+test('значения из списков кода база принимает, остальные — нет, ни новой строкой, ни правкой', () => {
   for (const { table, good, bad } of RULES) {
     const db = loose();
     const tryRow = (row: Row, check: (write: () => unknown, what: string) => void) => {
@@ -153,7 +153,7 @@ test('NFR-40: значения из списков кода база прини�
   }
 });
 
-test('NFR-40: в колонке JSON — только настоящий JSON своего вида; проверены все колонки *_json', () => {
+test('в колонке JSON — только настоящий JSON своего вида; проверены все колонки *_json', () => {
   const db = loose();
   const anyKind = new Set(['edits.before_json', 'edits.after_json', 'settings.value']);
   let checked = 0;
@@ -185,7 +185,7 @@ test('NFR-40: в колонке JSON — только настоящий JSON с
   assert.equal(checked, 13);
 });
 
-test('D-2, RV-09, ADR 0012: у вакансии один оригинал и одна текущая версия резюме, общий разговор один', () => {
+test('у вакансии один оригинал и одна текущая версия резюме, общий разговор один', () => {
   const db = fresh();
   const id = insert(db, 'vacancies');
   const other = insert(db, 'vacancies');
@@ -270,7 +270,7 @@ test('миграция 20: незнакомое не трогает — стро
   assert.throws(() => update(db, 'vacancies', { status: 'хрень' }), REFUSED, 'обратно — уже нельзя');
 });
 
-test('NFR-40: npm run doctor считает строки против правил, не показывает содержимого и ничего не оставляет рядом с базой', (t) => {
+test('npm run doctor считает строки против правил, не показывает содержимого и ничего не оставляет рядом с базой', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'jf-check-'));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const path = join(root, 'jobfinder.db');
@@ -304,4 +304,11 @@ test('NFR-40: npm run doctor считает строки против прави
 
   write((db) => db.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`));
   assert.equal(databaseReport(path).level, 'fail');
+});
+
+test('таблица, которой не было в версии 21, создаётся строгой: база сама не примет текст в числовую колонку', () => {
+  const old = new Set(tables(fresh(21)));
+  const db = fresh();
+  const strict = new Map(all(db, 'PRAGMA table_list').map((row) => [String(row.name), row.strict]));
+  assert.deepEqual(tables(db).filter((name) => !old.has(name) && strict.get(name) !== 1), [], 'допишите STRICT в CREATE TABLE');
 });

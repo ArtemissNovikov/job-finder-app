@@ -1,17 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as applications from '../src/server/applications.ts';
+import { ingest } from '../src/server/collector.ts';
 import { migrate, openDb } from '../src/server/db.ts';
+import * as repo from '../src/server/repo.ts';
 import {
   buildContactPrompt,
   personKeys,
   getCompanyPeople,
   needsTelegramReveal,
   saveCompanyPeople,
+  searchForVacancy,
   telegramFrom,
   validatePeople,
 } from '../src/server/contacts.ts';
 import { buildArgs } from '../src/server/analysis/claude.ts';
 import { companyBase, linkedinSearchLinks } from '../src/web/linkedin.ts';
+import { launches } from './fake-claude.ts';
 import { byText } from './support.ts';
 
 type RawPerson = Parameters<typeof validatePeople>[0][number];
@@ -31,7 +36,7 @@ const person = (overrides: RawPerson = {}): RawPerson => ({
   ...overrides,
 });
 
-test('CR-09: без ссылки на источник человек отбрасывается, список — по приоритету BR-10', () => {
+test('без ссылки на источник человек отбрасывается, список — сначала рекрутер вакансии', () => {
   const { people, dropped } = validatePeople([
     person({ name: 'Без источника', source_url: '' }),
     person({ name: 'Выдуманная ссылка', source_url: 'linkedin anna' }),
@@ -45,7 +50,7 @@ test('CR-09: без ссылки на источник человек отбра
   );
 });
 
-test('CR-09: почта — опубликованная со ссылкой, угаданная — только с образцом и шаблоном', () => {
+test('почта — опубликованная со ссылкой, угаданная — только с образцом и шаблоном', () => {
   const { people } = validatePeople([
     person({ name: 'Опубликованная', email: 'hr@acme.example', email_kind: 'published', email_evidence_url: 'https://acme.example/careers' }),
     person({ name: 'Угаданная', email: 'anna.s@acme.example', email_kind: 'guessed', email_evidence_url: 'https://acme.example/team', email_pattern: 'имя.ф@acme.example' }),
@@ -66,7 +71,7 @@ test('CR-09: почта — опубликованная со ссылкой, у
   assert.equal(people[1].emailPattern, 'имя.ф@acme.example');
 });
 
-test('CR-10: кандидаты хранятся по компании — «ООО Acme» и «Acme» одна компания', () => {
+test('кандидаты хранятся по компании — «ООО Acme» и «Acme» одна компания', () => {
   const db = openDb(':memory:');
   migrate(db);
   const { people } = validatePeople([person()]);
@@ -77,7 +82,7 @@ test('CR-10: кандидаты хранятся по компании — «О�
   assert.equal(getCompanyPeople(db, null), null);
 });
 
-test('CR-10: «Искать ещё» дополняет список — прежние остаются, найденный снова обновляется', () => {
+test('«Искать ещё» дополняет список — прежние остаются, найденный снова обновляется', () => {
   const db = openDb(':memory:');
   migrate(db);
   const first = validatePeople([
@@ -106,10 +111,10 @@ test('CR-10: «Искать ещё» дополняет список — пре�
     ].sort(byText),
   );
   const anna = cached.people.find((p) => p.name === 'Анна Смирнова');
-  assert.deepEqual([anna?.emailKind, anna?.emailEvidenceUrl], ['published', 'https://acme.example/office'], 'почта остаётся вместе со своим видом и источником (CR-09)');
+  assert.deepEqual([anna?.emailKind, anna?.emailEvidenceUrl], ['published', 'https://acme.example/office'], 'почта остаётся вместе со своим видом и источником');
 });
 
-test('CR-12: показ hirify — только когда зовут в Telegram, а ника нет; ник берётся из ответа любого вида', () => {
+test('показ hirify — только когда зовут в Telegram, а ника нет; ник берётся из ответа любого вида', () => {
   assert.equal(needsTelegramReveal('Резюме присылайте в Telegram', null), true);
   assert.equal(needsTelegramReveal('Пишите в тг', null), true);
   assert.equal(needsTelegramReveal('Пишите в Telegram @hr_anna', '@hr_anna'), false);
@@ -119,7 +124,7 @@ test('CR-12: показ hirify — только когда зовут в Telegra
   assert.equal(telegramFrom({ form: 'https://acme.example/apply' }), null);
 });
 
-test('ADR 0011, NFR-30: у поиска — только веб-инструменты, заранее разрешённые; у анализа — никаких', () => {
+test('у поиска — только веб-инструменты, заранее разрешённые; у анализа — никаких', () => {
   const settings = { claudeModel: 'sonnet', claudeEffort: 'medium' };
   const search = buildArgs(settings, 'prompt.txt', {}, ['WebSearch', 'WebFetch']);
   assert.equal(search[search.indexOf('--tools') + 1], 'WebSearch,WebFetch');
@@ -129,7 +134,7 @@ test('ADR 0011, NFR-30: у поиска — только веб-инструме
   assert.equal(analysis.includes('--allowedTools'), false);
 });
 
-test('ADR 0011: в промпте поиска нет данных соискателя — только вакансия', () => {
+test('в промпте поиска нет данных соискателя — только вакансия', () => {
   const prompt = buildContactPrompt({
     company: 'Acme',
     title: 'Системный аналитик',
@@ -149,7 +154,7 @@ test('один человек в разных поисках: ключи по п
   assert.deepEqual(a, ['in:anna-s', 'email:a@acme.example', 'name:анна смирнова']);
 });
 
-test('CR-13: ссылки поиска LinkedIn — внутри компании, если страница известна, иначе общий поиск по роли и компании', () => {
+test('ссылки поиска LinkedIn — внутри компании, если страница известна, иначе общий поиск по роли и компании', () => {
   assert.equal(companyBase('https://pl.linkedin.com/company/andersen-lab/people/?x=1'), 'https://pl.linkedin.com/company/andersen-lab');
   assert.equal(companyBase('https://example.com/acme'), null);
 
@@ -165,4 +170,22 @@ test('CR-13: ссылки поиска LinkedIn — внутри компани�
     global[1].url,
     `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent('talent acquisition ООО «Ромашка»')}`,
   );
+});
+
+test('поиск людей: компания неизвестна — Claude не запускается; найденные люди в «Кому написали» сами не попадают', async () => {
+  const ANSWER = { is_error: false, result: '', usage: {}, structured_output: { company_linkedin_url: null, people: [person()], notes: '' } };
+  for (const [company, agencyClient, runs] of [[null, null, 0], [null, 'Redwood', 1], ['Acme', null, 1]] as const) {
+    const db = openDb(':memory:');
+    migrate(db);
+    ingest(db, 'demo', { externalId: '1', url: 'https://example.com/1', title: 'BA', company, description: 'Нужен SQL. '.repeat(20), publishedAt: null });
+    const [{ vacancyId, ...job }] = repo.claimJobs(db, 1);
+    repo.saveAnalysis(db, { vacancyId, ...job }, { verdict: 'ok', reasons: [], analyzer: 'test', model: null, durationMs: 1, details: { facts: { agencyClient } } });
+    applications.apply(db, vacancyId, []);
+    let refused = '';
+    const { calls } = await launches((sandboxDir) => searchForVacancy({ db, sandboxDir }, vacancyId, repo.getSettings(db)).catch((error) => (refused = String(error))), ANSWER);
+    assert.equal(calls.length, runs, `компания ${company}, клиент ${agencyClient}`);
+    if (!runs) assert.match(refused, /компания неизвестна/);
+    else assert.equal(getCompanyPeople(db, company ?? agencyClient)?.people.length, 1);
+    assert.deepEqual(repo.contactsOf(db, vacancyId), [], 'кому писать, решает человек');
+  }
 });

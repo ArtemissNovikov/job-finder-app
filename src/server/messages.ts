@@ -130,7 +130,7 @@ export async function generateMessage(
   const { db, sandboxDir, stylePath, resumePath, command = 'claude' } = options;
   const card = getCard(db, vacancyId);
   if (!isPositiveVerdict(standingVerdict(card.row))) {
-    return { kind: 'error', message: 'сообщение пишется только для подходящих вакансий (BR-08)' };
+    return { kind: 'error', message: 'сообщение пишется только для подходящих вакансий' };
   }
   const maxChars = maxCharsFor(request.format, settings, request.maxChars);
   if (request.format === 'site' && !maxChars) return { kind: 'error', message: 'для поля на сайте укажите максимум символов' };
@@ -158,7 +158,7 @@ export async function generateMessage(
     `<requirements>\n${requirements(card.row.reasons, entries) || '(анализ не выделил требований)'}\n</requirements>`,
     request.wishes?.trim() ? `<wishes>\n${request.wishes.trim()}\n</wishes>` : '',
     resumeStories.length
-      ? `<resume_stories>\nРезюме этой вакансии уже собрано на историях: ${resumeStories.join(', ')}. Бери истории сначала из них — письмо и резюме должны говорить об одном (08 RV-13); другую — только если она заметно лучше закрывает фокус вакансии.\n</resume_stories>`
+      ? `<resume_stories>\nРезюме этой вакансии уже собрано на историях: ${resumeStories.join(', ')}. Бери истории сначала из них — письмо и резюме должны говорить об одном; другую — только если она заметно лучше закрывает фокус вакансии.\n</resume_stories>`
       : '',
   ]
     .filter(Boolean)

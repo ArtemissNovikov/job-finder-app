@@ -6,7 +6,7 @@ import { GRADES } from '../shared/role.ts';
 import type { ProximityEntry, ProximityKind, ProximityLevel, Settings, StoriesView, StoryView } from '../shared/types.ts';
 import * as repo from './repo.ts';
 import type { MapEntryInput } from './repo.ts';
-import { parseBullets } from './resume-bank.ts';
+import { NO_COMPANY, parseBullets } from './resume-bank.ts';
 
 export type { MapEntryInput } from './repo.ts';
 
@@ -232,7 +232,6 @@ export function getStoriesView(db: Db): StoriesView {
   return { updatedAt: doc?.updatedAt ?? null, ...parseStoriesDoc(doc?.text ?? '') };
 }
 
-const NO_COMPANY = 'Без компании';
 const EMPTY_SECTION = new RegExp(`^## ${NO_COMPANY}\\n+---\\n+`, 'm');
 
 export function replaceStoryBlock(doc: string, code: string, block: string | null, section?: string): string {

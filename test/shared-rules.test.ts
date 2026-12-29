@@ -11,6 +11,7 @@ import * as interviews from '../src/server/interviews.ts';
 import { buildApp } from '../src/server/app.ts';
 import { RECHECK_STATUSES, VERDICTS, contactCompany, isPositiveVerdict, toVerdict, verdictOf, verdictStatus } from '../src/shared/types.ts';
 import type { AppState } from '../src/shared/types.ts';
+import { googleLink } from '../src/shared/calendar.ts';
 import { countOf, plural } from '../src/shared/text.ts';
 import { daysSince, ddmm, isoDate } from '../src/shared/time.ts';
 import { idleWorker } from './support.ts';
@@ -21,7 +22,7 @@ test('вердикт: «Подходит» и «Подходит с оговор
   assert.deepEqual(VERDICTS, ['ok', 'caveats', 'no']);
   assert.deepEqual(VERDICTS.map(isPositiveVerdict), [true, true, false]);
   assert.deepEqual(VERDICTS.map(verdictStatus), ['to_decide', 'to_decide', 'rejected']);
-  // 06 MR-01, MR-02: вердикт — по худшему уровню причин, оговорки не суммируются.
+  // Вердикт — по худшему уровню причин, оговорки не суммируются.
   assert.equal(verdictOf([]), 'ok');
   assert.equal(verdictOf([{ level: 'covered' }, { level: 'caveat' }, { level: 'caveat' }]), 'caveats');
   assert.equal(verdictOf([{ level: 'caveat' }, { level: 'refusal' }]), 'no');
@@ -60,7 +61,7 @@ function vacancy(db: ReturnType<typeof openDb>, n: number, company: string) {
   return job.vacancyId;
 }
 
-test('D-9: дата прежнего отклика — в поясе соискателя, а не в UTC', () => {
+test('дата прежнего отклика — в поясе соискателя, а не в UTC', () => {
   const db = openDb(':memory:');
   migrate(db);
   repo.updateSettings(db, { timeZone: 'Europe/Moscow' });
@@ -71,7 +72,7 @@ test('D-9: дата прежнего отклика — в поясе соиск
   assert.match(app.applyWarnings(db, second).map((w) => w.text).join(' '), /от 22\.11/);
 });
 
-test('08 TP-5b: число «Календаря» — те же интервью, что «Ближайшие»; идущее сейчас — тоже', async () => {
+test('число «Календаря» — те же интервью, что «Ближайшие»; идущее сейчас — тоже', async () => {
   const db = openDb(':memory:');
   migrate(db);
   const id = vacancy(db, 1, 'Acme');
@@ -106,4 +107,14 @@ test('08 TP-5b: число «Календаря» — те же интервью
   } finally {
     await server.close();
   }
+});
+
+test('«В Google»: в ссылке — начало и конец по UTC, в каком бы поясе ни назначили, этап с компанией и ссылка на созвон', () => {
+  const link = googleLink({
+    id: 1, vacancyId: 1, title: 'Повар & пекарь', company: 'Acme', status: 'tech', stage: 'tech', stageName: null, startsAt: '2027-02-01T23:30:00.000Z', durationMin: 90,
+    employerTz: 'Asia/Dubai', link: 'https://meet.example/a?b=1&c=2', inCalendar: false, outcome: null,
+  });
+  const { searchParams, origin } = new URL(link);
+  assert.equal(origin, 'https://calendar.google.com');
+  assert.deepEqual(Object.fromEntries(searchParams), { action: 'TEMPLATE', text: 'Техническое интервью · Acme', dates: '20270201T233000Z/20270202T010000Z', details: 'Повар & пекарь\nhttps://meet.example/a?b=1&c=2' });
 });

@@ -1,4 +1,4 @@
-// Фильтры источников (05 DS-09; 25 FL-05, FL-08, UC-14, UC-17, UC-18): фильтр LinkedIn строит приложение из роли, грейдов
+// Фильтры источников: фильтр LinkedIn строит приложение из роли, грейдов
 // и стран; добавляет и меняет его агент. Данные — вымышленные.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -21,7 +21,7 @@ import { countryMismatch, filterBlocked, filterState, filterTitle, levelHint, re
 import type { Filter } from '../src/shared/filters.ts';
 import { linkedinGeoId } from '../src/shared/linkedin-places.ts';
 import { isRecord } from '../src/shared/read.ts';
-import { levelKept, searchUrl } from '../src/server/sources/linkedin-page.ts';
+import { filtersKept, otherPlace, searchUrl } from '../src/server/sources/linkedin-page.ts';
 
 const roleOf = (rows: unknown[]): Role => {
   const role = { ...DEFAULT_ROLE, ...sanitizeRole({ name: 'повар', roles: rows, foreignProfessions: ['pastry chef'] }) };
@@ -39,26 +39,54 @@ const createdFilter = (op: FilterOp): Filter => {
   return op.filter;
 };
 
-test('05 DS-09: фильтр LinkedIn строит приложение — роль, слова, место и формат; грейды — из роли; название строки', () => {
+test('фильтр LinkedIn строит приложение — роль, слова, место и формат; грейды — из роли; название строки', () => {
   const ops = created(settingsOf(), [
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия', remote: false },
     { source: 'linkedin', role: 'cook', keywords: 'cook', place: 'ЕС', remote: false },
-    { source: 'linkedin', role: 'Sous chef', keywords: 'sous chef', place: '', remote: true },
+    { source: 'linkedin', role: 'Sous chef', keywords: 'sous chef', place: 'EMEA', remote: true },
   ]);
   assert.deepEqual(ops.map((o) => o.kind), ['create', 'create', 'create']);
-  const [serbia, eu, world] = ops.map((o) => (o.kind === 'create' ? o.filter : null)!);
+  const [serbia, eu, emea] = ops.map((o) => (o.kind === 'create' ? o.filter : null)!);
   assert.equal(filterTitle(ROLE, serbia), 'line cook · Middle, Senior · Serbia');
   assert.equal(filterTitle(ROLE, eu), 'cook · Middle, Senior · European Union', 'роль найдена по «как ещё называют»; регион — одним фильтром');
-  assert.equal(filterTitle(ROLE, world), 'sous chef · Junior, Middle · Worldwide · удалённо');
+  assert.equal(filterTitle(ROLE, emea), 'sous chef · Junior, Middle · EMEA · удалённо');
   assert.equal(serbia.geoId, linkedinGeoId({ kind: 'country', code: 'RS' }));
-  assert.ok(serbia.geoId && eu.geoId && world.geoId, 'номера мест — из таблицы известных');
+  assert.ok(serbia.geoId && eu.geoId && emea.geoId, 'номера мест — из таблицы известных');
   assert.deepEqual([serbia.approved, serbia.enabled], [false, false], 'до конца настройки фильтр не отмечен и выключен');
   assert.deepEqual(created(settingsOf(), [{ source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия' }], true).map((o) => o.kind === 'create' && [o.filter.approved, o.filter.enabled]), [[true, true]], 'в работающем приложении — сразу включён');
-  // Запрос к LinkedIn — из фильтра: слова, номер места, «удалённо».
-  assert.match(searchUrl({ keywords: world.keywords, geoId: world.geoId, remote: world.remote }, 'r86400', 0), /keywords=sous%20chef&geoId=92000000&f_TPR=r86400&sortBy=DD&f_WT=2$/);
+  // Запрос к LinkedIn — из фильтра: слова, номер места, «удалённо». f_WT страница молча отбрасывает (проба 2026-12-29).
+  const url = searchUrl({ keywords: emea.keywords, geoId: emea.geoId, remote: emea.remote }, 'r86400', 0);
+  assert.match(url, /keywords=sous%20chef&geoId=91000007&f_TPR=r86400&sortBy=DD&f_SAL=f_SA_id_225001%3A272001$/);
+  // «Удалённо» и уровень вместе — через «$», как их пишет сам LinkedIn: через запятую второе условие пропадает.
+  const both = searchUrl({ keywords: 'cook', geoId: '1', remote: true, level: 'entry' }, 'r86400', 0);
+  assert.equal(new URL(both).searchParams.get('f_SAL'), 'f_SA_id_225001:272001$f_SA_id_227001:276001');
+  assert.deepEqual([filtersKept(both, { remote: true, level: 'entry' }), filtersKept(url, { remote: true, level: 'entry' }), filtersKept(both, { remote: true })], [true, false, false]);
 });
 
-test('05 DS-09: место фильтра не понято — это не «весь мир»: новый фильтр не создаётся и сказано почему, у сохранённого это видно', () => {
+test('«весь мир» в LinkedIn: искать по нему нельзя — новый фильтр не создаётся, сохранённый не запускается, и сказано, чем заменить', () => {
+  const ask = { source: 'linkedin', role: 'Line cook', keywords: 'line cook', remote: true };
+  for (const place of ['', null, 'Worldwide', 'весь мир']) {
+    const [op] = created(settingsOf(), [{ ...ask, place }]);
+    assert.equal(op.kind === 'skip' && op.note, '«line cook»: по всему миру LinkedIn не ищет — назовите страну или регион: ЕС, EMEA', String(place));
+  }
+  const stored = { id: 'f1', source: 'linkedin', roleIds: ['r1'], keywords: 'line cook', remote: true, approved: true, enabled: true };
+  // Второй — из версий, где место хранилось подписью и номером.
+  const saved = sanitizeFilters([{ ...stored, place: { kind: 'anywhere' }, geoId: '92000000' }, { ...stored, id: 'f2', place: { kind: 'other', label: 'мир' }, geoId: '92000000' }]);
+  assert.equal(saved.length, 2);
+  for (const f of saved) assert.equal(filterBlocked(f, { linkedin: true, hirify: true }), 'по всему миру LinkedIn не ищет — попросите агента заменить место на регион или страну');
+  const [op] = created({ ...settingsOf(), filters: saved }, [{ id: 'f1', place: 'EMEA' }]);
+  assert.ok(op.kind === 'change' && op.after.source === 'linkedin');
+  assert.equal(filterBlocked(op.after, { linkedin: true, hirify: true }), null, 'место заменили — фильтр снова рабочий');
+});
+
+test('LinkedIn ищет не в том месте — видно по надписи на странице; незнакомая надпись — не ошибка', () => {
+  const serbia = { kind: 'country', code: 'RS' } as const;
+  const eu = { kind: 'region', key: 'eu' } as const;
+  assert.deepEqual([otherPlace(serbia, 'Singapore'), otherPlace(eu, 'Serbia'), otherPlace(serbia, 'EMEA')], [true, true, true]);
+  assert.deepEqual([otherPlace(serbia, 'Serbia'), otherPlace(serbia, 'Србија'), otherPlace(eu, 'European Union'), otherPlace(serbia, null), otherPlace({ kind: 'other', label: 'Балканы' }, 'Serbia')], [false, false, false, false, false]);
+});
+
+test('место фильтра не понято — это не «весь мир»: новый фильтр не создаётся и сказано почему, у сохранённого это видно', () => {
   const role = roleOf([{ name: 'Line cook', grades: { middle: true } }]);
   const s: Settings = { ...settingsOf(), role };
   const ask = { source: 'linkedin', role: 'Line cook', keywords: 'line cook' };
@@ -68,7 +96,8 @@ test('05 DS-09: место фильтра не понято — это не «в
     assert.match(op.kind === 'skip' ? op.note : '', /«line cook»: не знаю места «.+» — назовите страну или регион/);
     assert.doesNotMatch(op.kind === 'skip' ? op.note : '', /\[object/);
   }
-  for (const place of ['', null, 'весь мир']) assert.equal(created(s, [{ ...ask, place }])[0].kind, 'create', String(place));
+  const hirify = { ...ask, source: 'hirify', criteria: { remote: true } };
+  for (const place of ['', null, 'весь мир']) assert.equal(created(s, [{ ...hirify, place }])[0].kind, 'create', String(place));
   const stored = { id: 'f1', source: 'linkedin', roleIds: [], keywords: 'line cook', remote: false, approved: true, enabled: true };
   for (const place of [{ kind: 'country' }, { kind: 'region', key: 5 }, 'RS', undefined]) {
     const [f] = sanitizeFilters([{ ...stored, place }]);
@@ -79,7 +108,7 @@ test('05 DS-09: место фильтра не понято — это не «в
   assert.deepEqual(sanitizeFilters([{ ...stored, place: { kind: 'anywhere' } }])[0].place, { kind: 'anywhere' });
 });
 
-test('05 DS-09: уровень LinkedIn — Entry-level только роли с Intern или Junior; общий фильтр без уровня', () => {
+test('уровень LinkedIn — Entry-level только роли с Intern или Junior; общий фильтр без уровня', () => {
   const role = roleOf([
     { name: 'Line cook', grades: { intern: false, junior: false, middle: true, senior: true, lead: false } },
     { name: 'Sous chef', grades: { intern: false, junior: true, middle: true, senior: false, lead: false } },
@@ -109,9 +138,9 @@ test('05 DS-09: уровень LinkedIn — Entry-level только роли с
   const url = searchUrl({ keywords: entry.keywords, geoId: entry.geoId!, remote: false, level: entry.level }, 'r86400', 25);
   assert.match(url, /&sortBy=DD&f_SAL=f_SA_id_227001%3A276001&start=25$/);
   assert.doesNotMatch(searchUrl({ keywords: general.keywords, geoId: general.geoId!, level: general.level }, 'r86400', 0), /f_SAL/);
-  assert.equal(levelKept(`${url}&currentJobId=1`, 'entry'), true);
-  assert.equal(levelKept('https://www.linkedin.com/jobs/search-results/?keywords=sous%20chef&geoId=1', 'entry'), false);
-  assert.equal(levelKept('https://www.linkedin.com/jobs/search-results/?keywords=sous%20chef&geoId=1', null), true);
+  assert.equal(filtersKept(`${url}&currentJobId=1`, { level: 'entry' }), true);
+  assert.equal(filtersKept('https://www.linkedin.com/jobs/search-results/?keywords=sous%20chef&geoId=1', { level: 'entry' }), false);
+  assert.equal(filtersKept('https://www.linkedin.com/jobs/search-results/?keywords=sous%20chef&geoId=1', { level: null }), true);
   // Подсказка агенту: чего не хватает общему фильтру.
   assert.match(levelHint(role, general, [general])!, /роли «Sous chef» подходит младший грейд — нужен ещё такой же фильтр с level "entry"/);
   assert.equal(levelHint(role, general, [general, entry]), null, 'пара уже есть');
@@ -129,7 +158,7 @@ test('05 DS-09: уровень LinkedIn — Entry-level только роли с
   assert.match(agent.FILTER_RULES, /level "entry"/);
 });
 
-test('05 DS-09: фильтр относится к нескольким ролям — грейды вместе, сброс по любой роли, тот же поиск один', () => {
+test('фильтр относится к нескольким ролям — грейды вместе, сброс по любой роли, тот же поиск один', () => {
   const s = settingsOf();
   const [cook, chef] = ROLE.roles;
   const ops = created(s, [
@@ -167,7 +196,7 @@ test('05 DS-09: фильтр относится к нескольким роля
   assert.match(agent.filtersContext(withBoth, { linkedin: true, hirify: true }), /"roles":\["Line cook","Sous chef"\]/);
 });
 
-test('25 UC-14 AF-5, AF-6, EF-2 и риск 1: слова не из таблицы ролей, повтор, незнакомое место, место без номера', () => {
+test('слова не из таблицы ролей, повтор, незнакомое место, место без номера', () => {
   const first = created(settingsOf(), [{ source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия' }]);
   const s = settingsOf([createdFilter(first[0])]);
   const ops = created(s, [
@@ -190,7 +219,7 @@ test('25 UC-14 AF-5, AF-6, EF-2 и риск 1: слова не из таблиц
   assert.equal(filterBlocked({ ...northKorea, geoId: '1' }, { linkedin: false, hirify: true }), 'нет входа в LinkedIn');
 });
 
-test('25 FL-05: «!» по стране — по состоянию; отметка снимается один раз, поставленная заново остаётся', () => {
+test('«!» по стране — по состоянию; отметка снимается один раз, поставленная заново остаётся', () => {
   const base = created(settingsOf(), [
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия', remote: false },
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Португалия', remote: false },
@@ -216,7 +245,7 @@ test('25 FL-05: «!» по стране — по состоянию; отмет�
   assert.deepEqual(unapproved.map((f) => f.id), [base[3].id]);
 });
 
-test('25 FL-05: правка роли или грейда сбрасывает фильтры этой роли; чужие профессии и другая роль — нет; удалённая роль', () => {
+test('правка роли или грейда сбрасывает фильтры этой роли; чужие профессии и другая роль — нет; удалённая роль', () => {
   const made = created(settingsOf(), [
     { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия' },
     { source: 'linkedin', role: 'Sous chef', keywords: 'sous chef', place: 'Сербия' },
@@ -271,7 +300,7 @@ function agentSetup(replies: unknown[]) {
 }
 const action = (op: string, type: string, params: unknown, proposal: number | null = null) => ({ op, type, proposal, summary: type, params_json: JSON.stringify(params) });
 
-test('25 UC-14, UC-18: фильтры создаёт и меняет агент после «да»; правка роли агентом сбрасывает её фильтры; всё отменяется', async () => {
+test('фильтры создаёт и меняет агент после «да»; правка роли агентом сбрасывает её фильтры; всё отменяется', async () => {
   const { db, deps, prompts } = agentSetup([
     { reply: 'Предлагаю.', actions: [action('propose', 'filters_set', { filters: [
       { source: 'linkedin', role: 'Line cook', keywords: 'line cook', place: 'Сербия', remote: false },
@@ -313,7 +342,7 @@ test('25 UC-14, UC-18: фильтры создаёт и меняет агент 
   assert.deepEqual(repo.getSettings(db).filters.map((f) => [f.id, f.keywords]), [['f1', 'line cook'], ['f2', 'line cook']], 'отмена правки возвращает прежние фильтры');
 });
 
-test('25, раздел 4.2: прежние поиски LinkedIn и выбор поисков hirify переводятся в фильтры только у профиля с вакансиями', () => {
+test('прежние поиски LinkedIn и выбор поисков hirify переводятся в фильтры только у профиля с вакансиями', () => {
   const legacy = {
     linkedinSearches: [{ id: 'serbia', label: 'Сербия', keywords: 'cook', geoId: '101855366', remote: true, enabled: true }, { id: 'x', label: 'Кипр', keywords: 'chef', geoId: '106774002', enabled: false }],
     hirifyFeedIds: [7],
@@ -342,7 +371,7 @@ test('25, раздел 4.2: прежние поиски LinkedIn и выбор �
   assert.equal(repo.getSettings(old).filters.length, 2);
 });
 
-test('25 ER-HIR-05: поиск hirify не создался — строки нет, остальное создано', async () => {
+test('поиск hirify не создался — строки нет, остальное создано', async () => {
   const db = openDb(':memory:');
   migrate(db);
   repo.updateSettings(db, { role: ROLE });
@@ -356,7 +385,7 @@ test('25 ER-HIR-05: поиск hirify не создался — строки н�
   assert.match(failed[0], /повар · Middle, Senior · Worldwide · удалённо — не создан: ключ hirify не задан/);
 });
 
-test('ADR 0012, «Отмена»: номер удалённого фильтра достался фильтру другого источника — отмена его не трогает', () => {
+test('«Отмена»: номер удалённого фильтра достался фильтру другого источника — отмена его не трогает', () => {
   const base = { id: 'f2', roleIds: [], keywords: 'line cook', place: { kind: 'anywhere' }, remote: false, approved: true, enabled: true, reset: null, countryFlagged: false } as const;
   const wasLinkedin = sanitizeFilters([{ ...base, source: 'linkedin', level: 'entry', geoId: '1' }]);
   const leftLinkedin = sanitizeFilters([{ ...base, source: 'linkedin', level: null, geoId: '1' }]);
@@ -365,14 +394,14 @@ test('ADR 0012, «Отмена»: номер удалённого фильтра
   assert.deepEqual(withoutEdit(leftLinkedin, { before: wasLinkedin, after: leftLinkedin }), wasLinkedin);
 });
 
-test('05 DS-09: фильтр из базы — поля только своего источника', () => {
+test('фильтр из базы — поля только своего источника', () => {
   const base = { id: 'f1', roleIds: ['r1'], keywords: 'line cook', place: { kind: 'anywhere' }, remote: true, level: 'entry', geoId: '92000000', feed: { id: 7, name: 'Кухня', criteria: { city: 'Осло' } } };
   const [linkedin, hirify] = [sanitizeFilters([{ ...base, source: 'linkedin' }])[0], sanitizeFilters([{ ...base, source: 'hirify' }])[0]];
   assert.deepEqual([linkedin.level, linkedin.geoId, linkedin.feed], ['entry', '92000000', null]);
   assert.deepEqual([hirify.level, hirify.geoId, hirify.feed], [null, null, base.feed]);
 });
 
-test('25 ER-HIR-06, ER-HIR-07: поиск hirify не изменился или не удалился — фильтр остаётся прежним', async () => {
+test('поиск hirify не изменился или не удалился — фильтр остаётся прежним', async () => {
   const db = openDb(':memory:');
   migrate(db);
   const own = { source: 'hirify', roleIds: ['r1'], keywords: 'повар', place: { kind: 'anywhere' }, approved: true, enabled: true };

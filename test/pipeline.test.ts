@@ -8,15 +8,18 @@ import * as repo from '../src/server/repo.ts';
 import * as applications from '../src/server/applications.ts';
 import type { Analyzer, AnalysisOutcome } from '../src/server/analysis/types.ts';
 import type { SourceModule } from '../src/server/sources/types.ts';
-import { buildArgs, buildSystemPrompt, extractMemo, parseCliOutput, parseResetTime } from '../src/server/analysis/claude.ts';
+import { buildArgs, buildSystemPrompt, createClaudeAnalyzer, extractMemo, parseCliOutput, parseResetTime } from '../src/server/analysis/claude.ts';
 import { depthFor } from '../src/server/messages.ts';
 import { isRecord, readable, text } from '../src/shared/read.ts';
 import { DEFAULT_CONDITIONS } from '../src/shared/conditions.ts';
 import { DEFAULT_ROLE } from '../src/shared/role.ts';
 import { refusalKind } from '../src/shared/types.ts';
+import type { VacancyStatus } from '../src/shared/types.ts';
 import { parseUsage } from '../src/server/usage.ts';
-import { importProximityMap, listProximityMap, renderProximityMap } from '../src/server/profile.ts';
+import { importProximityMap, listProximityMap, renderProximityMap, upsertMapEntry } from '../src/server/profile.ts';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { launches } from './fake-claude.ts';
 
 function freshDb() {
   const db = openDb(':memory:');
@@ -68,14 +71,14 @@ test('dedup: ключ кандидатов игнорирует форму со�
   assert.ok(jaccard(shingles(LONG), shingles(LONG + ' Удалённо.')) > 0.8);
 });
 
-test('D-0: та же ссылка того же источника — та же строка', () => {
+test('та же ссылка того же источника — та же строка', () => {
   const db = freshDb();
   assert.equal(ingest(db, 'demo', vacancy('1', LONG)), 'new');
   assert.equal(ingest(db, 'demo', vacancy('1', LONG + ' изменили')), 'known');
   assert.equal(repo.countJobs(db).pending, 1);
 });
 
-test('D-11: почти буквальная копия уходит в «Дубли», а не в очередь', () => {
+test('почти буквальная копия уходит в «Дубли», а не в очередь', () => {
   const db = freshDb();
   ingest(db, 'demo', vacancy('1', LONG, 'ООО Acme'));
   assert.equal(ingest(db, 'other', vacancy('x', LONG + '!', 'Acme')), 'copy');
@@ -84,7 +87,31 @@ test('D-11: почти буквальная копия уходит в «Дуб�
   assert.equal(repo.countJobs(db).pending, 2);
 });
 
-test('NFR-08: ошибка одного источника не мешает другим', async () => {
+test('объявление опубликовали снова: прошлая попытка кончилась давно — новая вакансия, недавно или ещё идёт — «Дубли»', () => {
+  const day = 86_400_000;
+  const again = (status: VacancyStatus, days: number) => {
+    const db = freshDb();
+    ingest(db, 'demo', vacancy('1', LONG));
+    db.prepare("UPDATE vacancies SET status = ?, status_owner = 'user'").run(status);
+    db.prepare("UPDATE status_events SET status = ?, actor = 'user', at = ?").run(status, new Date(Date.now() - days * day).toISOString());
+    const kinds = [ingest(db, 'demo', vacancy('2', LONG)), ingest(db, 'other', vacancy('3', LONG))];
+    return [...kinds, repo.countJobs(db).pending];
+  };
+  for (const [status, days] of [['skipped', 30], ['rejected', 30], ['ignored', 30], ['declined', 90]] as const) {
+    assert.deepEqual(again(status, days + 1), ['new', 'copy', 2], `${status}: срок прошёл — новая одна, следующая копия уже к ней`);
+    assert.deepEqual(again(status, days - 1), ['copy', 'copy', 1], `${status}: срок не прошёл`);
+  }
+  for (const status of ['to_decide', 'applied', 'reply', 'screen', 'offer'] as const) assert.deepEqual(again(status, 400), ['copy', 'copy', 1], status);
+});
+
+test('у вакансии нет текста — она не «копия» другой вакансии без текста', () => {
+  const db = freshDb();
+  assert.equal(ingest(db, 'demo', vacancy('1', '', 'Acme')), 'new');
+  assert.equal(ingest(db, 'demo', { ...vacancy('2', '', 'Lumen Pay'), title: 'Повар' }), 'new');
+  assert.equal(repo.listDuplicates(db).length, 0);
+});
+
+test('ошибка одного источника не мешает другим', async () => {
   const db = freshDb();
   const results = await runCheck(db, [
     { id: 'ok', name: 'ok', fetch: async () => [vacancy('1', LONG)] },
@@ -99,7 +126,7 @@ test('NFR-08: ошибка одного источника не мешает д�
   );
 });
 
-test('05 DS-06: не сохранилась — не виденная: у источника ошибка, следующая проверка берёт её снова', async () => {
+test('не сохранилась — не виденная: у источника ошибка, следующая проверка берёт её снова', async () => {
   const db = freshDb();
   const offered = [vacancy('1', LONG), vacancy('2', 'Совсем другая вакансия про Kafka и микросервисы.'), { ...vacancy('3', LONG), publishedAt: '2020-01-01T00:00:00.000Z' }];
   const source: SourceModule = { id: 'demo', name: 'demo', fetch: async (context) => offered.filter((v) => !context.isKnown(v.externalId) && !context.isSeen(v.externalId)) };
@@ -132,7 +159,7 @@ test('раскладка по вердикту: «Подходит» и «Под
   assert.deepEqual(repo.counts(db), { inbox: 2, unseen: 2, applications: 0, rejected: 2, rejectedUnseen: 2, duplicates: 0 });
 });
 
-test('08 BR-06: отсеянные проверяются просмотром — «✓», отмена, «Отсеяно вами» не считается; переход — все непросмотренные', async () => {
+test('отсеянные проверяются просмотром — «✓», отмена, «Отсеяно вами» не считается; переход — все непросмотренные', async () => {
   const db = freshDb();
   for (const [i, text] of ['a', 'b', 'c'].entries()) ingest(db, 'demo', vacancy(String(i), `${text} ${LONG}`, `Co${i}`));
   const worker = makeWorker(
@@ -165,7 +192,7 @@ test('08 BR-06: отсеянные проверяются просмотром �
   assert.equal(repo.counts(db).rejectedUnseen, 2);
 });
 
-test('ST-04: роль, грейды, страны, языки или особые правила изменились после разбора — вердикт помечен, кто бы его ни вынес; остальные правки не помечают', async () => {
+test('роль, грейды, страны, языки или особые правила изменились после разбора — вердикт помечен, кто бы его ни вынес; остальные правки не помечают', async () => {
   const db = freshDb();
   const grade = (fits: boolean, condition = '') => ({ fits, condition });
   const grades = { intern: grade(false), junior: grade(false), middle: grade(true), senior: grade(true), lead: grade(false) };
@@ -221,7 +248,7 @@ test('ST-04: роль, грейды, страны, языки или особы�
   assert.deepEqual(stale(), new Set(['']), 'разобранные до обновления не помечаются');
 });
 
-test('S-10: после 3 ошибок — во «Входящие» без вердикта с пометкой', async () => {
+test('после 3 ошибок — во «Входящие» без вердикта с пометкой', async () => {
   const db = freshDb();
   ingest(db, 'demo', vacancy('1', LONG));
   const analyzer = scripted([
@@ -236,7 +263,7 @@ test('S-10: после 3 ошибок — во «Входящие» без ве�
   assert.equal(row.analysisError, 'e3');
 });
 
-test('LM-01…LM-03: лимит ставит паузу без траты попытки; после сброса без дообработки — ждём «Проверить»', async () => {
+test('лимит ставит паузу без траты попытки; после сброса без дообработки — ждём «Проверить»', async () => {
   const db = freshDb();
   ingest(db, 'demo', vacancy('1', LONG));
   repo.updateSettings(db, { autoContinue: false });
@@ -256,7 +283,7 @@ test('LM-01…LM-03: лимит ставит паузу без траты поп
   assert.equal(repo.counts(db).inbox, 1);
 });
 
-test('LM-04: потолок N за окно', async () => {
+test('потолок N за окно', async () => {
   const db = freshDb();
   for (let i = 0; i < 3; i++) ingest(db, 'demo', vacancy(String(i), `${i} ${LONG}`, `Co${i}`));
   repo.updateSettings(db, { perWindowCap: 2 });
@@ -275,7 +302,7 @@ function queueOf(count: number, cap: number | null) {
   return db;
 }
 
-test('LM-04: потолок держит и при ошибках — считаются обращения к модели, а не удачные анализы', async () => {
+test('потолок держит и при ошибках — считаются обращения к модели, а не удачные анализы', async () => {
   const db = queueOf(6, 1);
   const analyzer = scripted(many(50, failed));
   const worker = makeWorker(db, analyzer);
@@ -291,7 +318,7 @@ test('LM-04: потолок держит и при ошибках — счита
   assert.equal(repo.getWorkerState(db).pause?.reason, 'cap');
 });
 
-test('LM-04: несколько анализов сразу потолок не перешагивают', async () => {
+test('несколько анализов сразу потолок не перешагивают', async () => {
   const db = queueOf(8, 3);
   repo.updateSettings(db, { concurrency: 5 });
   const analyzer = scripted(many(50, failed));
@@ -299,7 +326,7 @@ test('LM-04: несколько анализов сразу потолок не 
   assert.equal(analyzer.calls, 3);
 });
 
-test('LM-04: вакансия на отсеве уже держит место, законченный анализ его освобождает', async () => {
+test('вакансия на отсеве уже держит место, законченный анализ его освобождает', async () => {
   const db = queueOf(8, 4);
   repo.updateSettings(db, { concurrency: 2 });
   const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
@@ -339,7 +366,7 @@ test('LM-04: вакансия на отсеве уже держит место, 
   assert.equal(analyzed, 3, 'пока идёт отсев, лишние вакансии не берутся');
 });
 
-test('LM-04: закрытое посреди анализа приложение не забывает отправленное', async () => {
+test('закрытое посреди анализа приложение не забывает отправленное', async () => {
   const db = queueOf(3, 2);
   const worker = makeWorker(db, { name: 'silent', analyze: () => new Promise(() => undefined) });
   worker.step();
@@ -347,7 +374,7 @@ test('LM-04: закрытое посреди анализа приложение
   assert.equal(repo.getWorkerState(db).windowCount, 1);
 });
 
-test('LM-04: не считается то, на что лимит не потрачен', async () => {
+test('не считается то, на что лимит не потрачен', async () => {
   for (const [what, outcome] of [
     ['ошибка до обращения к модели', failed({ unspent: true })],
     ['лимит исчерпан', { kind: 'limit', resetAt: null, message: 'limit' }],
@@ -369,7 +396,7 @@ test('LM-04: не считается то, на что лимит не потр�
   assert.deepEqual([analyzer.calls, repo.countJobs(db).pending], [1, 0], 'отсев дешёвой моделью потолок не тратит');
 });
 
-test('NFR-06: зависшее задание после перезапуска возвращается в очередь', () => {
+test('зависшее задание после перезапуска возвращается в очередь', () => {
   const db = freshDb();
   ingest(db, 'demo', vacancy('1', LONG));
   repo.claimJobs(db, 1);
@@ -378,7 +405,7 @@ test('NFR-06: зависшее задание после перезапуска 
   assert.deepEqual(repo.countJobs(db), { pending: 1, running: 0 });
 });
 
-test('ADR 0004, 06 MR-08: разбор ответа Claude, проверка цитат и лимита', () => {
+test('разбор ответа Claude, проверка цитат и лимита', () => {
   const input = { title: 'Аналитик', company: null, description: 'Kafka обязательна.  Удалённо.\nОпыт в страховании.' };
   const requirement = (quote: string, mandatory: boolean, assessment: string) => ({
     quote,
@@ -392,7 +419,7 @@ test('ADR 0004, 06 MR-08: разбор ответа Claude, проверка ц�
     JSON.stringify({
       is_error: false,
       structured_output: {
-        verdict: 'ok', // вердикт из ответа не читается: его считает приложение (06 MR-01)
+        verdict: 'ok', // вердикт из ответа не читается: его считает приложение
         summary: 'Оговорка: страхование',
         vacancy: { publisher: 'agency', agency_client: 'Банк', contact: '@hr' },
         requirements: [
@@ -412,9 +439,9 @@ test('ADR 0004, 06 MR-08: разбор ответа Claude, проверка ц�
   if (ok.kind === 'ok') {
     // Двойной пробел и перенос строки в тексте не мешают найти цитату.
     assert.deepEqual(ok.reasons.map((r) => r.quoteFound), [true, true, false]);
-    // Обязательное «близко» — оговорка, желательное «далеко» — тоже оговорка (06, раздел 2).
+    // Обязательное «близко» — оговорка, желательное «далеко» — тоже оговорка.
     assert.deepEqual(ok.reasons.map((r) => r.level), ['covered', 'caveat', 'caveat']);
-    // 06 MR-01: вердикт — по худшему уровню причин, а не из ответа модели.
+    // Вердикт — по худшему уровню причин, а не из ответа модели.
     assert.equal(ok.verdict, 'caveats');
     assert.equal(ok.details?.summary, 'Оговорка: страхование');
     assert.deepEqual([ok.details?.facts?.publisher, ok.details?.facts?.agencyClient, ok.details?.facts?.contact], ['agency', 'Банк', '@hr']);
@@ -428,7 +455,7 @@ test('ADR 0004, 06 MR-08: разбор ответа Claude, проверка ц�
   const broken = parseCliOutput(JSON.stringify({ is_error: false, structured_output: { verdict: 'ok' } }), input, 'opus');
   assert.equal(broken.kind, 'error');
 
-  // 06 MR-01, MR-02: всё покрыто — «Подходит»; обязательное «далеко», другая профессия или отказ по условию — «Не подходит».
+  // Всё покрыто — «Подходит»; обязательное «далеко», другая профессия или отказ по условию — «Не подходит».
   const verdictFor = (...requirements: ReturnType<typeof requirement>[]) => {
     const out = parseCliOutput(
       JSON.stringify({ is_error: false, structured_output: { summary: '', vacancy: {}, requirements, map_proposals: [] } }),
@@ -438,13 +465,15 @@ test('ADR 0004, 06 MR-08: разбор ответа Claude, проверка ц�
     return out.kind === 'ok' ? [out.verdict, ...out.reasons.map((r) => `${r.level}:${refusalKind(r) ?? '-'}`)] : out.kind;
   };
   assert.deepEqual(verdictFor(requirement('Kafka обязательна.', true, 'covered')), ['ok', 'covered:-']);
-  assert.deepEqual(verdictFor(), ['ok'], 'нет данных — не отказ (MR-04)');
+  assert.deepEqual(verdictFor(), ['ok'], 'нет данных — не отказ');
   assert.deepEqual(verdictFor(requirement('Kafka обязательна.', true, 'far'), requirement('Удалённо', true, 'near')), ['no', 'refusal:experience', 'caveat:-']);
   assert.deepEqual(verdictFor(requirement('Опыт в страховании', true, 'other_profession')), ['no', 'refusal:other_profession']);
+  assert.deepEqual(verdictFor(requirement('Опыт в страховании', false, 'other_profession')), ['no', 'refusal:other_profession'], 'не та профессия — отказ, даже если модель сочла строку желательной');
   assert.deepEqual(verdictFor(requirement('Удалённо', true, 'condition')), ['no', 'refusal:condition']);
+  assert.deepEqual(verdictFor(requirement('Удалённо', false, 'condition')), ['no', 'refusal:condition'], 'отказ по условию — отказ, даже если модель сочла строку желательной');
   assert.equal(verdictFor(requirement('Удалённо', true, 'stop')), 'error', 'оценки вне списка — не по схеме');
 
-  // 06 MR-14: отказ по условию без цитаты из текста не засчитывается — причина остаётся оговоркой с пометкой.
+  // Отказ по условию без цитаты из текста не засчитывается — причина остаётся оговоркой с пометкой.
   assert.deepEqual(verdictFor(requirement('нет такой фразы', true, 'condition')), ['caveats', 'caveat:-']);
   assert.deepEqual(verdictFor(requirement('нет такой фразы', true, 'condition'), requirement('Kafka обязательна.', true, 'covered')), ['caveats', 'caveat:-', 'covered:-']);
   // У отказа по опыту и другой профессии отсутствие цитаты уровень не меняет: это оценка, а не факт из текста.
@@ -469,7 +498,7 @@ test('ADR 0004, 06 MR-08: разбор ответа Claude, проверка ц�
   assert.equal(reset?.getMinutes(), 45);
 });
 
-test('LM-02: недельный лимит — время сброса с днём недели; непонятный день — время неизвестно', () => {
+test('недельный лимит — время сброса с днём недели; непонятный день — время неизвестно', () => {
   const tuesday = new Date(2026, 11, 29, 10, 0);
   const at = (text: string) => parseResetTime(`You've hit your weekly limit · ${text}`, tuesday)?.getTime();
   assert.equal(at('resets Mon 12:00am'), new Date(2027, 0, 4).getTime());
@@ -481,7 +510,7 @@ test('LM-02: недельный лимит — время сброса с днё
   for (const text of ['resets Xyz 9am', 'resets soon', 'resets Mon 25:00']) assert.equal(at(text), undefined, text);
 });
 
-test('миграция 17: четыре вердикта → три; уровни причин и оценка «стоп» — в новых словах (06 раздел 2)', () => {
+test('миграция 17: четыре вердикта → три; уровни причин и оценка «стоп» — в новых словах', () => {
   const db = openDb(':memory:');
   migrate(db, 16);
   for (const [i, text] of ['a', 'b', 'c', 'd'].entries()) ingest(db, 'demo', vacancy(String(i), `${text} ${LONG}`, `Co${i}`));
@@ -508,7 +537,7 @@ test('миграция 17: четыре вердикта → три; уровн�
   assert.equal(migrated[2].quote, 'level: stop', 'текст цитаты миграция не трогает');
 });
 
-test('карта близости: разбор файла карты, импорт и текст для промпта; домен не бывает «далеко» (06 MR-11)', () => {
+test('карта близости: разбор файла карты, импорт и текст для промпта; домен не бывает «далеко»', () => {
   const db = freshDb();
   const markdown = [
     '# Карта близости',
@@ -539,12 +568,29 @@ test('карта близости: разбор файла карты, импо�
   assert.equal(entries[4].evidence, null);
   const text = renderProximityMap(entries);
   assert.match(text, /### Интеграции и API\n- Kafka \[инструмент\] — есть: Shopline и Brightsoft/);
-  // Для анализа — с номерами: агент ссылается на запись номером (ADR 0004, 2026-10-28).
+  // Для анализа — с номерами: агент ссылается на запись номером.
   assert.match(renderProximityMap(entries, true), /^- \[1\] /m);
 
   // Повторный импорт заменяет записи соискателя, а не дублирует.
   assert.equal(importProximityMap(db, markdown), 5);
   assert.equal(listProximityMap(db).length, 5);
+});
+
+test('вердикт «мог устареть» — только когда карта, роль или условия и правда изменились после разбора', async () => {
+  const db = freshDb();
+  const entry = (level: 'have' | 'far') => upsertMapEntry(db, { subject: 'SQL', kind: 'tool', level, evidence: 'год', aliases: 'PostgreSQL', source: 'seeker', section: 'Инструменты' });
+  entry('have');
+  ingest(db, 'demo', vacancy('1', LONG));
+  const answer = { is_error: false, structured_output: { summary: '', vacancy: {}, requirements: [{ quote: 'SQL', mandatory: true, assessment: 'covered', map_entry: 1, rationale: '', needs_caveat: false }], map_proposals: [] } };
+  await launches(async (sandboxDir) => drain(makeWorker(db, createClaudeAnalyzer({ db, sandboxDir, rulesPath: join(import.meta.dirname, '..', 'rules', 'vacancy.md') })), 1), answer);
+  const [{ id, verdict }] = repo.listVacancies(db, 'to_decide');
+  const stale = () => applications.getCard(db, id).stale;
+  assert.deepEqual([verdict, stale()], ['ok', []], 'ничего не меняли — пометки нет');
+  entry('far');
+  assert.deepEqual(stale(), ['map']);
+  entry('have');
+  repo.updateSettings(db, { conditions: { ...DEFAULT_CONDITIONS, languages: ['ru'] } });
+  assert.deepEqual(stale(), ['terms']);
 });
 
 test('карта демо-профиля импортируется целиком', () => {
@@ -556,20 +602,20 @@ test('карта демо-профиля импортируется целико
   assert.equal(importProximityMap(db, markdown), rows.length);
 });
 
-test('ADR 0004, пересмотр: в промпт уходит только памятка из 06, а не документ целиком', () => {
+test('пересмотр: в промпт уходит только памятка из 06, а не документ целиком', () => {
   const rules = readFileSync(new URL('../rules/vacancy.md', import.meta.url), 'utf8');
   const memo = extractMemo(rules);
   assert.ok(memo, 'памятка найдена между маркерами');
   assert.match(memo, /^Оцени, подходит ли вакансия соискателю/);
   assert.ok(memo.length < rules.length, 'в промпт уходит блок памятки, а не файл целиком');
-  assert.doesNotMatch(memo, /TR-01|SR-0|LR-0/, 'правил фильтров в памятке нет');
+  assert.doesNotMatch(memo, /\b[A-Z]{2}-\d\d/, 'номеров правил в памятке нет');
   assert.equal(extractMemo('без маркеров'), null);
   const prompt = buildSystemPrompt(memo, '- Kafka [инструмент] — есть', null);
   assert.match(prompt, /<memo>[\s\S]*<\/memo>/);
   assert.doesNotMatch(prompt, /<rules>|<resume>/);
 });
 
-test('П-5: расход из ответа CLI; вызов без MCP-серверов и навыков пользователя', () => {
+test('расход из ответа CLI; вызов без MCP-серверов и навыков пользователя', () => {
   const usage = parseUsage(
     JSON.stringify({
       usage: { input_tokens: 2, cache_creation_input_tokens: 835, cache_read_input_tokens: 2441, output_tokens: 4 },
@@ -583,11 +629,11 @@ test('П-5: расход из ответа CLI; вызов без MCP-серве
   assert.ok(args.includes('--strict-mcp-config') && args.includes('--disable-slash-commands'));
 });
 
-test('сообщение: глубина по бюджету символов (16)', () => {
+test('сообщение: глубина по бюджету символов', () => {
   assert.deepEqual([300, 400, 401, 1000, 1200, 1500, null].map(depthFor), ['short', 'short', 'medium', 'medium', 'medium', 'long', 'long']);
 });
 
-test('07 П-5: первый разбор после перерыва идёт один — остальные берут общую часть промпта из кеша', async () => {
+test('первый разбор после перерыва идёт один — остальные берут общую часть промпта из кеша', async () => {
   const db = queueOf(5, null);
   repo.updateSettings(db, { concurrency: 4 });
   const waiting: (() => void)[] = [];

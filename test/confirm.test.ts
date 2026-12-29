@@ -45,7 +45,7 @@ const shownOf = (c: Conversation, ids: number[]) => c.messages.flatMap((m) => m.
 const evidence = (db: Db, subject: string) => findMapEntry(db, subject)?.evidence ?? null;
 const refused = (pattern: RegExp) => (error: unknown) => error instanceof ActionError && pattern.test(error.message);
 
-test('ADR 0012, «Да» — без модели: кнопка записывает показанное предложение сразу, даже когда лимит исчерпан', async () => {
+test('«Да» — без модели: кнопка записывает показанное предложение сразу, даже когда лимит исчерпан', async () => {
   const { db, say, yes, calls } = setup([propose(skill('Kafka', '2 года'))]);
   const proposed = await say('Есть Kafka');
   assert.deepEqual(proposed.awaiting, [1]);
@@ -62,7 +62,7 @@ test('ADR 0012, «Да» — без модели: кнопка записыва�
   assert.equal(agent.listEdits(db).length, 1, 'второй раз не записывается');
 });
 
-test('ADR 0012, «Да» — без модели: модель защищённую правку не записывает ни одной операцией', async () => {
+test('«Да» — без модели: модель защищённую правку не записывает ни одной операцией', async () => {
   for (const op of ['apply', 'DO', 'Apply', '', 'do']) {
     const { db, say } = setup([propose(skill('Kafka', '2 года')), { reply: 'Готово.', actions: [action(op, 'map_set', skill('Kafka', 'подменено'), 1)] }]);
     await say('Есть Kafka');
@@ -72,14 +72,14 @@ test('ADR 0012, «Да» — без модели: модель защищённ�
   }
 });
 
-test('ADR 0012, «Да» — без модели: незнакомая операция не записывает и то, что можно без «Да»', async () => {
+test('«Да» — без модели: незнакомая операция не записывает и то, что можно без «Да»', async () => {
   const { db, say } = setup([{ reply: 'Готово.', actions: [action('DO', 'settings', { patch: { concurrency: 4 } })] }]);
   const before = repo.getSettings(db).concurrency;
   assert.match(lastOf(await say('четыре потока')).errors[0] ?? '', /неизвестная операция/);
   assert.equal(repo.getSettings(db).concurrency, before);
 });
 
-test('ADR 0012, «Да» — без модели: с тех пор изменилось — ничего не записано, предложение показано заново', async () => {
+test('«Да» — без модели: с тех пор изменилось — ничего не записано, предложение показано заново', async () => {
   const { db, say, yes } = setup([propose(skill('Kafka', '2 года'), skill('Camunda', 'год'))]);
   const proposed = await say('Есть Kafka и Camunda');
   upsertMapEntry(db, { subject: 'Kafka', kind: 'skill', level: 'far', evidence: null, aliases: null, source: 'seeker', section: 'Навыки' });
@@ -93,7 +93,7 @@ test('ADR 0012, «Да» — без модели: с тех пор измени�
   assert.equal(evidence(db, 'Kafka'), '2 года');
 });
 
-test('ADR 0012, «Да» — без модели: подтверждается текст с экрана — другой текст под тем же номером не принимается', async () => {
+test('«Да» — без модели: подтверждается текст с экрана — другой текст под тем же номером не принимается', async () => {
   const { db, deps, say } = setup([propose(skill('Kafka', '2 года')), propose(skill('Camunda', 'год'))]);
   const old = shownOf(await say('Есть Kafka'), [1]);
   agent.clearConversation(db, null);
@@ -103,7 +103,7 @@ test('ADR 0012, «Да» — без модели: подтверждается �
   assert.equal(listProximityMap(db).length, 0);
 });
 
-test('ADR 0012, «Да» — без модели: «да, только полтора года» — предложение заново, прежнее закрыто, остальные ждут', async () => {
+test('«Да» — без модели: «да, только полтора года» — предложение заново, прежнее закрыто, остальные ждут', async () => {
   const { db, say, yes } = setup([
     propose(skill('Kafka', '2 года'), skill('Camunda', 'год')),
     { reply: 'Поправил, проверьте.', actions: [action('propose', 'map_set', skill('Kafka', 'полтора года'), 1)] },
@@ -117,7 +117,7 @@ test('ADR 0012, «Да» — без модели: «да, только полт�
   assert.deepEqual([evidence(db, 'Kafka'), evidence(db, 'Camunda')], ['полтора года', 'год']);
 });
 
-test('ADR 0012, «Да» — без модели: несколько предложений подтверждаются по одному; новый набор закрывает прежний', async () => {
+test('«Да» — без модели: несколько предложений подтверждаются по одному; новый набор закрывает прежний', async () => {
   const { db, say, yes } = setup([propose(skill('Kafka', '2 года'), skill('Camunda', 'год')), propose(skill('BPMN', '6 лет'))]);
   const proposed = await say('Есть Kafka и Camunda');
   const one = await yes(proposed, [2]);
@@ -128,7 +128,7 @@ test('ADR 0012, «Да» — без модели: несколько предл�
   assert.equal(evidence(db, 'BPMN'), null, 'одно из предложений закрыто — не записано ничего');
 });
 
-test('ADR 0012, «Да» — без модели: «второе убери, остальное да» — снятое не записывается, «да» относится ко всем ждущим', async () => {
+test('«Да» — без модели: «второе убери, остальное да» — снятое не записывается, «да» относится ко всем ждущим', async () => {
   const { db, say } = setup([
     propose(skill('Kafka', '2 года'), skill('Camunda', 'год'), skill('BPMN', '6 лет')),
     { reply: 'Camunda убрал, BPMN поправил.', actions: [action('withdraw', 'map_set', {}, 2), action('propose', 'map_set', skill('BPMN', '7 лет'), 3), action('withdraw', 'map_set', {}, 9)] },
@@ -141,7 +141,7 @@ test('ADR 0012, «Да» — без модели: «второе убери, о�
   assert.deepEqual([evidence(db, 'Kafka'), evidence(db, 'Camunda'), evidence(db, 'BPMN')], ['2 года', null, '7 лет']);
 });
 
-test('ADR 0012, «Да» — без модели: согласие словами — только короткое и только на последний ответ', async () => {
+test('«Да» — без модели: согласие словами — только короткое и только на последний ответ', async () => {
   for (const text of ['да', 'Да.', ' ДА! ', 'да, давай', 'ок', 'Окей', 'согласна', 'давай, применяй', 'да, спасибо']) assert.equal(isYes(text), true, text);
   for (const text of ['нет', 'да нет', 'да, только полтора года', 'да, первое', 'не надо', 'спасибо', 'верно?', 'да?', '', '1', 'да 2']) assert.equal(isYes(text), false, text);
 
@@ -155,8 +155,8 @@ test('ADR 0012, «Да» — без модели: согласие словам�
   assert.deepEqual([calls(), evidence(db, 'Kafka')], [4, '2 года']);
 });
 
-test('ADR 0012, «Да» — без модели: два щелчка подряд — одна запись', async () => {
-  const { db, deps, say, yes } = setup([{ reply: 'Предлагаю.', actions: [action('propose', 'filters_set', { filters: [{ source: 'linkedin', role: 'Baker', keywords: 'baker', place: '', remote: true }] })] }]);
+test('«Да» — без модели: два щелчка подряд — одна запись', async () => {
+  const { db, deps, say, yes } = setup([{ reply: 'Предлагаю.', actions: [action('propose', 'filters_set', { filters: [{ source: 'linkedin', role: 'Baker', keywords: 'baker', place: 'ЕС', remote: true }] })] }]);
   repo.updateSettings(db, { role: repo.readRole({ name: 'Baker', roles: [{ name: 'Baker', aliases: [], grades: { middle: true } }] }) });
   let release = (): void => undefined;
   const waiting = new Promise<void>((resolve) => (release = resolve));

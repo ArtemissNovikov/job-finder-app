@@ -1,4 +1,4 @@
-// Действие касается той вакансии, что на экране, и его неудача видна (UX-26). Сервер у файла свой, на все его тесты один.
+// Действие касается той вакансии, что на экране, и его неудача видна. Сервер у файла свой, на все его тесты один.
 import { expect, test } from '@playwright/test';
 import type { AppState, VacancyCard, VacancyRow } from '../src/shared/types.ts';
 import { ALPHA, BETA, EPSILON, action, card, chatField, failing, goTo, held, idOf, open, recorded, toast, withLetter } from './page.ts';
@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
-test('UX-26: набранное и ответ агента остаются у своей вакансии', async ({ page }) => {
+test('набранное и ответ агента остаются у своей вакансии', async ({ page }) => {
   await open(page, ALPHA);
   await action(page, 'Агент').click();
   await chatField(page).fill('Вопрос про Альфу');
@@ -29,7 +29,7 @@ test('UX-26: набранное и ответ агента остаются у �
   await expect(page.locator('.chat .msg.agent')).toContainText('Тестовый ответ агента.');
 });
 
-test('UX-26: ушли и вернулись, пока агент думает, — его ответ появляется сам', async ({ page }) => {
+test('ушли и вернулись, пока агент думает, — его ответ появляется сам', async ({ page }) => {
   await open(page, ALPHA);
   await action(page, 'Агент').click();
   const answers = page.locator('.chat .msg.agent');
@@ -47,7 +47,7 @@ test('UX-26: ушли и вернулись, пока агент думает, �
   await expect(page.locator('.chat-wait')).toHaveCount(0);
 });
 
-test('UX-26: подсказка из карточки остаётся у своей вакансии', async ({ page }) => {
+test('подсказка из карточки остаётся у своей вакансии', async ({ page }) => {
   await page.route('**/api/vacancies/*', async (route) => {
     const response = await route.fetch();
     const body: VacancyCard = await response.json();
@@ -60,7 +60,7 @@ test('UX-26: подсказка из карточки остаётся у сво
   await expect(chatField(page)).toHaveValue('');
 });
 
-test('UX-26: подсказка чата не стирает набранное и не переходит к другой вакансии', async ({ page }) => {
+test('подсказка чата не стирает набранное и не переходит к другой вакансии', async ({ page }) => {
   await open(page, ALPHA);
   await action(page, 'Агент').click();
   await page.locator('.chat-hints').getByRole('button', { name: 'Добавить опыт' }).click();
@@ -74,7 +74,7 @@ test('UX-26: подсказка чата не стирает набранное 
   await expect(chatField(page)).toHaveValue('Своё\nДобавить опыт: ');
 });
 
-test('UX-26: двойной щелчок по «Пропустить» пропускает одну вакансию; поздний ответ не уводит с открытой карточки', async ({ page }) => {
+test('двойной щелчок по «Пропустить» пропускает одну вакансию; поздний ответ не уводит с открытой карточки', async ({ page }) => {
   await page.clock.install();
   await page.reload();
   await page.clock.pauseAt(Date.now() + 60_000);
@@ -103,7 +103,7 @@ test('UX-26: двойной щелчок по «Пропустить» проп�
   await written.undo();
 });
 
-test('UX-26: двойной щелчок добавляет контакт один раз — свой и найденный', async ({ page }) => {
+test('двойной щелчок добавляет контакт один раз — свой и найденный', async ({ page }) => {
   const id = await idOf(page, BETA);
   const written = recorded(page);
   written.note(await page.request.post(`/api/vacancies/${id}/apply`, { data: { contacts: [] } }));
@@ -124,7 +124,7 @@ test('UX-26: двойной щелчок добавляет контакт од�
   await written.undo();
 });
 
-test('UX-26: отказ сервера виден — «проверка уже идёт»', async ({ page }) => {
+test('отказ сервера виден — «проверка уже идёт»', async ({ page }) => {
   await page.route('**/api/state', async (route) => {
     const response = await route.fetch();
     const state: AppState = await response.json();
@@ -136,7 +136,7 @@ test('UX-26: отказ сервера виден — «проверка уже 
   await expect(toast(page)).toContainText('проверка уже идёт');
 });
 
-test('UX-26: неудача предела расхода видна; источники, включённые подряд, включены оба', async ({ page }) => {
+test('неудача предела расхода видна; источники, включённые подряд, включены оба', async ({ page }) => {
   await page.route('**/api/settings', failing('PUT'));
   await page.getByLabel('не больше').fill('5');
   await page.getByLabel('не больше').blur();
@@ -157,7 +157,7 @@ test('UX-26: неудача предела расхода видна; источ
   await page.request.put('/api/settings', { data: { enabledSources: [], perWindowCap: null } });
 });
 
-test('UX-26: действие не удалось, когда человек уже на другой вакансии, — сказано, какое и с какой', async ({ page }) => {
+test('действие не удалось, когда человек уже на другой вакансии, — сказано, какое и с какой', async ({ page }) => {
   const skip = await held(page, '**/skip', 'POST', failing('POST'));
   await open(page, ALPHA);
   await action(page, 'Пропустить').click();
@@ -174,7 +174,7 @@ test('UX-26: действие не удалось, когда человек у�
   await expect(toast(page)).toContainText(`Отклик не отмечен: «${BETA}» — диск занят`);
 });
 
-test('UX-26: к другой вакансии под чатом — фокус не прыгает в поле: Enter чужого не отправит', async ({ page }) => {
+test('к другой вакансии под чатом — фокус не прыгает в поле: Enter чужого не отправит', async ({ page }) => {
   await open(page, ALPHA);
   await action(page, 'Агент').click();
   await expect(chatField(page)).toBeFocused();
@@ -183,7 +183,7 @@ test('UX-26: к другой вакансии под чатом — фокус �
   await expect(chatField(page)).not.toBeFocused();
 });
 
-test('UX-26: двойной щелчок по «Отменить» отменяет одно действие; источник, включённый в другом месте, остаётся', async ({ page }) => {
+test('двойной щелчок по «Отменить» отменяет одно действие; источник, включённый в другом месте, остаётся', async ({ page }) => {
   await open(page, ALPHA);
   await action(page, 'Пропустить').click();
   let undone = 0;
@@ -204,7 +204,7 @@ test('UX-26: двойной щелчок по «Отменить» отменя�
   await page.request.put('/api/settings', { data: { enabledSources: [] } });
 });
 
-test('UX-26: неудача действия остаётся на экране, пока человек не сделает следующее', async ({ page }) => {
+test('неудача действия остаётся на экране, пока человек не сделает следующее', async ({ page }) => {
   await open(page, ALPHA);
   const error = card(page).locator('.card-head .warn-text');
   let cut = true;
@@ -226,7 +226,7 @@ test('UX-26: неудача действия остаётся на экране,
   await expect(error).toContainText('диск занят');
 });
 
-test('ST-02: после отклика сделали другое — «Отменить» в окошке ничего не стирает и говорит почему', async ({ page }) => {
+test('после отклика сделали другое — «Отменить» в окошке ничего не стирает и говорит почему', async ({ page }) => {
   const id = await idOf(page, ALPHA);
   const now = async (): Promise<VacancyCard> => (await page.request.get(`/api/vacancies/${id}`)).json();
   await open(page, ALPHA);
@@ -243,7 +243,7 @@ test('ST-02: после отклика сделали другое — «Отм�
   await page.request.post(`/api/vacancies/${id}/undo`, { data: { event: wrote.event - 1 } });
 });
 
-test('UX-26: «Отменить» ответило поздно — открытая карточка и чужое сообщение на месте', async ({ page }) => {
+test('«Отменить» ответило поздно — открытая карточка и чужое сообщение на месте', async ({ page }) => {
   await open(page, EPSILON);
   await action(page, 'Пропустить').click();
   await expect(toast(page)).toContainText(EPSILON);
@@ -264,9 +264,9 @@ test('UX-26: «Отменить» ответило поздно — открыт
   await expect(card(page).locator('h2')).toContainText(BETA);
 });
 
-test('UX-26: сборка резюме и реплика агенту не удались, когда человек ушёл, — сказано один раз и с какой вакансии', async ({ page }) => {
+test('сборка резюме и реплика агенту не удались, когда человек ушёл, — сказано один раз и с какой вакансии', async ({ page }) => {
   const id = await idOf(page, ALPHA);
-  const view = { status: 'none', missing: [], lang: 'ru', header: null, style: {}, summaryMaxChars: 600, error: null, history: { index: 0, total: 0, canUndo: false, canRedo: false }, draft: null };
+  const view = { status: 'none', missing: [], lang: 'ru', header: null, style: {}, summaryMaxChars: 600, summaryFacts: { years: null, numbers: [] }, error: null, history: { index: 0, total: 0, canUndo: false, canRedo: false }, draft: null };
   await page.route(`**/api/vacancies/${id}/resume`, (route) => (route.request().method() === 'GET' ? route.fulfill({ json: view }) : route.fallback()));
   const failed = await held(page, `**/api/vacancies/${id}/resume`, 'POST', (route) => route.fulfill({ status: 500, json: { error: 'диск занят' } }));
   await open(page, ALPHA);

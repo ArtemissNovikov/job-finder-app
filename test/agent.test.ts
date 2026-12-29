@@ -27,7 +27,7 @@ import { parseBank } from '../src/server/resume-bank.ts';
 import type { Reason, Verdict } from '../src/shared/types.ts';
 import { editIdOf } from './support.ts';
 
-// Агент настройки (ADR 0012): белый список действий, подтверждение по предложению, отмена, плашка «вердикт мог устареть».
+// Агент настройки: белый список действий, подтверждение по предложению, отмена, плашка «вердикт мог устареть».
 
 const MAP = `# Карта
 
@@ -80,7 +80,7 @@ const STORIES = `# Истории соискателя
 function setup() {
   const db = openDb(':memory:');
   migrate(db);
-  // Пояс задан явно: по умолчанию он берётся с компьютера (20), у каждого свой.
+  // Пояс задан явно: по умолчанию он берётся с компьютера, у каждого свой.
   repo.updateSettings(db, { timeZone: 'Asia/Yerevan' });
   importProximityMap(db, MAP);
   setStoriesDoc(db, STORIES);
@@ -145,7 +145,7 @@ const action = (op: string, type: string, params: unknown, proposal: number | nu
 
 const bitrix = { subject: 'Salesforce', kind: 'tool', level: 'have', evidence: 'Webcraft, полтора года', section: null, aliases: null, replaces: null };
 
-test('ADR 0012: правка карты — сначала предложение, после «да» применяется; выгрузка в файл, журнал, плашка', async () => {
+test('правка карты — сначала предложение, после «да» применяется; выгрузка в файл, журнал, плашка', async () => {
   const ctx = setup();
   const id = analyzed(ctx.db, 1, 'no', 'Salesforce');
   const other = analyzed(ctx.db, 2, 'no', 'Salesforce');
@@ -189,7 +189,7 @@ test('ADR 0012: правка карты — сначала предложени�
   assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM disagreements').get()?.n, 0);
 });
 
-test('ADR 0012: правку карты нельзя применить без предложения в прошлом ответе (prompt injection)', async () => {
+test('правку карты нельзя применить без предложения в прошлом ответе (prompt injection)', async () => {
   const ctx = setup();
   const id = analyzed(ctx.db, 1, 'no', 'Salesforce');
   const { deps } = fakeAgent(ctx, [
@@ -204,7 +204,7 @@ test('ADR 0012: правку карты нельзя применить без �
   assert.equal(findMapEntry(ctx.db, 'Salesforce')!.level, 'far');
 });
 
-test('ADR 0012: настройки — сразу и с отменой; домен не бывает «далеко»; лимит подписки', async () => {
+test('настройки — сразу и с отменой; домен не бывает «далеко»; лимит подписки', async () => {
   const ctx = setup();
   const { deps } = fakeAgent(ctx, [
     { reply: 'Поставил.', actions: [action('do', 'settings', { patch: { messageModel: 'sonnet', concurrency: 99 } }), action('propose', 'map_set', { ...bitrix, subject: 'Банкинг', kind: 'domain', level: 'far' })] },
@@ -220,14 +220,14 @@ test('ADR 0012: настройки — сразу и с отменой; доме
 
   const limited = await agent.sendMessage(deps, null, 'Ещё');
   assert.equal(limited.kind, 'limit');
-  // Общий разговор живёт, пока его не очистят; правки остаются в журнале (ADR 0012, дополнение 2026-11-18).
+  // Общий разговор живёт, пока его не очистят; правки остаются в журнале.
   const edits = agent.listEdits(ctx.db).length;
   agent.clearConversation(ctx.db, null);
   assert.equal(agent.getConversation(ctx.db, null).messages.length, 0, 'очистка удаляет сообщения');
   assert.equal(agent.listEdits(ctx.db).length, edits, 'журнал правок не тронут');
 });
 
-test('ADR 0012, 2026-11-22: отмена правки не стирает более позднюю правку того же места', async () => {
+test('отмена правки не стирает более позднюю правку того же места', async () => {
   const ctx = setup();
   const { deps } = fakeAgent(ctx, [
     { reply: 'Поставил.', actions: [action('do', 'settings', { patch: { messageModel: 'sonnet' } })] },
@@ -248,7 +248,7 @@ test('ADR 0012, 2026-11-22: отмена правки не стирает бол
   assert.equal(repo.getSettings(ctx.db).messageModel, 'opus');
 });
 
-test('ADR 0012, 2026-11-18: агенту уходит окно истории — последние N сообщений; N меняет агент', async () => {
+test('агенту уходит окно истории — последние N сообщений; N меняет агент', async () => {
   const ctx = setup();
   const prompts: string[] = [];
   const replies: unknown[] = [
@@ -280,7 +280,7 @@ test('ADR 0012, 2026-11-18: агенту уходит окно истории �
   assert.equal(conv.messages.length, 10, 'в чате у соискателя остаются все сообщения');
 });
 
-test('ADR 0012: история — новая в раздел компании, правка сохраняет «Уроки», отмена; выгрузка в файл', async () => {
+test('история — новая в раздел компании, правка сохраняет «Уроки», отмена; выгрузка в файл', async () => {
   const ctx = setup();
   const { deps, prompts } = fakeAgent(ctx, [
     {
@@ -306,7 +306,7 @@ test('ADR 0012: история — новая в раздел компании, 
   assert.equal(storyBlock(getStoriesDoc(ctx.db), 'PR-03'), null);
 });
 
-test('ADR 0012, дополнение 2026-11-09: пункты резюме у истории и описание места — по «да»; правка других полей пункты не трогает; отмена', async () => {
+test('пункты резюме у истории и описание места — по «да»; правка других полей пункты не трогает; отмена', async () => {
   const ctx = setup();
   const place = { company: 'Lumen Pay', official: 'Business Analyst', grade: '—', domain_en: 'payment platform', domain_ru: 'платёжная платформа', functions: 'Продукт, бизнес-анализ', banned: 'Project Manager, Lead и выше' };
   const bullets = [
@@ -329,7 +329,7 @@ test('ADR 0012, дополнение 2026-11-09: пункты резюме у и
   out = await agent.sendMessage(deps, null, 'Результат PR-01 — в 4 раза.');
   const errors = out.conversation.messages.at(-1)!.errors;
   assert.equal(out.conversation.messages.at(-1)!.proposals.length, 1);
-  assert.ok(errors.some((e) => /длиннее 440 символов/.test(e)) && errors.some((e) => /«Только с» у пункта 1/.test(e)), 'RS-11, RS-16: длина и «Только с» проверяются');
+  assert.ok(errors.some((e) => /длиннее 440 символов/.test(e)) && errors.some((e) => /«Только с» у пункта 1/.test(e)), 'длина и «Только с» проверяются');
   await agent.sendMessage(deps, null, 'Да.');
   const block = storyBlock(getStoriesDoc(ctx.db), 'PR-01')!;
   assert.match(block, /Результат:\*\* в 4 раза больше/);
@@ -345,7 +345,7 @@ test('ADR 0012, дополнение 2026-11-09: пункты резюме у и
   assert.equal(lumen.official, null, 'отмена убирает описание места');
 });
 
-test('19 RS-09: период места агент записывает по «да»; непонятный — отклоняется, прежний не теряется, отмена возвращает', async () => {
+test('период места агент записывает по «да»; непонятный — отклоняется, прежний не теряется, отмена возвращает', async () => {
   const ctx = setup();
   const place = { company: 'Lumen Pay', official: 'Business Analyst', domain_en: 'payments', domain_ru: 'платежи', functions: 'Анализ', banned: 'PM' };
   setStoriesDoc(ctx.db, getStoriesDoc(ctx.db).replace(/^## Lumen Pay.*$/m, '## Lumen Pay'));
@@ -443,7 +443,7 @@ test('миграция 12: «проекты» → «истории» — док�
   assert.match(storyBlock(getStoriesDoc(db), 'PR-02')!, /карта блокируется за секунду/);
 });
 
-test('08 UI-04: список историй демо-профиля разбирается на места работы, истории и «Общее»', () => {
+test('список историй демо-профиля разбирается на места работы, истории и «Общее»', () => {
   const view = parseStoriesDoc(readFileSync(join(import.meta.dirname, '..', 'prototype', 'profile', 'stories.md'), 'utf8'));
   const all = view.places.flatMap((p) => p.stories);
   assert.ok(view.places.length >= 4 && all.length >= 6);
@@ -454,7 +454,7 @@ test('08 UI-04: список историй демо-профиля разбир
   assert.ok(!JSON.stringify(view).includes('**'), 'разметка жирного убрана');
 });
 
-test('08 TP-5b: интервью через агента — предложение, «да», пояс HR, статус; без длительности — не предлагается; отмена и «Как прошло?»', async () => {
+test('интервью через агента — предложение, «да», пояс HR, статус; без длительности — не предлагается; отмена и «Как прошло?»', async () => {
   const ctx = setup();
   const id = analyzed(ctx.db, 1, 'ok', null);
   app.apply(ctx.db, id, []);
@@ -486,7 +486,7 @@ test('08 TP-5b: интервью через агента — предложен�
   assert.equal(saved.startsAt, '2026-11-12T09:00:00.000Z');
   assert.equal(saved.employerTz, 'Europe/Belgrade');
   assert.equal(saved.inCalendar, true);
-  assert.equal(app.getCard(ctx.db, id).row.status, 'tech', 'IV-05: статус — этап интервью');
+  assert.equal(app.getCard(ctx.db, id).row.status, 'tech', 'статус — этап интервью');
   assert.equal(app.getCard(ctx.db, id).interviews.length, 1, 'интервью — в карточке');
   assert.match(interviews.icsOf(ctx.db, saved.id), /DTSTART:20261112T090000Z[\s\S]*DTEND:20261112T100000Z/);
 
@@ -514,14 +514,71 @@ test('08 TP-5b: интервью через агента — предложен�
   assert.throws(() => interviews.saveInterview(ctx.db, { ...again, interviewId: null, vacancyId: id, stage: 'fit', startsAt: new Date(), durationMin: 0, employerTz: 'UTC', link: null, inCalendar: false }), /длительност/);
 });
 
-test('08 IV-03: пояса — стенные часы ↔ момент, летнее время', () => {
+test('интервью: пояс не назван — время считается в поясе человека', async () => {
+  for (const tz of [null, undefined, '']) {
+    const ctx = setup();
+    const id = analyzed(ctx.db, 1, 'ok', null);
+    app.apply(ctx.db, id, []);
+    const { deps } = fakeAgent(ctx, [{ reply: 'Проверьте.', actions: [action('propose', 'interview_set', { vacancy_id: id, interview_id: null, stage: 'screen', stage_name: null, local: '2026-11-12T10:00', tz, duration_min: 60, link: null, in_calendar: false })] }]);
+    const offer = (await agent.sendMessage(deps, id, 'созвон 12 ноября в 10')).conversation.messages.at(-1)?.proposals[0];
+    assert.match(offer?.detail ?? '', /чт 12 нояб, 10:00 у вас · 60 мин/, 'до «Да» видно то же время, что назвали');
+    await agent.sendMessage(deps, id, 'да');
+    assert.deepEqual(interviews.listInterviews(ctx.db).map((i) => [i.startsAt, i.employerTz]), [['2026-11-12T06:00:00.000Z', 'Asia/Yerevan']], `пояс ${String(tz)}`);
+  }
+});
+
+test('интервью: пояс назван смещением — время верное; назван непонятно — не записывается, а не считается поясом человека', async () => {
+  const propose = async (tz: string) => {
+    const ctx = setup();
+    const id = analyzed(ctx.db, 1, 'ok', null);
+    app.apply(ctx.db, id, []);
+    const { deps } = fakeAgent(ctx, [{ reply: 'Проверьте.', actions: [action('propose', 'interview_set', { vacancy_id: id, interview_id: null, stage: 'screen', stage_name: null, local: '2026-11-12T10:00', tz, duration_min: 60, link: null, in_calendar: false })] }]);
+    const answer = (await agent.sendMessage(deps, id, 'созвон 12 ноября в 10')).conversation.messages.at(-1);
+    return { answer, saved: async () => (await agent.sendMessage(deps, id, 'да'), interviews.listInterviews(ctx.db)[0].startsAt) };
+  };
+  for (const [tz, utc, shown] of [['UTC+1', '09:00', 'UTC+1'], ['GMT+01:00', '09:00', 'UTC+1'], ['+3', '07:00', 'UTC+3'], ['UTC-5', '15:00', 'UTC-5'], ['UTC+5:30', '04:30', '+05:30'], ['GMT', '10:00', 'GMT'], ['CET', '09:00', 'CET']]) {
+    const { answer, saved } = await propose(tz);
+    assert.match(answer?.proposals[0]?.detail ?? '', new RegExp(` · 10:00 ${shown.replace('+', '\\+')} ·`), `${tz}: видно, как понят пояс`);
+    assert.equal(await saved(), `2026-11-12T${utc}:00.000Z`, tz);
+  }
+  for (const tz of ['Belgrade', 'по Белграду', 'UTC+99', 'местное']) {
+    const { answer } = await propose(tz);
+    assert.equal(answer?.proposals.length, 0, tz);
+    assert.match(JSON.stringify(answer), /пояс «.+» не узнан/, tz);
+  }
+});
+
+test('интервью записывается только к активному отклику, а этап «другое» — только с названием: иначе агент не предлагает ничего', async () => {
+  const at = { interview_id: null, stage: 'tech', stage_name: null, local: '2026-11-12T10:00', tz: 'UTC', duration_min: 60, link: null, in_calendar: false };
+  const cases: [string, (db: ReturnType<typeof setup>['db'], id: number) => unknown, object, RegExp][] = [
+    ['отклика не было', () => undefined, {}, /только у активного отклика/],
+    ['пропущена', (db, id) => app.skip(db, id), {}, /только у активного отклика/],
+    ['отказали', (db, id) => (app.apply(db, id, []), app.setStatus(db, id, 'declined')), {}, /только у активного отклика/],
+    ['«другое» без названия', (db, id) => app.apply(db, id, []), { stage: 'other' }, /нет названия/],
+    ['«другое» с пустым названием', (db, id) => app.apply(db, id, []), { stage: 'other', stage_name: '  ' }, /нет названия/],
+  ];
+  for (const [what, prepare, more, reason] of cases) {
+    const ctx = setup();
+    const id = analyzed(ctx.db, 1, 'ok', null);
+    prepare(ctx.db, id);
+    const { status } = app.getCard(ctx.db, id).row;
+    const { deps } = fakeAgent(ctx, [{ reply: 'Записываю.', actions: ['propose', 'do'].map((op) => action(op, 'interview_set', { ...at, vacancy_id: id, ...more })) }]);
+    const last = (await agent.sendMessage(deps, id, 'техничка 12 ноября в 10')).conversation.messages.at(-1);
+    assert.deepEqual([last?.proposals, last?.applied], [[], []], what);
+    for (const error of last?.errors ?? []) assert.match(error, reason, what);
+    assert.equal(last?.errors.length, 2, what);
+    assert.deepEqual([interviews.listInterviews(ctx.db), app.getCard(ctx.db, id).row.status], [[], status], what);
+  }
+});
+
+test('пояса — стенные часы ↔ момент, летнее время', () => {
   assert.equal(parseLocal('2026-07-01T10:00', 'Europe/Belgrade')!.toISOString(), '2026-07-01T08:00:00.000Z', 'летом CEST, +2');
   assert.equal(parseLocal('2026-11-12T10:00', 'Europe/Belgrade')!.toISOString(), '2026-11-12T09:00:00.000Z', 'зимой CET, +1');
   assert.equal(parseLocal('2026-11-12T13:00', 'Asia/Yerevan')!.toISOString(), '2026-11-12T09:00:00.000Z');
   assert.equal(parseLocal('завтра', 'Asia/Yerevan'), null);
 });
 
-test('08 IV-03: даты нет в календаре или час пропал при переводе часов — это не время; агент говорит об этом и не предлагает соседнее', async () => {
+test('даты нет в календаре или час пропал при переводе часов — это не время; агент говорит об этом и не предлагает соседнее', async () => {
   for (const [local, tz] of [['2027-02-31T12:00', 'UTC'], ['2027-02-29T12:00', 'UTC'], ['2027-04-31T09:00', 'Asia/Yerevan'], ['2027-03-28T02:30', 'Europe/Belgrade'], ['2027-03-28T00:00', 'Asia/Beirut']]) assert.equal(parseLocal(local, tz), null, `${local} ${tz}`);
   assert.equal(parseLocal('2028-02-29T12:00', 'UTC')?.toISOString(), '2028-02-29T12:00:00.000Z');
   assert.equal(parseLocal('2027-03-28T03:30', 'Europe/Belgrade')?.toISOString(), '2027-03-28T01:30:00.000Z');
@@ -536,7 +593,7 @@ test('08 IV-03: даты нет в календаре или час пропал
   assert.match(last?.errors[0] ?? '', /такой даты или времени нет: 2027-02-31T12:00/);
 });
 
-test('ADR 0012: предложение применяется один раз — повторное «да» ничего не меняет', async () => {
+test('предложение применяется один раз — повторное «да» ничего не меняет', async () => {
   const ctx = setup();
   const id = analyzed(ctx.db, 1, 'no', 'Salesforce');
   const { deps } = fakeAgent(ctx, [

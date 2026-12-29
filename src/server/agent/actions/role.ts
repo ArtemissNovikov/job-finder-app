@@ -54,7 +54,7 @@ function stored(value: unknown): RoleAndFilters {
 }
 
 export const roleSet = defineAction<{ next: Role; parts: string[] }, { before: RoleAndFilters; after: RoleAndFilters }>({
-  help: '- role_set {поля из <role>, только меняемые: "name", "roles": [{"name": "роль своими словами", "aliases": ["как ещё называют"], "grades": {"intern": "не подходит", "junior": "не подходит", "middle": "подходит", "senior": "подходит", "lead": "не подходит, если обязательно управление людьми"}}], "foreignProfessions": [...], "memoRules": {"add": ["новое правило"], "remove": ["прежнее правило дословно"]}, "hiringManagers", "hiringManagerQueries": [...], "skillGroups": [...]} — правка роли соискателя (06 раздел 6b). Список и таблица roles — целиком новым значением (было + добавленное − убранное): меняешь одну роль — верни все строки таблицы. memoRules — наоборот, только то, что добавить и убрать: остальные правила остаются сами.',
+  help: '- role_set {поля из <role>, только меняемые: "name", "roles": [{"name": "роль своими словами", "aliases": ["как ещё называют"], "grades": {"intern": "не подходит", "junior": "не подходит", "middle": "подходит", "senior": "подходит", "lead": "не подходит, если обязательно управление людьми"}}], "foreignProfessions": [...], "memoRules": {"add": ["новое правило"], "remove": ["прежнее правило дословно"]}, "hiringManagers", "hiringManagerQueries": [...], "skillGroups": [...]} — правка роли соискателя. Список и таблица roles — целиком новым значением (было + добавленное − убранное): меняешь одну роль — верни все строки таблицы. memoRules — наоборот, только то, что добавить и убрать: остальные правила остаются сами.',
   mode: 'confirm',
   parse({ db }, params) {
     const { role } = repo.getSettings(db);

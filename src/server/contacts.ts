@@ -36,7 +36,7 @@ export const CONTACT_SCHEMA = {
         properties: {
           name: { type: 'string' },
           role: { type: 'string', description: 'Должность, как в источнике' },
-          priority: { type: 'integer', minimum: 1, maximum: 4, description: 'Приоритет по BR-10: 1 — рекрутер вакансии … 4 — HRBP' },
+          priority: { type: 'integer', minimum: 1, maximum: 4, description: 'Приоритет: 1 — рекрутер вакансии … 4 — HRBP' },
           why: { type: 'string', description: 'Почему именно он — коротко, по-русски' },
           linkedin_url: nullableString,
           email: nullableString,
@@ -292,7 +292,7 @@ export function saveCompanyPeople(
 export function searchInputFor(db: Db, vacancyId: number): SearchInput {
   const card = getCard(db, vacancyId);
   const company = contactCompany(card);
-  if (!company) throw new Error('компания неизвестна — искать некого (CR-11)');
+  if (!company) throw new Error('компания неизвестна — искать некого');
   const facts = card.details?.facts;
   return {
     company,
@@ -325,7 +325,7 @@ const revealedPerson = (telegram: string, { title, sourceUrl }: SearchInput): Fo
   name: `${REVEALED} «${title}»`,
   role: 'рекрутер вакансии — Telegram из hirify',
   priority: 1,
-  why: 'Вакансия просит писать в Telegram; ник — из показа контакта hirify (CR-12)',
+  why: 'Вакансия просит писать в Telegram; ник — из показа контакта hirify',
   linkedinUrl: null,
   email: null,
   emailKind: null,

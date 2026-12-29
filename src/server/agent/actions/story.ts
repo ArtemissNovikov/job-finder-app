@@ -1,5 +1,5 @@
 import { getStoriesDoc, replaceStoryBlock, setStoriesDoc, storyBlock } from '../../profile.ts';
-import { checkBullets, parseBullets, renderBullets } from '../../resume-bank.ts';
+import { NO_COMPANY, checkBullets, parseBullets, renderBullets } from '../../resume-bank.ts';
 import type { BulletInput } from '../../resume-bank.ts';
 import { orNull, record, text } from '../../../shared/read.ts';
 import { headline } from '../../../shared/text.ts';
@@ -76,7 +76,7 @@ function storyInput(doc: string, params: Params): Story {
   const block = [`### ${code}. ${title}`, '', ...(intro ? [intro, ''] : []), ...order.filter((l) => fields.has(l)).map((l) => `- **${l}:** ${fields.get(l)}`), ...renderBullets(bullets)].join('\n');
   const section = optStr(params.section);
   const changes = [
-    ...(old === null ? [`Место работы: ${section ?? 'Без компании'}`] : []),
+    ...(old === null ? [`Место работы: ${section ?? NO_COMPANY}`] : []),
     ...fieldLines(old === null ? null : shownFields(old), shownFields(block)),
     ...bulletLines(parseBullets(old ?? ''), bullets),
   ];
@@ -93,7 +93,7 @@ function bulletsInput(code: string, value: unknown): ReturnType<typeof checkBull
 }
 
 export const storySet = defineAction<Story, { before: { code: string; block: string | null }; after: { code: string; block: string } }>({
-  help: '- story_set {"code": "PR-NN", "section": "компания", "title", "short", "context", "did", "result", "tech", "when", "bullets": [{"en", "ru", "only": номер или null}]} — добавить или изменить историю; у новой истории — следующий свободный номер, обязательны title, short, did, result; у существующей — только меняемые поля, остальные сохранятся. bullets — пункты резюме истории (19 RS-16) целиком новым списком в нужном порядке: было + добавленное − убранное; не меняешь пункты — не передавай.',
+  help: '- story_set {"code": "PR-NN", "section": "компания", "title", "short", "context", "did", "result", "tech", "when", "bullets": [{"en", "ru", "only": номер или null}]} — добавить или изменить историю; у новой истории — следующий свободный номер, обязательны title, short, did, result; у существующей — только меняемые поля, остальные сохранятся. bullets — пункты резюме истории целиком новым списком в нужном порядке: было + добавленное − убранное; не меняешь пункты — не передавай.',
   mode: 'confirm',
   parse: ({ db }, params) => storyInput(getStoriesDoc(db), params),
   describe: (_ctx, { before, block, changes }) => [`Истории · ${before ? 'изменить' : 'новая'} ${headline(block).replace(/^### /, '')}`, ...changes].join('\n'),

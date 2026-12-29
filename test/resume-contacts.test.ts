@@ -1,4 +1,4 @@
-// Что из загруженного резюме доходит до Claude — текстом и картинкой (NFR-35; 08 ON-04; 25 FL-06). Данные вымышленные.
+// Что из загруженного резюме доходит до Claude — текстом и картинкой. Данные вымышленные.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtempSync } from 'node:fs';
@@ -68,7 +68,7 @@ const CASES: Record<string, Case> = {
   'два телефона с восьмёркой подряд': { file: ['8 900 123-45-67 8 900 765-43-21'], gone: /123-45|765-43/ },
 };
 
-test('NFR-35: имя не найдено и не вписано — резюме не принимается: его негде было бы вырезать', async () => {
+test('имя не найдено и не вписано — резюме не принимается: его негде было бы вырезать', async () => {
   const db = openDb(':memory:');
   migrate(db);
   const { calls } = await launches(async (sandboxDir) => {
@@ -85,12 +85,12 @@ test('NFR-35: имя не найдено и не вписано — резюме
   assert.deepEqual([calls.length, repo.getSettings(db).resumeFile], [0, null]);
 });
 
-test('NFR-35: имя находится и рядом со словами «CV», «Resume of» и после должности', () => {
+test('имя находится и рядом со словами «CV», «Resume of» и после должности', () => {
   for (const top of ['Alex Demin – CV\nLumen Pay', 'Alex Demin CV\nLumen Pay', "Alex Demin's Resume\nLumen Pay", 'Resume of Alex Demin\nSan Francisco', 'CV Alex Demin\nNew York', 'CV - Alex Demin\nNew York', 'Business Analyst Alex Demin\nNew York', 'Резюме: Alex Demin\nLumen Pay'])
     assert.equal(findContacts(`${top}\n${EXPERIENCE.join('\n')}`).name, 'Alex Demin', top);
 });
 
-test('NFR-35: прежняя версия приняла файл без имени — перед вызовом модели имя ищется в тексте снова', () => {
+test('прежняя версия приняла файл без имени — перед вызовом модели имя ищется в тексте снова', () => {
   const profileText = ['Alex Demin — Business Analyst', ...EXPERIENCE].join('\n');
   const resumeFile = { fileName: 'cv.pdf', pages: 1, lang: 'en', uploadedAt: '2026-12-01T10:00:00Z' } as const;
   const { resumeHeaders } = DEFAULT_SETTINGS;
@@ -99,14 +99,14 @@ test('NFR-35: прежняя версия приняла файл без име�
   for (const kept of EXPERIENCE) assert.ok(text.includes(kept), kept);
 });
 
-test('NFR-35: сайты компаний и продуктов, в которых имя — лишь часть слова, остаются', () => {
+test('сайты компаний и продуктов, в которых имя — лишь часть слова, остаются', () => {
   for (const [name, line] of [
     ['Mark Ivanov', 'Integrated Yandex.Market and benchmark.com, marketplace.visualstudio.com'], ['Мария Петрова', 'Перевела хранилище на mariadb.org'], ['Max Weber', 'Worked with maxmind.com GeoIP'],
     ['Alex Demin', 'A course on academind.com, a skill for alexa.amazon.com'], ['Ivan Stone', 'Keystone.js, cornerstone.com'],
   ]) assert.equal(withoutContacts(line, [{ name }]).text, line);
 });
 
-test('NFR-35: имя в форме исправили — прежняя догадка уходит только из шапки, а не из опыта; имя стёрли — резюме не принимается', async () => {
+test('имя в форме исправили — прежняя догадка уходит только из шапки, а не из опыта; имя стёрли — резюме не принимается', async () => {
   const lines = ['Lumen Pay', 'Demin Alex — analyst', ...EXPERIENCE];
   const say = async (name: string) => {
     const db = openDb(':memory:');
@@ -130,7 +130,7 @@ test('NFR-35: имя в форме исправили — прежняя дог�
   assert.equal((await say('')).statusCode, 400);
 });
 
-test('NFR-35: ни один вид контакта из файла не доходит до Claude — ни текстом, ни картинкой; опыт рядом доходит целым', async (t) => {
+test('ни один вид контакта из файла не доходит до Claude — ни текстом, ни картинкой; опыт рядом доходит целым', async (t) => {
   for (const [what, { name = 'Alex Demin', file, gone }] of Object.entries(CASES)) {
     await t.test(what, async () => {
       const db = openDb(':memory:');

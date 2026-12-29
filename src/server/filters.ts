@@ -3,9 +3,10 @@ import * as repo from './repo.ts';
 import { hasSecret } from './secrets.ts';
 import { HIRIFY_SECRET, hirifyTrouble, listFeedsFull, noteTrouble, removeFeed, saveFeed } from './sources/hirify.ts';
 import { log } from './log.ts';
-import { LEVEL_LABEL, filterTitle, levelProblem, nextFilterId, parseLevel, parsePlace, placeLabel, resetByRoleChange, rolesOf, sameFilter, syncCountryFlags } from '../shared/filters.ts';
+import { LEVEL_LABEL, NO_WORLDWIDE, filterTitle, levelProblem, nextFilterId, parseLevel, parsePlace, placeLabel, resetByRoleChange, rolesOf, sameFilter, syncCountryFlags } from '../shared/filters.ts';
 import type { Filter, FilterPlace, FilterSetup, FilterSource } from '../shared/filters.ts';
-import { linkedinGeoId } from '../shared/linkedin-places.ts';
+import { regionName } from '../shared/country-lists.ts';
+import { LINKEDIN_REGIONS, linkedinGeoId } from '../shared/linkedin-places.ts';
 import type { Role, RoleRow } from '../shared/role.ts';
 import type { Settings } from '../shared/types.ts';
 import { isRecord } from '../shared/read.ts';
@@ -20,7 +21,7 @@ export function saveFilters(db: Db, filters: Filter[]): { filters: Filter[]; una
   return synced;
 }
 
-const geoOf = (place: FilterPlace, current: string | null): string | null => (place.kind === 'other' ? current : linkedinGeoId(place));
+const geoOf = (place: FilterPlace, current: string | null): string | null => (place.kind === 'other' ? current : place.kind === 'anywhere' ? null : linkedinGeoId(place));
 
 export async function syncHirify(db: Db, key: string): Promise<Filter[]> {
   const feeds = await listFeedsFull({ db, key }).catch((error: unknown) => {
@@ -119,6 +120,10 @@ export function planFilters(settings: Settings, inputs: FilterInput[], working: 
         continue;
       }
       place = parsed;
+    }
+    if (source === 'linkedin' && place.kind === 'anywhere') {
+      ops.push({ kind: 'skip', note: `«${keywords}»: ${NO_WORLDWIDE} — назовите страну или регион: ${LINKEDIN_REGIONS.map((key) => regionName(key)).join(', ')}` });
+      continue;
     }
     const remote = typeof input.remote === 'boolean' ? input.remote : (existing?.remote ?? false);
     const criteria = isRecord(input.criteria) ? input.criteria : (existing?.feed?.criteria ?? null);

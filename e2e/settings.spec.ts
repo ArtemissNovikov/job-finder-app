@@ -13,7 +13,7 @@ test.beforeEach(async ({ page }) => {
   await page.locator('nav.tabs').getByRole('button', { name: 'Настройки' }).click();
 });
 
-test('NFR-39: «Сохранить» в моделях не стирает шапку резюме и правку агента, сделанные после', async ({ page }) => {
+test('«Сохранить» в моделях не стирает шапку резюме и правку агента, сделанные после', async ({ page }) => {
   const models = section(page, 'Анализ');
   const header = section(page, 'Шапка резюме');
   await models.getByLabel('Одновременно вакансий').fill('3');
@@ -32,7 +32,7 @@ test('NFR-39: «Сохранить» в моделях не стирает ша�
   await expect(models.getByLabel('Письмо — не больше символов')).toHaveValue('1777');
 });
 
-test('NFR-39: «Шапка резюме» отправляет свою правку поверх текущей шапки, а не той, что была при открытии', async ({ page }) => {
+test('«Шапка резюме» отправляет свою правку поверх текущей шапки, а не той, что была при открытии', async ({ page }) => {
   const header = section(page, 'Шапка резюме');
   await header.getByLabel('Город').first().fill('Ереван');
   const { resumeHeaders } = await saved(page);

@@ -37,7 +37,7 @@ const memory = () => {
 };
 const vacancy = (id: string) => ({ externalId: id, url: `https://example.com/${id}`, title: 'BA', company: 'Acme', description: 'Business analyst with SQL. '.repeat(20), publishedAt: null });
 
-test('ADR 0002: обновление базы сорвалось посередине — версия, таблицы и данные прежние, повтор проходит', (t) => {
+test('обновление базы сорвалось посередине — версия, таблицы и данные прежние, повтор проходит', (t) => {
   const db = openDb(':memory:');
   const last = MIGRATIONS.length;
   migrate(db, last - 1);
@@ -63,14 +63,14 @@ test('ADR 0002: обновление базы сорвалось посеред�
   assert.equal(repo.getSetting(db, 'note'), 'своё');
 });
 
-test('NFR-05: база пишет с журналом и дожидается диска', (t) => {
+test('база пишет с журналом и дожидается диска', (t) => {
   const db = openDb(join(folder(t), 'jobfinder.db'));
   const mode = [db.prepare('PRAGMA journal_mode').get()?.journal_mode, Number(db.prepare('PRAGMA synchronous').get()?.synchronous) >= 1];
   db.close();
   assert.deepEqual(mode, ['wal', true], 'synchronous — не OFF');
 });
 
-test('NFR-09: копия до обновления остаётся, сколько ни запускай новую версию, и старая версия её найдёт; недописанной в списке нет', async (t) => {
+test('копия до обновления остаётся, сколько ни запускай новую версию, и старая версия её найдёт; недописанной в списке нет', async (t) => {
   const dir = folder(t);
   const path = join(dir, 'jobfinder.db');
   const backups = join(dir, 'backups');
@@ -100,7 +100,7 @@ test('NFR-09: копия до обновления остаётся, сколь�
   assert.equal(listBackups(backups)[10].name, basename(copy ?? ''));
 });
 
-test('NFR-09: при запуске остаются десять последних копий, чужие файлы целы', async (t) => {
+test('при запуске остаются десять последних копий, чужие файлы целы', async (t) => {
   const dir = folder(t);
   const path = join(dir, 'jobfinder.db');
   const backups = join(dir, 'backups');
@@ -117,7 +117,7 @@ test('NFR-09: при запуске остаются десять последн
   assert.ok(readdirSync(backups).includes('моя-копия.db') && readdirSync(backups).includes('before-restore-20200101-000000.db'));
 });
 
-test('NFR-06: приложение закрыли посреди разбора — после запуска вакансия разбирается', async (t) => {
+test('приложение закрыли посреди разбора — после запуска вакансия разбирается', async (t) => {
   const db = memory();
   ingest(db, 'demo', vacancy('1'));
   // Первая попытка не удалась, закрыли посреди второй.
@@ -137,7 +137,7 @@ const levels = (db: Db) => Object.fromEntries(listProximityMap(db).map((e) => [e
 const marks = (db: Db) => repo.getSettings(db).onboarding.requirements.map((r) => [r.text, r.mark]);
 const ask = (db: Db, type: string, params: unknown) => launches((dir) => stepTurn(agentDeps(db, dir), 'didnt', 'reply'), action(type, params));
 
-test('25 UC-10: частые требования — список один раз; неотмеченное в карту не попадает; «остальное не делал» не меняет отмеченного; снятая отметка убирает только запись из этого списка', async () => {
+test('частые требования — список один раз; неотмеченное в карту не попадает; «остальное не делал» не меняет отмеченного; снятая отметка убирает только запись из этого списка', async () => {
   resetTurns();
   const db = memory();
   const own = (subject: string) => upsertMapEntry(db, { subject, kind: 'tool', level: 'have', evidence: 'пять лет', aliases: null, source: 'seeker', section: 'Навыки' });
@@ -164,7 +164,7 @@ test('25 UC-10: частые требования — список один ра
   assert.deepEqual(levels(db), { Jira: 'have · пять лет', SQL: 'have · пять лет', BPMN: 'near · отмечено при настройке', Figma: 'far · отмечено при настройке', Scrum: 'far · отмечено при настройке' });
 });
 
-test('25 UC-08: галочка грейда не стирает его условие', () => {
+test('галочка грейда не стирает его условие', () => {
   const db = memory();
   const grade = (fits: boolean, condition = '') => ({ fits, condition });
   repo.updateSettings(db, { role: { ...DEFAULT_ROLE, roles: [{ id: 'r1', name: 'Line cook', aliases: [], grades: { intern: grade(false), junior: grade(false), middle: grade(true), senior: grade(true, 'кроме управления людьми'), lead: grade(false) } }] } });
@@ -179,7 +179,7 @@ test('25 UC-08: галочка грейда не стирает его усло�
 for (const [why, reply] of [
   ['ключ hirify не подошёл', () => new Response('{"ok":false,"error":{"code":"unauthorized","message":"нет такого ключа"}}', { status: 401 })],
   ['hirify не отвечает', () => { throw new TypeError('fetch failed'); }],
-] as const) test(`25 UC-15, ER-HIR-01: ${why} — ключ не сохранён и не в журнале, прежний и источники на месте`, async (t) => {
+] as const) test(`${why} — ключ не сохранён и не в журнале, прежний и источники на месте`, async (t) => {
   // Сломанная проверка записала бы ключ в настоящую Связку ключей: чужие программы здесь не запускаются, а попытка видна.
   const started: string[] = [];
   t.mock.method(child, 'spawn', (command: string) => {
@@ -219,7 +219,7 @@ for (const [why, reply] of [
   assert.doesNotMatch(readFileSync(log, 'utf8'), /demo-wrong-key/);
 });
 
-test('LM-01: лимит подписки попытку не тратит — вакансия ждёт сброса, а не уходит в ошибку', async (t) => {
+test('лимит подписки попытку не тратит — вакансия ждёт сброса, а не уходит в ошибку', async (t) => {
   const db = memory();
   ingest(db, 'demo', vacancy('1'));
   const worker = new Worker(db, { analyzer: { name: 'test', analyze: async () => ({ kind: 'limit', resetAt: new Date(Date.now() + 3_600_000), message: 'лимит' }) }, tickMs: 5 });
@@ -230,7 +230,7 @@ test('LM-01: лимит подписки попытку не тратит — в
   assert.equal(repo.claimJobs(db, 1)[0]?.attempts, 0);
 });
 
-test('CR-07, BR-06: само приложение меняет только «Отклик» без ответа и отмечает только отсеянные', () => {
+test('само приложение меняет только «Отклик» без ответа и отмечает только отсеянные', () => {
   const db = memory();
   const [silent, answered, undecided, rejected, mine] = ['1', '2', '3', '4', '5'].map((externalId) => {
     ingest(db, 'demo', { ...vacancy(externalId), title: `BA ${externalId}`, company: `Acme ${externalId}`, description: `${externalId} `.repeat(300) });

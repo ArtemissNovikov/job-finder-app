@@ -19,7 +19,7 @@ import * as repo from '../src/server/repo.ts';
 import * as resume from '../src/server/resume.ts';
 import { closeBrowser, fitCurrent, savePdf } from '../src/server/resume-pdf.ts';
 import { DEFAULT_CONDITIONS } from '../src/shared/conditions.ts';
-import { cleanRules } from '../src/shared/resume.ts';
+import { RESUME_RULE_MAX, cleanRules } from '../src/shared/resume.ts';
 import { DEFAULT_ROLE } from '../src/shared/role.ts';
 import { launches } from './fake-claude.ts';
 
@@ -39,7 +39,7 @@ function vacancy(db: Db, n: number, company: string, facts: object = {}): number
   return job.vacancyId;
 }
 
-test('ADR 0004: в отпечатке правил учтены условия и роль человека', async () => {
+test('в отпечатке правил учтены условия и роль человека', async () => {
   const db = memory();
   upsertMapEntry(db, { subject: 'SQL', kind: 'tool', level: 'have', evidence: null, aliases: null, source: 'seeker', section: 'Навыки' });
   const input = { title: 'BA', company: 'Acme', description: 'Business analyst with SQL.', hints: null };
@@ -61,7 +61,7 @@ test('ADR 0004: в отпечатке правил учтены условия �
   assert.equal(new Set(hashes).size, 3);
 });
 
-test('D-10: канал отклика ставится сам — по публикатору из анализа', () => {
+test('канал отклика ставится сам — по публикатору из анализа', () => {
   const db = memory();
   for (const [n, publisher, channel] of [[1, 'agency', 'agency'], [2, 'employer', 'direct'], [3, 'unknown', null]] as const) {
     const id = vacancy(db, n, `Компания ${n}`, { publisher });
@@ -70,7 +70,7 @@ test('D-10: канал отклика ставится сам — по публ�
   }
 });
 
-test('D-1: копия — от 0,9 сходства текста, чуть меньше — отдельная вакансия', () => {
+test('копия — от 0,9 сходства текста, чуть меньше — отдельная вакансия', () => {
   const words = (n: number, last: string) => [...Array.from({ length: n - 1 }, (_, i) => `слово${i}`), last].join(' ');
   for (const [n, outcome] of [[23, 'copy'], [22, 'new']] as const) {
     const db = memory();
@@ -80,7 +80,7 @@ test('D-1: копия — от 0,9 сходства текста, чуть ме�
   }
 });
 
-test('08 RV-13: письму переданы истории резюме этой вакансии — в порядке резюме и с просьбой брать их первыми', async () => {
+test('письму переданы истории резюме этой вакансии — в порядке резюме и с просьбой брать их первыми', async () => {
   const db = memory();
   setStoriesDoc(db, `# Истории\n\n## Lumen Pay · Business Analyst · март 2024 — сейчас\n\n${['PR-01', 'PR-02', 'PR-03'].map((code) => `### ${code}. История\n\n- **Коротко:** ${code}.\n- **Пункты резюме:**\n  1. EN: Bullet of ${code}.\n     RU: Пункт ${code}.\n`).join('\n')}`);
   const id = vacancy(db, 1, 'Acme');
@@ -109,7 +109,7 @@ function fakePrinter(t: TestContext, print: () => Promise<unknown>) {
   });
 }
 
-test('08 RV-10: в имени PDF — клиент агентства, а не агентство', async (t) => {
+test('в имени PDF — клиент агентства, а не агентство', async (t) => {
   const page = { goto: async () => null, waitForSelector: async () => null, evaluate: async () => ({ overflow: false, doc: null }), pdf: async () => Buffer.from('%PDF') };
   fakePrinter(t, async () => ({ isConnected: () => true, close: async () => undefined, newContext: async () => ({ newPage: async () => page, close: async () => undefined }) }));
   const dir = mkdtempSync(join(tmpdir(), 'jf-pdf-'));
@@ -127,7 +127,7 @@ test('08 RV-10: в имени PDF — клиент агентства, а не �
   assert.deepEqual(names, ['Alex_Demin_Redwood_Business_Analyst_1.pdf', 'Alex_Demin_Acme_Business_Analyst_2.pdf']);
 });
 
-test('08 RV-05: браузер не запустился — резюме остаётся как собрано', async (t) => {
+test('браузер не запустился — резюме остаётся как собрано', async (t) => {
   fakePrinter(t, () => Promise.reject(new Error('нет браузера')));
   const db = memory();
   const id = vacancy(db, 1, 'Acme');
@@ -138,12 +138,32 @@ test('08 RV-05: браузер не запустился — резюме ост
   assert.equal(before.draft?.doc.places[0].bullets.length, 1);
 });
 
-test('19 RS-18: правил резюме до 30 — лишние, пустые и повторы отбрасываются', () => {
-  const rules = Array.from({ length: 40 }, (_, i) => `Правило ${i + 1}`);
-  assert.deepEqual(cleanRules([' ', rules[0], ...rules]), rules.slice(0, 30));
+test('подгонка под страницу меняет собранное резюме, но не правку, которую человек сохранил, пока она шла', async (t) => {
+  const db = memory();
+  const id = vacancy(db, 1, 'Acme');
+  let during: () => void = () => undefined;
+  const page = {
+    goto: async () => during(), waitForSelector: async () => null,
+    evaluate: async () => ({ overflow: false, doc: { ...doc(['Built refund flow.']), summary: 'подогнано' } }),
+  };
+  fakePrinter(t, async () => ({ isConnected: () => true, close: async () => undefined, newContext: async () => ({ newPage: async () => page, close: async () => undefined }) }));
+  const summary = () => resume.getView(db, id).draft?.doc.summary;
+  resume.saveDraft(db, id, 'en', doc(['Built refund flow.', 'Migrated.']));
+  await fitCurrent(db, 'http://127.0.0.1:0', id);
+  assert.equal(summary(), 'подогнано');
+
+  resume.saveDraft(db, id, 'en', doc(['Built refund flow.', 'Migrated.']));
+  during = () => resume.editDraft(db, id, { ...doc(['Built refund flow.']), summary: 'правка человека' });
+  await fitCurrent(db, 'http://127.0.0.1:0', id);
+  assert.equal(summary(), 'правка человека');
 });
 
-test('08, верхняя строка: «Проверено» — конец последней проверки, хотя началась она раньше соседней; порядок источников прежний', (t) => {
+test('правил резюме до 30 — лишние, пустые и повторы отбрасываются', () => {
+  const rules = Array.from({ length: 40 }, (_, i) => `Правило ${i + 1}`);
+  assert.deepEqual(cleanRules([' ', rules[0], ...rules], RESUME_RULE_MAX), rules.slice(0, 30));
+});
+
+test('верхняя строка: «Проверено» — конец последней проверки, хотя началась она раньше соседней; порядок источников прежний', (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-04T10:00:00Z') });
   const db = memory();
   const result = (sourceId: string) => ({ sourceId, name: sourceId, newCount: 0, copies: 0, error: null });
@@ -155,4 +175,30 @@ test('08, верхняя строка: «Проверено» — конец п�
   const last = repo.latestSourceResults(db);
   assert.equal(last?.finishedAt, '2027-01-04T10:10:00.000Z');
   assert.deepEqual(last?.results.map((r) => [r.sourceId, r.checkedAt]), [['linkedin', '2027-01-04T10:01:00.000Z'], ['hirify', '2027-01-04T10:10:00.000Z']]);
+});
+
+test('за одну проверку открывается не больше 200 вакансий LinkedIn и 1000 hirify, разом — не больше пяти анализов: большее число настройка не принимает', async () => {
+  const { sanitizeSettings } = await import('../src/server/settings.ts');
+  for (const [key, most] of [['linkedinMaxReads', 200], ['hirifyMaxReads', 1000], ['concurrency', 5]] as const) {
+    const kept = [1, most, most + 1, 0, 1.5].map((n) => sanitizeSettings({ [key]: n })[key]);
+    assert.deepEqual(kept, [1, most, undefined, undefined, undefined], key);
+  }
+});
+
+test('Google Chrome не запустился — PDF делает Chromium из Playwright', async (t) => {
+  const page = { goto: async () => null, waitForSelector: async () => null, evaluate: async () => ({ overflow: false, doc: null }), pdf: async () => Buffer.from('%PDF') };
+  const tried: unknown[] = [];
+  fakePrinter(t, async (...options: unknown[]) => {
+    tried.push(...options);
+    if (tried.length === 1) throw new Error('Chrome не найден');
+    return { isConnected: () => true, close: async () => undefined, newContext: async () => ({ newPage: async () => page, close: async () => undefined }) };
+  });
+  const dir = mkdtempSync(join(tmpdir(), 'jf-pdf-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = memory();
+  repo.updateSettings(db, { resumeDir: dir, resumeHeaders: { en: header, ru: header } });
+  const id = vacancy(db, 1, 'Acme');
+  resume.saveDraft(db, id, 'en', doc());
+  assert.equal(readFileSync((await savePdf(db, 'http://127.0.0.1:0', id)).path, 'utf8'), '%PDF');
+  assert.deepEqual(tried, [{ channel: 'chrome', headless: true }, { headless: true }]);
 });

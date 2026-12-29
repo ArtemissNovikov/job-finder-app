@@ -11,6 +11,7 @@ import type { FilterSource } from '../shared/filters.ts';
 import { FoundInFile, useOnce } from './common.tsx';
 import { MAP_SECTIONS, MARK_LABEL, STEP_BUTTON, STEP_HINT, STEP_TITLE, WELCOME, hasAgent } from '../shared/setup.ts';
 import type { FilterRow, OnbStep, OnboardingView, ResumeContacts, ResumeUploadBrief } from '../shared/setup.ts';
+import { LINKEDIN_LOGIN_HINT } from '../shared/types.ts';
 import type { AgentProposal, ChatMessage } from '../shared/types.ts';
 import { Applied, ProposalList, awaitingOf, lastShown } from './Proposals.tsx';
 
@@ -470,7 +471,7 @@ function SourcesObject({ view, busy, act }: { view: OnboardingView; busy: boolea
                 <td colSpan={2} className="act">
                   {source === 'linkedin' ? (
                     <>
-                      <span className="muted">{view.linkedinWindow ? 'окно входа открыто — войдите, оно закроется само' : connected ? 'вход выполнен' : 'вход не выполнен'}</span>
+                      <span className="muted">{view.linkedinWindow ? 'окно входа открыто — войдите, оно закроется само' : connected ? 'вход выполнен' : `вход не выполнен · ${LINKEDIN_LOGIN_HINT}`}</span>
                       <button type="button" className={connected ? undefined : 'primary'} disabled={busy || view.linkedinWindow} onClick={() => act(api.linkedinLogin)}>
                         {connected ? 'Войти заново' : 'Войти в LinkedIn'}
                       </button>

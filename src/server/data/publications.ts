@@ -1,7 +1,7 @@
 import type { Db } from '../db.ts';
 import { transaction } from '../db.ts';
-import type { DuplicateRow, SourceResult, TitleDroppedRow } from '../../shared/types.ts';
-import { LINKEDIN_BLOCKS } from '../../shared/types.ts';
+import type { DuplicateRow, SourceResult, TitleDroppedRow, VacancyStatus } from '../../shared/types.ts';
+import { LINKEDIN_BLOCKS, STATUSES } from '../../shared/types.ts';
 import { isRecord, numberOrNull as finite, oneOf, orNull, readable, record } from '../../shared/read.ts';
 import { enqueue } from './queue.ts';
 import { getSetting, setSetting } from './settings.ts';
@@ -16,6 +16,8 @@ export interface StoredPublication {
   vacancyId: number;
   description: string;
   fingerprint: string;
+  status: VacancyStatus;
+  statusSince: string;
 }
 
 export function findPublication(db: Db, sourceId: string, externalId: string): { id: number } | undefined {
@@ -28,12 +30,22 @@ export function touchPublication(db: Db, id: number): void {
 }
 
 export function copyCandidates(db: Db, matchKey: string, fingerprint: string): StoredPublication[] {
-  const rows = all(db, 'SELECT id, vacancy_id, description, fingerprint FROM publications WHERE is_copy = 0 AND (match_key = ? OR fingerprint = ?)', matchKey, fingerprint);
+  const rows = all(
+    db,
+    `SELECT p.id, p.vacancy_id, p.description, p.fingerprint, v.status,
+              COALESCE((SELECT e.at FROM status_events e WHERE e.vacancy_id = v.id ORDER BY e.id DESC LIMIT 1), v.updated_at) AS status_since
+       FROM publications p JOIN vacancies v ON v.id = p.vacancy_id
+       WHERE p.is_copy = 0 AND (p.match_key = ? OR p.fingerprint = ?)`,
+    matchKey,
+    fingerprint,
+  );
   return readAll(rows, (row) => ({
     id: number(row, 'id'),
     vacancyId: number(row, 'vacancy_id'),
     description: text(row, 'description'),
     fingerprint: text(row, 'fingerprint'),
+    status: choice(row, 'status', STATUSES),
+    statusSince: text(row, 'status_since'),
   }));
 }
 

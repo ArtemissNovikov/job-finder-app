@@ -1,4 +1,4 @@
-// UX-27: раздел не загрузился — сказано, что и почему; пустое место не выдаётся за «ничего нет».
+// Раздел не загрузился — сказано, что и почему; пустое место не выдаётся за «ничего нет».
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import type { DuplicateRow, EditRow, ProximityEntry, StoriesView, TitleDroppedRow, UsageSummary } from '../src/shared/types.ts';
@@ -35,7 +35,7 @@ const SECTIONS: Record<string, Section> = {
 };
 
 for (const [name, section] of Object.entries(SECTIONS)) {
-  test(`UX-27: «${name}» — отказ виден вместе с причиной, «Повторить» загружает`, async ({ page }) => {
+  test(`«${name}» — отказ виден вместе с причиной, «Повторить» загружает`, async ({ page }) => {
     await withList(page, [row(1, { status: 'applied' })], 'inbox', { interviews: [meeting(7, '2026-12-01T10:00:00Z')] });
     await page.route(section.url, (r) => r.fulfill({ status: 409, json: { error: WHY } }));
     await section.open(page);
@@ -51,7 +51,7 @@ for (const [name, section] of Object.entries(SECTIONS)) {
   });
 }
 
-test('UX-27: таблицу не удалось перечитать — прежняя остаётся под сообщением', async ({ page }) => {
+test('таблицу не удалось перечитать — прежняя остаётся под сообщением', async ({ page }) => {
   let duplicates = 1;
   await withState(page, (state) => ({ counts: { ...state.counts, duplicates } }));
   await withList(page, [], 'rejected');
@@ -68,7 +68,7 @@ test('UX-27: таблицу не удалось перечитать — пре�
   }
 });
 
-test('UX-27: пока карта и истории не пришли, «Карта пуста» и «Историй нет» не пишется', async ({ page }) => {
+test('пока карта и истории не пришли, «Карта пуста» и «Историй нет» не пишется', async ({ page }) => {
   const release = [await held(page, '**/api/profile/map', 'GET'), await held(page, '**/api/profile/stories', 'GET')];
   await page.goto('/');
   await tab(page, /^Настройки/);
@@ -78,7 +78,7 @@ test('UX-27: пока карта и истории не пришли, «Карт
   await expect(page.locator('.profile-tile').first()).toContainText(/\d+ запис/);
 });
 
-test('UX-27: поиск по откликам не ответил — прежние строки не выдаются за найденные', async ({ page }) => {
+test('поиск по откликам не ответил — прежние строки не выдаются за найденные', async ({ page }) => {
   const reply = (title: string) => [{ ...row(1, { status: 'applied', title }), updatedAt: '2026-12-01T10:00:00Z', contacts: [], daysWithoutReply: 1 }];
   await page.route('**/api/applications?*', (r) => (decodeURIComponent(r.request().url()).includes('Зета') ? r.abort() : r.fulfill({ json: reply('Аналитик рисков') })));
   await page.goto('/');
@@ -88,7 +88,7 @@ test('UX-27: поиск по откликам не ответил — прежн
   await expect(page.locator('.load-failed')).toContainText('приложение не отвечает. Ниже — прежние данные.');
 });
 
-test('UX-27: поздний ответ на прежний поиск не заменяет найденное по новому', async ({ page }) => {
+test('поздний ответ на прежний поиск не заменяет найденное по новому', async ({ page }) => {
   const reply = (title: string) => [{ ...row(1, { status: 'applied', title }), updatedAt: '2026-12-01T10:00:00Z', contacts: [], daysWithoutReply: 1 }];
   const held: (() => Promise<void>)[] = [];
   await page.route('**/api/applications?*', (r) => {
@@ -110,7 +110,7 @@ test('UX-27: поздний ответ на прежний поиск не за�
   await expect(page.locator('tr.row .row-title')).toHaveText(['Нашлось по Бета']);
 });
 
-test('CR-04, UX-27: проверка «уже писали» не ответила — об этом сказано у контакта', async ({ page }) => {
+test('проверка «уже писали» не ответила — об этом сказано у контакта', async ({ page }) => {
   await withList(page, [row(1)]);
   await page.route('**/apply-check', (r) => r.fulfill({ status: 409, json: { error: WHY } }));
   await openFirst(page);
@@ -125,7 +125,7 @@ test('CR-04, UX-27: проверка «уже писали» не ответил
   await expect(form).not.toContainText('Не проверено');
 });
 
-test('CR-04, NFR-41: проверка «уже писали» не дошла — приложение вернулось, и она повторяется сама', async ({ page }) => {
+test('проверка «уже писали» не дошла — приложение вернулось, и она повторяется сама', async ({ page }) => {
   await withList(page, [row(1)]);
   await page.route('**/apply-check', (r) => r.abort('connectionreset'));
   await openFirst(page);
@@ -137,7 +137,7 @@ test('CR-04, NFR-41: проверка «уже писали» не дошла �
   await expect(form).not.toContainText('Не проверено');
 });
 
-test('CR-04, UX-27: проверка «уже писали» не ответила — найденный контакт записывается, и сказано, что не проверено', async ({ page }) => {
+test('проверка «уже писали» не ответила — найденный контакт записывается, и сказано, что не проверено', async ({ page }) => {
   await withList(page, [row(1, { status: 'applied' })]);
   await page.route('**/people', (r) => r.fulfill({ json: peopleOf() }));
   await page.route('**/apply-check', (r) => r.fulfill({ status: 409, json: { error: WHY } }));

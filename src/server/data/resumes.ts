@@ -85,8 +85,13 @@ function clearCurrent(db: Db, vacancyId: number): void {
   run(db, "UPDATE resumes SET current = 0 WHERE vacancy_id = ? AND kind = 'version'", vacancyId);
 }
 
-export function replaceCurrentResume(db: Db, vacancyId: number, doc: ResumeDoc): void {
-  run(db, "UPDATE resumes SET doc_json = ?, updated_at = ? WHERE vacancy_id = ? AND kind = 'version' AND current = 1", JSON.stringify(doc), now(), vacancyId);
+export function currentResumeId(db: Db, vacancyId: number): number | null {
+  const row = one(db, "SELECT id FROM resumes WHERE vacancy_id = ? AND kind = 'version' AND current = 1", vacancyId);
+  return row ? number(row, 'id') : null;
+}
+
+export function fitResume(db: Db, vacancyId: number, built: number, doc: ResumeDoc): void {
+  run(db, "UPDATE resumes SET doc_json = ?, updated_at = ? WHERE id = ? AND vacancy_id = ? AND kind = 'version' AND current = 1", JSON.stringify(doc), now(), built, vacancyId);
 }
 
 export function deleteResumeVersions(db: Db, versions: Pick<ResumeVersion, 'id'>[]): void {

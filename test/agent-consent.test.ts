@@ -1,4 +1,4 @@
-// ADR 0012: что агент записывает сам, а что — только после «Да». Смотрим на базу целиком, а не на поле mode.
+// Что агент записывает сам, а что — только после «Да». Смотрим на базу целиком, а не на поле mode.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { migrate, openDb } from '../src/server/db.ts';
 import { setStoriesDoc, upsertMapEntry } from '../src/server/profile.ts';
 import * as repo from '../src/server/repo.ts';
 import type { ResumeHeader } from '../src/shared/resume.ts';
+import { TURN_REASONS } from '../src/shared/setup.ts';
 import type { OnbStep } from '../src/shared/setup.ts';
 import { AGENT_ACTIONS } from '../src/shared/types.ts';
 import type { AgentActionType } from '../src/shared/types.ts';
@@ -79,7 +80,7 @@ const proposed = (db: Sqlite, target: number | null) => agent.getConversation(db
 
 for (const type of AGENT_ACTIONS) {
   const rule = RULES[type];
-  test(`ADR 0012: ${type} — ${rule.when}`, async () => {
+  test(`${type} — ${rule.when}`, async () => {
     const { db, id } = world(type);
     const target = type === 'disagree' ? id : null;
     const params = rule.params(id);
@@ -104,6 +105,19 @@ for (const type of AGENT_ACTIONS) {
   });
 }
 
+test('что искать и по какому резюме оценивать — агент меняет только после «Да», даже вместе с мелочью; велено сделать — предлагает', async () => {
+  for (const patch of [{ profileText: 'Повар, 5 лет' }, { maxAgeDays: 3 }, { enabledSources: ['hirify'] }, { emailMaxChars: 777, maxAgeDays: 3 }]) {
+    const { db } = world('settings');
+    const before = snapshot(db);
+    await launches((dir) => agent.sendMessage(deps(db)(dir), null, 'сделай'), answer(doing('do', 'settings', { patch })));
+    assert.equal(snapshot(db), before, JSON.stringify(patch));
+    const { messages, awaiting } = agent.getConversation(db, null);
+    await agent.confirmProposals(deps(db)(folder()), null, messages.flatMap((m) => m.proposals).filter((p) => awaiting.includes(p.id)));
+    const now: Record<string, unknown> = { ...repo.getSettings(db) };
+    assert.deepEqual(Object.fromEntries(Object.keys(patch).map((key) => [key, now[key]])), patch);
+  }
+});
+
 /** Агент шага настройки называет только действия своего шага; новый шаг без строки здесь не скомпилируется. */
 const STEPS: Record<Exclude<OnbStep, 'resume'>, AgentActionType[]> = {
   role: ['role_set'],
@@ -114,7 +128,7 @@ const STEPS: Record<Exclude<OnbStep, 'resume'>, AgentActionType[]> = {
 };
 for (const step of ['role', 'did', 'didnt', 'conditions', 'sources'] as const) {
   const own = STEPS[step];
-  test(`25, раздел 6: шаг «${step}» — только свои действия, чужое не записывается`, async (t) => {
+  test(`шаг «${step}» — только свои действия, чужое не записывается`, async (t) => {
     t.mock.method(globalThis, 'fetch', async () => new Response('{"ok":true,"data":[],"meta":{}}'));
     resetTurns();
     const { db, id } = world('requirements_mark');
@@ -129,7 +143,30 @@ for (const step of ['role', 'did', 'didnt', 'conditions', 'sources'] as const) {
   });
 }
 
-test('RV-09: resume_build — запускает сборку сразу и больше ничего не меняет', async () => {
+test('агент шага заговорил сам, без реплики человека, — сразу записывает только новые записи карты и список частых требований, остальное предлагает', async () => {
+  resetTurns();
+  const dir = folder();
+  for (const step of ['role', 'did', 'didnt', 'conditions', 'sources'] as const) {
+    for (const type of STEPS[step]) {
+      for (const reason of TURN_REASONS) {
+        if (reason === 'reply') continue;
+        const { db, id } = world(type);
+        const { onboarding } = repo.getSettings(db);
+        repo.updateSettings(db, { onboarding: { ...onboarding, steps: { ...onboarding.steps, [step]: { ...onboarding.steps[step], greeted: true, stale: false } } } });
+        const before = snapshot(db);
+        const run: agent.AgentDeps['run'] = async () => ({ kind: 'ok', stdout: JSON.stringify(answer(doing('do', type, RULES[type].params(id)))) });
+        assert.ok(await stepTurn({ ...deps(db)(dir), run }, step, reason));
+        const [{ applied = [], proposals = [], errors = [] }] = repo.storedMessages(db, repo.openConversation(db, null, repo.stepScope(step))).map((m) => m.data);
+        const atOnce = type === 'map_fill' || type === 'requirements_set';
+        const what = `${step}, ${type}, ${reason}`;
+        assert.deepEqual([applied.map((a) => a.type), proposals.map((p) => p.type), errors], atOnce ? [[type], [], []] : [[], [type], []], what);
+        assert.equal(snapshot(db) !== before, atOnce, what);
+      }
+    }
+  }
+});
+
+test('resume_build — запускает сборку сразу и больше ничего не меняет', async () => {
   const { db, id } = world('resume_build');
   const before = snapshot(db);
   const asked: string[] = [];

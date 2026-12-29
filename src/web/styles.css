@@ -1,4 +1,4 @@
-/* Оформление (08 UI-03): тёмная тема по умолчанию, светлая — переключателем в «Настройки» (data-theme="light").
+/* Оформление: тёмная тема по умолчанию, светлая — переключателем в «Настройки» (data-theme="light").
    Все цвета — переменными: компоненты не знают, какая тема включена. */
 
 :root {
@@ -242,7 +242,7 @@ a.button:hover {
   color: var(--warn);
 }
 
-/* 05 DS-05: жёлтый источник с проверкой доступа — щелчок проверяет доступ снова. */
+/* Жёлтый источник с проверкой доступа — щелчок проверяет доступ снова. */
 button.source {
   cursor: pointer;
 }
@@ -340,7 +340,7 @@ button.source:hover {
   color: var(--accent);
 }
 
-/* Фильтр по источнику (08 UX-22) */
+/* Фильтр по источнику */
 .source-filter {
   display: flex;
   gap: 6px;
@@ -359,8 +359,8 @@ button.source:hover {
   font-weight: 600;
 }
 
-/* «Отсеянные» (08 BR-06): «✓» в строке и действие у заголовка группы */
-/* 08 BR-06: «✓» и «Не согласен» справа в строке «Отсеянных». */
+/* «Отсеянные»: «✓» в строке и действие у заголовка группы */
+/* «✓» и «Не согласен» справа в строке «Отсеянных». */
 td.row-actions {
   white-space: nowrap;
   text-align: right;
@@ -467,7 +467,7 @@ tr.row.selected td {
   background: var(--selected);
 }
 
-/* 08 UI-01, UX-21: полоса слева — огонёк: синяя — не просмотрено, жёлтая мигает — задача идёт, зелёная — готово. */
+/* Полоса слева — огонёк: синяя — не просмотрено, жёлтая мигает — задача идёт, зелёная — готово. */
 td.stripe {
   border-left: 4px solid transparent;
 }
@@ -694,7 +694,7 @@ table.requirements td {
   background: var(--panel);
 }
 
-/* --- Карточка вакансии и отклик (08, раздел 3) --- */
+/* --- Карточка вакансии и отклик --- */
 
 .card {
   background: var(--panel);
@@ -877,7 +877,7 @@ label.check {
   margin: 2px 0 8px;
 }
 
-/* Текст вакансии с подсветкой причин: ✓ покрыто, ! оговорка, ✕ отказ (UX-15). */
+/* Текст вакансии с подсветкой причин: ✓ покрыто, ! оговорка, ✕ отказ. */
 .vacancy-text {
   white-space: pre-wrap;
   line-height: 1.65;
@@ -939,7 +939,7 @@ label.check {
   color: var(--accent);
 }
 
-/* --- Агент настройки (ADR 0012): чат на месте списка, в настройках — под картой --- */
+/* --- Агент настройки: чат на месте списка, в настройках — под картой --- */
 
 .chat {
   display: flex;
@@ -1053,7 +1053,7 @@ button.mic.recording {
   font-variant-numeric: tabular-nums;
 }
 
-/* Волна громкости при записи (08 UI-02): тишина — точки, голос — столбики. */
+/* Волна громкости при записи: тишина — точки, голос — столбики. */
 .wave {
   display: flex;
   align-items: center;
@@ -1081,7 +1081,7 @@ button.mic.recording {
   background: var(--faint);
 }
 
-/* --- Сортировка по колонкам (08 UX-20) --- */
+/* --- Сортировка по колонкам --- */
 th.sortable {
   cursor: pointer;
   user-select: none;
@@ -1099,7 +1099,7 @@ th.sorted {
   font-size: 9px;
 }
 
-/* --- Профиль: карта и истории (08 UI-04) --- */
+/* --- Профиль: карта и истории --- */
 .profile-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -1218,7 +1218,7 @@ th.sorted {
   padding-left: 18px;
 }
 
-/* --- Агент (08, «Чат агента», 2026-11-07): кнопка в верхней строке, подсказки и «Да» в чате --- */
+/* --- Агент: кнопка в верхней строке, подсказки и «Да» в чате --- */
 
 .agent-button {
   border-color: var(--accent);
@@ -1246,7 +1246,7 @@ main.with-agent .list-pane {
   color: var(--text);
   border-color: var(--border-strong);
 }
-/* --- Интервью и календарь (08 TP-5b) — цвет этапа: первичное — синий, техническое — жёлтый, фит — зелёный, с менеджером — фиолетовый, другое — серый --- */
+/* --- Интервью и календарь — цвет этапа: первичное — синий, техническое — жёлтый, фит — зелёный, с менеджером — фиолетовый, другое — серый --- */
 
 .interview-box {
   border-left: 3px solid var(--accent);
@@ -1448,18 +1448,18 @@ main.with-agent .list-pane {
 .tab-error { margin: 24px; padding: 16px; border: 1px solid var(--strong); border-radius: var(--radius); background: var(--strong-bg); }
 .tab-error pre { white-space: pre-wrap; opacity: 0.8; margin: 8px 0; }
 
-/* «Мои условия» (06 CN-06). */
+/* «Мои условия». */
 .conditions-table { border-collapse: collapse; margin-bottom: 8px; }
 .conditions-table th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px 16px 4px 0; vertical-align: top; white-space: nowrap; }
 .conditions-table td { padding: 4px 0; }
-/* «Отсеянные · По названию» (08 UX-25): свёрнутый список карточек, отсеянных до чтения текста. */
+/* «Отсеянные · По названию»: свёрнутый список карточек, отсеянных до чтения текста. */
 .title-dropped { margin-top: 20px; }
 .title-dropped > summary { font-weight: 600; }
 .title-dropped-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
 .title-dropped-table td { vertical-align: middle; }
 .title-dropped-table td:last-child { text-align: right; white-space: nowrap; }
 .title-suggest { margin: 8px 0; }
-/* Таблица «роль → грейды» (06 RL-06): строка — роль, пять колонок грейда. */
+/* Таблица «роль → грейды»: строка — роль, пять колонок грейда. */
 .role-grades { border-collapse: collapse; margin: 6px 0 12px; width: 100%; }
 .role-grades th, .role-grades td { text-align: left; padding: 6px 12px 6px 0; vertical-align: top; border-bottom: 1px solid var(--border); }
 .role-grades thead th { font-weight: 500; color: var(--muted); white-space: nowrap; }
@@ -1469,7 +1469,7 @@ main.with-agent .list-pane {
 .resume-rules { margin: 0 0 8px; padding-left: 20px; }
 .resume-rules li + li { margin-top: 4px; }
 
-/* --- Резюме под вакансию (08 TP-3b, 19, ADR 0015) --- */
+/* --- Резюме под вакансию --- */
 .resume-block { display: flex; flex-direction: column; gap: 8px; }
 .resume-building { color: var(--weak); animation: stripe-blink 1.6s ease-in-out infinite; }
 .resume-missing ul { margin: 4px 0; padding-left: 20px; }
@@ -1493,7 +1493,7 @@ main.with-agent .list-pane {
 .resume-page .r-name { text-align: var(--r-align, center); font-size: var(--r-name-size, 26px); font-weight: 700; color: var(--r-name-color, #2c3e50); }
 .resume-page .r-contacts { text-align: var(--r-align, center); font-size: 0.92em; opacity: 0.9; margin: 4px 0 14px; }
 .resume-page .r-section { font-weight: 700; font-size: 1.12em; text-transform: var(--r-case, uppercase); color: var(--r-accent, #222); border-bottom: var(--r-rule, 1.5px) solid var(--r-accent, #222); margin: 14px 0 6px; padding-bottom: 2px; }
-/* Невидимый лист для раскладки «сплошным потоком»: высота блоков без обрезки (ADR 0015, дополнение 2026-11-18). */
+/* Невидимый лист для раскладки «сплошным потоком»: высота блоков без обрезки. */
 .resume-page.resume-measure { position: absolute; left: -10000px; top: 0; height: auto; visibility: hidden; box-shadow: none; }
 .dates-below .resume-page .r-company { flex-direction: column; }
 .skills-inline .resume-page .r-skills { display: flex; gap: 6px; align-items: baseline; }
@@ -1508,30 +1508,30 @@ main.with-agent .list-pane {
 .resume-page .editable { outline: 1px dashed #6b9bff; outline-offset: 1px; cursor: text; }
 .resume-page .editable:focus { background: #eef3ff; }
 
-/* Сворачиваемые разделы шага отклика (08, 2026-11-09). */
+/* Сворачиваемые разделы шага отклика. */
 .fold { display: flex; align-items: baseline; gap: 6px; background: none; border: none; padding: 0; margin-bottom: 6px; color: inherit; cursor: pointer; text-align: left; }
 .fold:hover strong { color: var(--accent); }
 .fold-mark { width: 12px; color: var(--muted); }
 
-/* Окно правки резюме поверх приложения (08 RV-08): резюме в натуральную величину, колонка справа. */
+/* Окно правки резюме поверх приложения: резюме в натуральную величину, колонка справа. */
 .resume-dialog { position: fixed; inset: 0; z-index: 200; display: flex; background: rgba(8, 10, 14, 0.82); }
 .resume-dialog-pages { flex: 1; overflow: auto; padding: 24px; display: flex; justify-content: center; align-items: flex-start; }
 .resume-dialog-pages .resume-doc { width: 794px; }
 .resume-dialog-side { width: 340px; flex: none; overflow: auto; padding: 20px; background: var(--panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
 .resume-dialog-side h3 { margin: 0; }
 
-/* История версий резюме (08 RV-09): стрелки ← → и подпись. */
+/* История версий резюме: стрелки ← → и подпись. */
 .resume-history { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .resume-history button { padding: 2px 10px; font-size: 15px; line-height: 1.2; }
 
-/* Печатная страница резюме (ADR 0015): только страницы, белый фон, A4 без полей принтера. */
+/* Печатная страница резюме: только страницы, белый фон, A4 без полей принтера. */
 body.print-page { background: #fff !important; margin: 0; }
 body.print-page .resume-doc { gap: 0; width: 210mm; }
 body.print-page .resume-page { width: 210mm; height: 296.5mm; box-shadow: none; break-after: page; }
 @media print { @page { size: A4; margin: 0; } }
 .resume-saved { color: var(--match); word-break: break-all; }
 
-/* --- Разбор интервью по транскрипту (08 TP-5c) --- */
+/* --- Разбор интервью по транскрипту --- */
 
 .faint {
   color: var(--faint);
@@ -1721,7 +1721,7 @@ button.grade:hover {
   }
 }
 
-/* --- Экран первичной настройки (22, раздел 5; 25) --- */
+/* --- Экран первичной настройки --- */
 .onb-loading { padding: 40px; }
 .onb { height: 100vh; display: grid; grid-template-columns: 280px minmax(0, 1fr); background: var(--bg); color: var(--text); }
 .onb-steps { border-right: 1px solid var(--border); background: var(--panel); padding: 20px 12px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
@@ -1755,7 +1755,7 @@ button.grade:hover {
 .onb-table tr.g td { background: var(--raised); font-weight: 600; }
 .onb-table tr.g td .muted { font-weight: 400; }
 .onb-table tr.fz td { color: var(--muted); }
-/* 08 ON-09: поиски не по ролям — свёрнутая строка группы и её содержимое. */
+/* Поиски не по ролям — свёрнутая строка группы и её содержимое. */
 .onb-table tr.onb-old td { color: var(--muted); }
 .filters-old { margin: 4px 0 8px; }
 .filters-old > summary { cursor: pointer; }
@@ -1803,7 +1803,7 @@ button.grade:hover {
   .onb-object { max-height: none; }
 }
 
-/* Окно истории агента (ADR 0012, дополнение 2026-11-18). */
+/* Окно истории агента. */
 .history-meter { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-top: 4px; }
 .history-cut { text-align: center; color: var(--muted); border-top: 1px dashed var(--border); padding-top: 4px; margin: 6px 0; }
 .proposal-no { color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -1815,12 +1815,12 @@ button.grade:hover {
 .detail { display: inline-block; vertical-align: top; }
 .detail > summary { cursor: pointer; }
 
-/* Резюме файлом: найденные контакты на проверку (08 ON-04). */
+/* Резюме файлом: найденные контакты на проверку. */
 .resume-contacts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 10px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--raised); }
 .resume-contacts > div { grid-column: 1 / -1; }
 .resume-contacts label { display: flex; flex-direction: column; gap: 2px; }
 
-/* Два списка стран с метками регионов (06 LR-03; 22) */
+/* Два списка стран с метками регионов */
 .country-lists { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }
 @media (max-width: 900px) { .country-lists { grid-template-columns: 1fr; } }
 .country-list { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--panel); padding: 12px 14px; min-width: 0; }

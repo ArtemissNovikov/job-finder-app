@@ -73,11 +73,9 @@ const REASON_TEXT: Record<TurnReason, string> = {
   connected: 'Соискатель подключил источник (см. событие). Предложи фильтры этого источника.',
 };
 
-const RESUME_LIMIT = 24_000;
-
 async function stepContext(deps: AgentDeps, step: AgentStep, settings: Settings): Promise<string[]> {
   const { db } = deps;
-  const resume = `<resume>\n${resumeForModel(settings).text.slice(0, RESUME_LIMIT) || 'резюме не загружено'}\n</resume>`;
+  const resume = `<resume>\n${resumeForModel(settings).text || 'резюме не загружено'}\n</resume>`;
   const role = `<role>\n${JSON.stringify(roleForAgent(settings.role))}\n</role>`;
   const records = () =>
     `<records>\n${haveList(listProximityMap(db)).map((r) => `${r.n}. [${r.section}] ${r.entry.subject}${r.entry.evidence ? ` — ${r.entry.evidence}` : ''}`).join('\n') || 'записей нет'}\n</records>`;

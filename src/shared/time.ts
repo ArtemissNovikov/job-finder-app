@@ -29,6 +29,13 @@ export function isTimeZone(tz: unknown): tz is string {
   }
 }
 
+export function readTimeZone(text: string): string | null {
+  const [, sign, hours, minutes = '00'] = /^(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?$/i.exec(text.trim()) ?? [];
+  if (!sign) return isTimeZone(text.trim()) ? text.trim() : null;
+  const zone = minutes === '00' ? `Etc/GMT${sign === '+' ? '-' : '+'}${Number(hours)}` : `${sign}${hours.padStart(2, '0')}:${minutes}`;
+  return isTimeZone(zone) ? zone : null;
+}
+
 export function zonedParts(date: Date, tz: string): ZonedParts {
   const parts = Object.fromEntries(formatter(tz).formatToParts(date).map((p) => [p.type, p.value]));
   return {
@@ -117,5 +124,6 @@ export const TIME_ZONES: { id: string; label: string; short: string }[] = [
 ];
 
 export function zoneLabel(tz: string): string {
-  return TIME_ZONES.find((z) => z.id === tz)?.label ?? tz;
+  const [, sign, hours] = /^Etc\/GMT([+-])(\d+)$/.exec(tz) ?? [];
+  return TIME_ZONES.find((z) => z.id === tz)?.label ?? (sign ? `UTC${sign === '-' ? '+' : '-'}${hours}` : tz);
 }
